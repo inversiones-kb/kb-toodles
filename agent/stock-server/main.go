@@ -6,7 +6,8 @@
 //
 // GET /products (code/name/price/stock, filterable) is queried directly
 // by n8n and the Next.js app over the Funnel URL - no Firestore sync for
-// this data, unlike the daily conciliation numbers.
+// this data, unlike the daily conciliation numbers. POST /query (query.go)
+// runs SQL the app signed, so query changes never need a new binary.
 package main
 
 import (
@@ -41,6 +42,9 @@ func defaultConfigPath() string {
 type Config struct {
 	DSN    string `json:"dsn"`
 	APIKey string `json:"api_key"`
+	// Optional. Enables POST /query; must differ from api_key and never leave
+	// the app's server + this machine.
+	SigningSecret string `json:"signing_secret"`
 }
 
 func loadConfig(path string) (Config, error) {
@@ -191,6 +195,11 @@ func main() {
 	})
 
 	http.HandleFunc("/products", handleProducts(db, cfg.APIKey))
+	if cfg.SigningSecret != "" {
+		http.HandleFunc("/query", handleQuery(db, cfg.APIKey, cfg.SigningSecret))
+	} else {
+		log.Printf("signing_secret not set: POST /query disabled")
+	}
 
 	addr := "127.0.0.1:" + *port
 	log.Printf("stock-server listening on %s (localhost only)", addr)

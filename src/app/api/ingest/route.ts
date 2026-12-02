@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
+import { applyIngest } from "@/services/ingest.service";
 
 // Payload posted by agent/master-machine after one shift's cash report is
 // pulled from the ADN MySQL database, scoped to that shift's own
@@ -61,72 +62,10 @@ export async function POST(req: NextRequest) {
   const { doc_id, money, allow_checked } = body;
 
   try {
-    const docRef = adminDb.collection("register_balances").doc(doc_id);
-    const doc = await docRef.get();
-
-    if (!doc.exists) {
-      return NextResponse.json(
-        { success: false, message: `No register_balances doc with id=${doc_id}` },
-        { status: 404 },
-      );
+    const result = await applyIngest(doc_id, money, allow_checked);
+    if (!result.ok) {
+      return NextResponse.json({ success: false, message: result.message }, { status: result.status });
     }
-    const status = doc.data()?.status;
-    const isEligible = status === "PENDING" || (allow_checked && status === "CHECKED");
-    if (!isEligible) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: `register_balances/${doc_id} is not eligible (status=${status}) - already reconciled or not ready`,
-        },
-        { status: 409 },
-      );
-    }
-
-    // ADN's own COP-per-Bs rate is only a default: never overwrite a rate an
-    // admin already set on this doc.
-    const rate = money.bs.cash_cop_rate ?? 0;
-    const hasRate = Boolean(doc.data()?.money?.bs?.cash_cop_rate);
-    const defaultRate =
-      (money.bs.cash_system ?? 0) > 0 && rate > 0 && !hasRate
-        ? { "money.bs.cash_cop_rate": rate }
-        : {};
-
-    await docRef.update({
-      ...defaultRate,
-      "money.cop.system": money.cop.system,
-      "money.bs.pos_system": money.bs.pos_system,
-      "money.bs.mobile_system": money.bs.mobile_system,
-      "money.bs.cash_system": money.bs.cash_system ?? 0,
-      status: "CHECKED",
-      updated_at: new Date(),
-    });
-
-    // Guard: Bs cash is never legitimate, so any amount is a cashier mistake.
-    // Fired here (not on a timer) so n8n always sees the just-ingested values.
-    const cashBs = money.bs.cash_system ?? 0;
-    if (cashBs > 0 && process.env.N8N_BS_CASH_WEBHOOK_URL) {
-      const d = doc.data()!;
-      const closed = d.closed_at?.toDate?.() as Date | undefined;
-      try {
-        await fetch(process.env.N8N_BS_CASH_WEBHOOK_URL, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            branch: d.branch,
-            checkout_number: d.checkout_number,
-            cashier: `${d.user_snapshot?.name ?? ""} ${d.user_snapshot?.last_name ?? ""}`.trim(),
-            date: closed?.toISOString() ?? null,
-            cash_bs: cashBs,
-            doc_id,
-          }),
-          signal: AbortSignal.timeout(5000),
-        });
-      } catch (e) {
-        // A failed alert must never fail the ingest itself.
-        console.error("Bs-cash webhook failed:", e);
-      }
-    }
-
     return NextResponse.json({
       success: true,
       message: "register_balance updated and marked CHECKED",

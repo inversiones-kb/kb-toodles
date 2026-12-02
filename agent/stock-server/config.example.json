@@ -1,4 +1,5 @@
 {
   "dsn": "user:password@tcp(127.0.0.1:3306)/adn?parseTime=true&loc=Local&interpolateParams=true",
-  "api_key": "shared secret, sent as the x-ingest-key header by n8n / the Next.js app"
+  "api_key": "shared secret, sent as the x-ingest-key header by n8n / the Next.js app",
+  "signing_secret": "HMAC secret for POST /query; same value as QUERY_SIGNING_SECRET in the app. Different from api_key"
 }
