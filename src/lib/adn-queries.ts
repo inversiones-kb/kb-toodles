@@ -1,4 +1,4 @@
-// Cash-report queries run on ADN's MariaDB via the branch's stock-server
+// Cash-report queries run on ADN's MariaDB via the branch's adn-agent
 // POST /query (see src/lib/adn.ts). Derived from
 // agent/master-machine/queries/cash_report.sql (ResumenT1/ResumenT2 only: the
 // two sections the summary needs). Bind-parameter order, left to right:

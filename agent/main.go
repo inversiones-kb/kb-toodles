@@ -1,13 +1,13 @@
-// stock-server is a small always-on HTTP server run on the store's own
-// master machine, reachable from outside only via Tailscale Funnel (never
-// bound to a public interface directly). It holds a read-only connection
-// to ADN's local MariaDB, same DSN convention as agent/master-machine -
-// never write to that database (see project CLAUDE.md's hard rule).
+// adn-agent is the only program installed on a branch's ADN master machine:
+// a small always-on, read-only HTTP gateway to ADN's local MariaDB, reachable
+// from outside only via Tailscale Funnel (never bound to a public interface
+// directly). Same DSN convention for every branch; never write to that
+// database (see project CLAUDE.md's hard rule).
 //
-// GET /products (code/name/price/stock, filterable) is queried directly
-// by n8n and the Next.js app over the Funnel URL - no Firestore sync for
-// this data, unlike the daily conciliation numbers. POST /query (query.go)
-// runs SQL the app signed, so query changes never need a new binary.
+//	GET  /products  code/name/price/stock lookup (n8n's /consulta)
+//	POST /query     read-only SQL signed by the Next.js app (query.go), so new
+//	                reports, stats or AI tools never need a new binary here
+//	GET  /health    liveness + DB reachability
 package main
 
 import (
@@ -202,6 +202,6 @@ func main() {
 	}
 
 	addr := "127.0.0.1:" + *port
-	log.Printf("stock-server listening on %s (localhost only)", addr)
+	log.Printf("adn-agent listening on %s (localhost only)", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
 }

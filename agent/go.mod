@@ -1,4 +1,4 @@
-module master-machine
+module adn-agent
 
 go 1.22
 

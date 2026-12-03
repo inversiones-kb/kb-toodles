@@ -5,7 +5,7 @@ import { getShiftWindows } from "@/services/shift-windows.service";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 
 // Pull-based replacement for master-machine's push: the app asks the branch's
-// stock-server for each PENDING shift's ADN totals (signed SQL, see
+// adn-agent for each PENDING shift's ADN totals (signed SQL, see
 // src/lib/adn.ts) and applies them. Called by a scheduler (n8n / Vercel cron).
 //   POST { branch, cajas: ["01","02"], date?: "YYYY-MM-DD", include_checked?: bool }
 // date defaults to yesterday in Caracas (the business day that just closed).
