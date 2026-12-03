@@ -88,4 +88,8 @@ export type RegisterBalance = RegisterBalanceInput & {
 
   is_deleted: boolean;
   deleted_at: Date;
+
+  // Catch-up period closed as-is: its differences are kept for reference but
+  // excluded from the period net, the differences chart and future alerts.
+  is_adjustment?: boolean;
 };

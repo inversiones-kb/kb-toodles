@@ -25,6 +25,9 @@ import { today, getLocalTimeZone, DateValue } from "@internationalized/date";
 import { RangeValue } from "@heroui/react";
 import DateRangePicker from "@/components/forms/DateRangePicker";
 import { useState } from "react";
+import clsx from "clsx";
+import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
+import { numberFormatter } from "@/utils/formatters";
 
 export default function DashboardPage() {
   const user = useAuthStore((store) => store.user);
@@ -56,6 +59,14 @@ export default function DashboardPage() {
       orderBy("created_at", "asc"),
     ],
     [user?.id, dateRange],
+  );
+
+  // Net of the period: surplus and shortage across registers/days offset each
+  // other. Same set the differences chart draws: CHECKED, no adjustment period.
+  const netDiff = Math.round(
+    data
+      .filter((b) => b.status === "CHECKED" && !b.is_adjustment)
+      .reduce((sum, b) => sum + computeRegisterBalanceDiff(b).diff, 0),
   );
 
   return (
@@ -104,6 +115,23 @@ export default function DashboardPage() {
           title="Diferencias de cuadres de caja"
           backButton={false}
         />
+
+        {/* Own row: the card is one column wide, too narrow for a header badge. */}
+        {!isLoading && (
+          <div className="flex items-baseline justify-between gap-3 px-2">
+            <p className="text-xs text-soft-light">Neto del periodo</p>
+            <p
+              className={clsx("text-lg font-semibold whitespace-nowrap", {
+                "text-success": netDiff > 0,
+                "text-danger": netDiff < 0,
+                "text-light": netDiff === 0,
+              })}
+            >
+              {netDiff > 0 ? "+" : ""}
+              {numberFormatter.format(netDiff)} COP
+            </p>
+          </div>
+        )}
 
         <div className="flex flex-col gap-2 overflow-y-auto flex-1 pr-1.5">
           <DiffSalesChart data={data} isLoading={isLoading} />

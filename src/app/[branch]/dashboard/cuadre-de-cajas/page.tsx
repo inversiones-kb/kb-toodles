@@ -132,9 +132,19 @@ export default function RegisterBalancesPage() {
                   ? "warning"
                   : "success"
             }
-            className="text-sm text-soft-light"
+            className="text-sm text-soft-light whitespace-nowrap"
+            title={
+              item.is_adjustment
+                ? "Periodo de ajuste: no cuenta en el neto ni en las diferencias"
+                : undefined
+            }
           >
             {REGISTER_BALANCE_STATUS_MAP[status].title}
+            {item.is_adjustment && (
+              <span className="ml-1.5 border-l border-soft-light/30 pl-1.5 text-xs opacity-60">
+                Ajuste
+              </span>
+            )}
           </Chip>
         );
         {

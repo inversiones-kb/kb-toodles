@@ -99,7 +99,7 @@ export const generateCurrenySalesChartData = (balances: RegisterBalance[]) => {
 
 export const generateDiffSalesChartData = (balances: RegisterBalance[]) => {
   // 2. Agrupamos y sumamos por día usando reduce
-  const groupedData = balances.reduce(
+  const groupedData = balances.filter((b) => !b.is_adjustment).reduce(
     (acc, balance) => {
       const dateObj = new Date(balance.created_at);
 
