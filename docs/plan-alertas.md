@@ -31,6 +31,7 @@ detectar posibles robos o salidas de dinero sin control.
 | Faltante sin compensar | neto negativo sobre un umbral alto | alta |
 | Faltante repetido | misma cajera o caja con varios faltantes en N días | alta |
 | Ventas fuera de turno | ADN tiene movimientos de la caja fuera de [apertura, cierre] | media |
+| Usuario de ADN sin turno | `DCL_USUARIO` cobra en una caja sin turno en la app que cubra esas horas (causó faltantes falsos en La Fría, nov. 2026) | alta |
 | Turnos solapados / sin cerrar | dos turnos de una caja se cruzan, o queda OPEN al día siguiente | media |
 | Bolívares en efectivo | cash_system > 0 (ya existe webhook) | media |
 | Dinero sin datos en ADN | turno contado y ADN sin filas | alta |
@@ -41,6 +42,9 @@ detectar posibles robos o salidas de dinero sin control.
 - La compensación solo informa. Nunca mueve montos entre turnos ni toca lo contado por la cajera.
 - Una salida de dinero legítima debe quedar registrada como gasto; si no, cuenta como faltante.
 - Un resumen diario en vez de un mensaje por turno; una carga histórica no dispara alertas.
+
+## Otra sesión: prevención de errores
+Explorar opciones para que no se cobre en ADN sin turno abierto en la app.
 
 ## Preguntas abiertas
 - Umbrales (hoy la tolerancia de cuadre es 3.000 COP).

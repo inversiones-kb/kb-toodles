@@ -1,0 +1,193 @@
+{
+  "name": "[kb-toodles] Cuadre nocturno",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Caracas"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 0,
+              "triggerAtMinute": 5
+            }
+          ]
+        }
+      },
+      "id": "cron",
+      "name": "Medianoche",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "manual",
+      "name": "Probar ahora",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs at 00:05 Caracas: \"yesterday\" is the business day that just closed. The day\n// before is retried too (late closes, agent down last night); only PENDING shifts\n// are touched, so repeating a day is harmless.\nconst day = (back) => new Date(Date.now() - 4 * 3600e3 - back * 86400e3).toISOString().slice(0, 10);\nreturn [1, 2].flatMap((back) =>\n  ['colon', 'la-fria'].map((branch) => ({ json: { branch, date: day(back), isYesterday: back === 1 } })),\n);"
+      },
+      "id": "build",
+      "name": "Build Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://kb-toodles.vercel.app/api/ingest/pull",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ branch: $json.branch, date: $json.date }) }}",
+        "options": {
+          "timeout": 90000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          },
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "pull",
+      "name": "Pull ADN",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "KBToodles - Ingest API Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const names = { colon: 'Colón', 'la-fria': 'La Fría' };\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst requests = $('Build Requests').all();\nconst lines = [];\nlet failed = false;\n$input.all().forEach((item, i) => {\n  const { branch, date, isYesterday } = requests[i].json;\n  const r = item.json;\n  const body = typeof r.body === 'object' && r.body ? r.body : {};\n  const results = body.results ?? [];\n  const label = `${names[branch]} ${date}`;\n  const errors = results.filter((x) => x.status === 'error');\n  if (r.statusCode !== 200 || errors.length) {\n    failed = true;\n    const why = errors.length\n      ? errors.map((x) => `caja ${x.caja}: ${x.message}`).join('; ')\n      : body.message ?? r.error?.message ?? `HTTP ${r.statusCode ?? 'sin respuesta'}`;\n    lines.push(`❌ ${label}: ${esc(why).slice(0, 600)}`);\n    return;\n  }\n  const ok = results.filter((x) => x.status === 'ingested').length;\n  const skipped = results.filter((x) => x.status === 'skipped');\n  // The retry day only speaks up when it actually recovered something.\n  if (!isYesterday && ok === 0) return;\n  lines.push(`✅ ${label}: ${ok} turno(s) cuadrados`);\n  if (isYesterday && skipped.length) {\n    lines.push(`⚠️ ${label} sin datos en ADN: caja ${skipped.map((x) => x.caja).join(', ')}`);\n  }\n});\nconst title = failed ? '<b>Cuadre nocturno con fallas</b>' : '<b>Cuadre nocturno</b>';\nreturn [{ json: { text: [title, ...lines].join('\\n') } }];"
+      },
+      "id": "sum",
+      "name": "Resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "1040562475",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "tg",
+      "name": "Avisar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "uzNbbuoJIIq0FtAO",
+          "name": "KBToodles - Telegram"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Medianoche": {
+      "main": [
+        [
+          {
+            "node": "Build Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probar ahora": {
+      "main": [
+        [
+          {
+            "node": "Build Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Requests": {
+      "main": [
+        [
+          {
+            "node": "Pull ADN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pull ADN": {
+      "main": [
+        [
+          {
+            "node": "Resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumen": {
+      "main": [
+        [
+          {
+            "node": "Avisar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

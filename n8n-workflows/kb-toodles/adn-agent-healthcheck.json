@@ -1,0 +1,155 @@
+{
+  "name": "[kb-toodles] ADN Agent Healthcheck",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "every",
+      "name": "Cada 10 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { name: 'Colón', url: 'https://servidor-colon.tail1e64f4.ts.net/health' } },\n  { json: { name: 'La Fría', url: 'https://servidor-la-fria.tail1e64f4.ts.net/health' } },\n];"
+      },
+      "id": "list",
+      "name": "Sucursales",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "get",
+      "name": "Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Alerts only when a branch changes state (down, or back up), not every 10 minutes.\n// n8n keeps static data only for runs of the ACTIVE workflow, not manual tests.\nconst names = ['Colón', 'La Fría'];\nconst targets = $('Sucursales').all();\nconst state = $getWorkflowStaticData('global');\nconst lines = [];\n$input.all().forEach((item, i) => {\n  const name = targets[i].json.name;\n  const r = item.json;\n  const now = r.statusCode !== 200 ? 'sin respuesta' : r.body?.db_ok ? 'ok' : 'sin base de datos';\n  const before = state[name] ?? 'ok';\n  if (now !== before) {\n    lines.push(now === 'ok' ? `✅ ${name}: el agente volvió a responder` : `⚠️ ${name}: agente ADN ${now}. Revisar la máquina y Tailscale.`);\n    state[name] = now;\n  }\n});\nreturn lines.length ? [{ json: { text: lines.join('\\n') } }] : [];"
+      },
+      "id": "cmp",
+      "name": "Cambios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "1040562475",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "tg",
+      "name": "Avisar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "uzNbbuoJIIq0FtAO",
+          "name": "KBToodles - Telegram"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Cada 10 min": {
+      "main": [
+        [
+          {
+            "node": "Sucursales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sucursales": {
+      "main": [
+        [
+          {
+            "node": "Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health": {
+      "main": [
+        [
+          {
+            "node": "Cambios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cambios": {
+      "main": [
+        [
+          {
+            "node": "Avisar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
