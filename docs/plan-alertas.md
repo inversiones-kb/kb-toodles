@@ -1,6 +1,6 @@
 # Plan: alertas de cuadre de caja (próxima sesión)
 
-Estado al 2026-12-03. Todavía no hay nada de esto implementado.
+Estado al 2026-12-04. Fase 1 implementada; el resto, no.
 
 ## Objetivo
 Saber pronto cuándo una cajera se equivoca (para llamar la atención o capacitar) y
@@ -19,6 +19,9 @@ detectar posibles robos o salidas de dinero sin control.
 - 30-11: ADN no tiene movimientos, pero hay 2.607.700 COP contados (3 turnos en PENDING).
 
 ## Decidido
+- Fase 1 implementada en `src/utils/alerts.utils.ts` (la devuelve `/api/ingest/pull` en `report`):
+  umbrales 3.000 / 20.000 COP, compensación con neto del día dentro de ±10.000, solo al chat del
+  dueño, mensaje siempre. Pendiente fase 2: usuario de ADN sin turno y faltante repetido.
 - Las alertas corren a **medianoche (hora de Caracas)**, después del pull del día que acaba de cerrar.
 - Los turnos con `is_adjustment: true` (Colón hasta el 2026-12-02; La Fría cuando se ponga al día)
   quedan fuera de alertas, del neto del periodo y del gráfico de diferencias.

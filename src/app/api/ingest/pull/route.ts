@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { adminDb } from "@/config/firebase-admin";
 import { buildCashSummary } from "@/services/cash-summary.service";
 import { applyIngest, type IngestMoney } from "@/services/ingest.service";
 import { getShiftWindows } from "@/services/shift-windows.service";
+import { buildDayReport, type DayShift } from "@/utils/alerts.utils";
+import type { RegisterBalance } from "@/validations/registerBalance.validations";
 import {
   BRANCH_CHECKOUT_COUNT,
+  BUSINESS_BRANCH_MAP,
   BUSINESS_BRANCHES,
   type BusinessBranch,
 } from "@/types/businessBranch.types";
@@ -31,6 +35,43 @@ interface ShiftOutcome {
   window?: string;
   rows?: number;
   money?: IngestMoney;
+}
+
+const NO_ROWS = "ADN returned no rows";
+
+// Every shift opened that Caracas day, whatever its status (open ones matter too).
+async function dayShifts(
+  branch: BusinessBranch,
+  date: string,
+  cajas: string[],
+  noData: Set<string>,
+  simulated: Map<string, IngestMoney>,
+): Promise<DayShift[]> {
+  const snapshots = await Promise.all(
+    cajas.map((c) =>
+      adminDb!
+        .collection("register_balances")
+        .where("branch", "==", branch)
+        .where("checkout_number", "==", Number(c))
+        .where("open_at", ">=", new Date(`${date}T00:00:00-04:00`))
+        .where("open_at", "<=", new Date(`${date}T23:59:59.999-04:00`))
+        .get(),
+    ),
+  );
+  return snapshots
+    .flatMap((s) => s.docs)
+    .map((d) => {
+      const balance = d.data() as RegisterBalance;
+      const m = simulated.get(d.id);
+      if (m) {
+        balance.status = "CHECKED";
+        balance.money.cop.system = m.cop.system;
+        Object.assign(balance.money.bs, m.bs, {
+          cash_cop_rate: balance.money.bs.cash_cop_rate || m.bs.cash_cop_rate,
+        });
+      }
+      return { balance, noAdnData: noData.has(d.id) };
+    });
 }
 
 export async function POST(req: NextRequest) {
@@ -91,7 +132,7 @@ export async function POST(req: NextRequest) {
         }
         if (rowCount === 0) {
           // Same guard master-machine had: never overwrite good values with zeros.
-          results.push({ caja, shift_id: shift.id, status: "skipped", message: "ADN returned no rows" });
+          results.push({ caja, shift_id: shift.id, status: "skipped", message: NO_ROWS });
           continue;
         }
         const r = await applyIngest(shift.id, money, includeChecked);
@@ -112,6 +153,31 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Alerts for the whole day, read after the writes above. A report failure
+  // must not turn a successful pull into a failed one.
+  let report: string | undefined;
+  try {
+    const noData = new Set(
+      results
+        .filter((r) => r.message === NO_ROWS || (r.status === "dry_run" && r.rows === 0))
+        .map((r) => r.shift_id),
+    );
+    // A dry run reports what the day would look like once ingested.
+    const simulated = new Map(
+      results.filter((r) => r.status === "dry_run" && r.rows).map((r) => [r.shift_id, r.money!]),
+    );
+    report = buildDayReport(
+      BUSINESS_BRANCH_MAP[branch].title,
+      date,
+      await dayShifts(branch, date, cajas, noData, simulated),
+    );
+  } catch (e) {
+    console.error(`Alert report failed for ${branch} ${date}:`, e);
+  }
+
   const failed = results.some((r) => r.status === "error");
-  return NextResponse.json({ success: !failed, branch, date, results }, { status: failed ? 502 : 200 });
+  return NextResponse.json(
+    { success: !failed, branch, date, results, report },
+    { status: failed ? 502 : 200 },
+  );
 }
