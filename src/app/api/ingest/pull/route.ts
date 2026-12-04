@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
+import { adnQuery } from "@/lib/adn";
+import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { buildCashSummary } from "@/services/cash-summary.service";
 import { applyIngest, type IngestMoney } from "@/services/ingest.service";
 import { getShiftWindows } from "@/services/shift-windows.service";
-import { buildDayReport, type DayShift } from "@/utils/alerts.utils";
+import { buildDayReport, type AdnSale, type DayShift } from "@/utils/alerts.utils";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 import {
   BRANCH_CHECKOUT_COUNT,
@@ -39,9 +41,27 @@ interface ShiftOutcome {
 
 const NO_ROWS = "ADN returned no rows";
 
-// Every shift opened that Caracas day, whatever its status (open ones matter too).
+// ADN sales of the requested registers; undefined (reported as such) if it fails.
+async function daySales(
+  branch: BusinessBranch,
+  date: string,
+  cajas: string[],
+): Promise<AdnSale[] | undefined> {
+  try {
+    const wanted = new Set(cajas.map(Number));
+    return (await adnQuery(branch, DAY_SALES_SQL, [date]))
+      .map((r) => ({ caja: Number(r.caja), usuario: String(r.usuario), hora: String(r.hora) }))
+      .filter((s) => wanted.has(s.caja));
+  } catch (e) {
+    console.error(`Day sales query failed for ${branch} ${date}:`, e);
+    return undefined;
+  }
+}
+
+// Every shift opened between two Caracas days, whatever its status (open ones matter too).
 async function dayShifts(
   branch: BusinessBranch,
+  from: string,
   date: string,
   cajas: string[],
   noData: Set<string>,
@@ -53,7 +73,7 @@ async function dayShifts(
         .collection("register_balances")
         .where("branch", "==", branch)
         .where("checkout_number", "==", Number(c))
-        .where("open_at", ">=", new Date(`${date}T00:00:00-04:00`))
+        .where("open_at", ">=", new Date(`${from}T00:00:00-04:00`))
         .where("open_at", "<=", new Date(`${date}T23:59:59.999-04:00`))
         .get(),
     ),
@@ -166,11 +186,18 @@ export async function POST(req: NextRequest) {
     const simulated = new Map(
       results.filter((r) => r.status === "dry_run" && r.rows).map((r) => [r.shift_id, r.money!]),
     );
-    report = buildDayReport(
-      BUSINESS_BRANCH_MAP[branch].title,
-      date,
-      await dayShifts(branch, date, cajas, noData, simulated),
-    );
+    const week = new Date(Date.parse(`${date}T12:00:00-04:00`) - 6 * 86400_000)
+      .toISOString()
+      .slice(0, 10);
+    const [today, history, sales] = await Promise.all([
+      dayShifts(branch, date, date, cajas, noData, simulated),
+      dayShifts(branch, week, date, cajas, noData, simulated),
+      daySales(branch, date, cajas),
+    ]);
+    report = buildDayReport(BUSINESS_BRANCH_MAP[branch].title, date, today, {
+      sales,
+      history: history.map((s) => s.balance),
+    });
   } catch (e) {
     console.error(`Alert report failed for ${branch} ${date}:`, e);
   }

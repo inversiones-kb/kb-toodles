@@ -2,11 +2,28 @@ import { computeRegisterBalanceDiff, RECONCILIATION_GRACE_COP } from "@/utils/re
 import { numberFormatter } from "@/utils/formatters";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 
-// Phase 1 of docs/plan-alertas.md: rules over one branch/day, computed by the
+// docs/plan-alertas.md phases 1 and 2: rules over one branch/day, computed by the
 // nightly pull. The result is a ready-to-send Telegram (HTML) message, so
 // thresholds and wording change with an app deploy, never in n8n.
 export const BIG_DIFF_COP = 20_000;
 export const OFFSET_NET_COP = 10_000;
+// Sales outside every shift: ignore a few minutes around open/close and stray docs.
+export const SHIFT_GRACE_MIN = 10;
+export const MIN_UNCOVERED_SALES = 5;
+export const REPEAT_SHORTAGES = 3;
+
+export interface AdnSale {
+  caja: number;
+  usuario: string;
+  hora: string; // HH:MM:SS, store local time
+}
+
+export interface DayExtras {
+  // Every ADN sale of the day; undefined if that query failed.
+  sales?: AdnSale[];
+  // Shifts of the last 7 days (report date included), for repeated shortages.
+  history?: RegisterBalance[];
+}
 
 export interface DayShift {
   balance: RegisterBalance;
@@ -17,13 +34,102 @@ export interface DayShift {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const cop = (n: number) => numberFormatter.format(Math.abs(Math.round(n)));
 
-export function buildDayReport(branchTitle: string, date: string, shifts: DayShift[]): string {
+const shortName = (b: RegisterBalance) =>
+  // First name + first surname only: Telegram lines stay short.
+  [b.user_snapshot?.name, b.user_snapshot?.last_name]
+    .map((part) => part?.trim().split(/\s+/)[0])
+    .filter(Boolean)
+    .join(" ") || "sin nombre";
+
+const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+// Firestore Timestamp or Date -> minutes since midnight in Caracas.
+function localMinutes(value: unknown): number | null {
+  const date =
+    value instanceof Date ? value : (value as { toDate?: () => Date } | null | undefined)?.toDate?.();
+  if (!date) return null;
+  return minutes(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/Caracas",
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date),
+  );
+}
+
+// Sales no shift covers: either someone sold without opening a shift, or a shift
+// was opened after (or closed before) the sales. Either way the cash count of
+// that register cannot be trusted until the shifts are fixed.
+function uncoveredSales(shifts: RegisterBalance[], sales: AdnSale[]): string[] {
+  const out: string[] = [];
+  const cajas = [...new Set(sales.map((s) => s.caja))].sort((a, b) => a - b);
+  for (const caja of cajas) {
+    const own = shifts
+      .filter((b) => b.checkout_number === caja)
+      .map((b) => ({
+        b,
+        from: localMinutes(b.open_at),
+        to: localMinutes(b.closed_at) ?? 24 * 60,
+      }))
+      .filter((w): w is { b: RegisterBalance; from: number; to: number } => w.from !== null);
+    const sold = sales.filter((s) => s.caja === caja);
+    const inside = (s: AdnSale, w: { from: number; to: number }) =>
+      minutes(s.hora) >= w.from - SHIFT_GRACE_MIN && minutes(s.hora) <= w.to + SHIFT_GRACE_MIN;
+    const loose = sold.filter((s) => !own.some((w) => inside(s, w)));
+    if (loose.length < MIN_UNCOVERED_SALES) continue;
+
+    const times = loose.map((s) => s.hora.slice(0, 5)).sort();
+    const range = `${times[0]} a ${times[times.length - 1]}`;
+    const empty = own.find((w) => !sold.some((s) => inside(s, w)));
+    if (empty) {
+      out.push(
+        `Caja ${caja} · ${esc(shortName(empty.b))}: turno sin ventas, pero la caja vendió de ${range} (abrió tarde o en otra caja)`,
+      );
+    } else {
+      const users = [...new Set(loose.map((s) => s.usuario))].join(", ");
+      out.push(
+        `Caja ${caja}: ${loose.length} ventas sin turno, ${range} (usuario ADN ${esc(users)})`,
+      );
+    }
+  }
+  return out;
+}
+
+function repeatedShortages(history: RegisterBalance[]): string[] {
+  const byUser = new Map<string, { name: string; diffs: number[] }>();
+  for (const b of history) {
+    if (b.status !== "CHECKED" || b.is_adjustment || b.is_deleted) continue;
+    const { diff } = computeRegisterBalanceDiff(b);
+    if (diff >= -BIG_DIFF_COP) continue;
+    const entry = byUser.get(b.user_id) ?? { name: shortName(b), diffs: [] };
+    entry.diffs.push(diff);
+    byUser.set(b.user_id, entry);
+  }
+  return [...byUser.values()]
+    .filter((e) => e.diffs.length >= REPEAT_SHORTAGES)
+    .map(
+      (e) =>
+        `${esc(e.name)}: ${e.diffs.length} faltantes en 7 días, suman ${cop(e.diffs.reduce((a, b) => a + b, 0))}`,
+    );
+}
+
+export function buildDayReport(
+  branchTitle: string,
+  date: string,
+  shifts: DayShift[],
+  { sales, history = [] }: DayExtras = {},
+): string {
   const live = shifts
     .filter((s) => !s.balance.is_adjustment && !s.balance.is_deleted)
     .sort((a, b) => a.balance.checkout_number - b.balance.checkout_number);
   const [, month, day] = date.split("-");
   const title = `<b>Cuadre ${day}-${month} · ${branchTitle}</b>`;
-  if (!live.length) return `${title}\nSin turnos registrados.`;
+  // A day closed as adjustment period raises nothing.
+  const adjusted = !live.length && shifts.some((s) => s.balance.is_adjustment);
+  const loose =
+    adjusted || !sales ? [] : uncoveredSales(live.map((s) => s.balance), sales);
+  if (!live.length && !loose.length && (sales || adjusted)) return `${title}\nSin turnos registrados.`;
 
   const diffs = new Map(
     live
@@ -41,12 +147,7 @@ export function buildDayReport(branchTitle: string, date: string, shifts: DayShi
   let minor = 0;
   for (const s of live) {
     const b = s.balance;
-    // First name + first surname only: Telegram lines stay short.
-    const name = [b.user_snapshot?.name, b.user_snapshot?.last_name]
-      .map((part) => part?.trim().split(/\s+/)[0])
-      .filter(Boolean)
-      .join(" ");
-    const who = `Caja ${b.checkout_number} · ${esc(name || "sin nombre")}`;
+    const who = `Caja ${b.checkout_number} · ${esc(shortName(b))}`;
     const diff = diffs.get(s);
 
     if (b.status === "OPEN") {
@@ -71,6 +172,9 @@ export function buildDayReport(branchTitle: string, date: string, shifts: DayShi
     const cashBs = b.money?.bs?.cash_system ?? 0;
     if (cashBs > 0) review.push(`${who}: ${cop(cashBs)} Bs en efectivo`);
   }
+
+  urgent.push(...loose, ...repeatedShortages(history));
+  if (sales === undefined) review.push("No se pudo revisar ventas fuera de turno");
 
   const balanced = values.filter((v) => Math.abs(v) <= RECONCILIATION_GRACE_COP).length;
   const sign = Math.round(net) > 0 ? "+" : Math.round(net) < 0 ? "-" : "";

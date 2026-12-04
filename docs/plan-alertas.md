@@ -21,7 +21,11 @@ detectar posibles robos o salidas de dinero sin control.
 ## Decidido
 - Fase 1 implementada en `src/utils/alerts.utils.ts` (la devuelve `/api/ingest/pull` en `report`):
   umbrales 3.000 / 20.000 COP, compensación con neto del día dentro de ±10.000, solo al chat del
-  dueño, mensaje siempre. Pendiente fase 2: usuario de ADN sin turno y faltante repetido.
+  dueño, mensaje siempre.
+- Fase 2 implementada: ventas fuera de todo turno (5 o más, margen de 10 min), turno abierto
+  después de vender, y 3 faltantes de más de 20.000 de la misma cajera en 7 días.
+- **No** se creará un usuario MariaDB de solo lectura: el dueño decidió que las barreras del
+  agente (firma + solo SELECT/WITH) son suficientes.
 - Las alertas corren a **medianoche (hora de Caracas)**, después del pull del día que acaba de cerrar.
 - Los turnos con `is_adjustment: true` (Colón hasta el 2026-12-02; La Fría cuando se ponga al día)
   quedan fuera de alertas, del neto del periodo y del gráfico de diferencias.
@@ -58,6 +62,6 @@ Explorar opciones para que no se cobre en ADN sin turno abierto en la app.
 ## Pendientes previos
 1. La Fría: instalar `adn-agent`, quitar `StockServer` y `MasterMachineDaily`, poblar sus pendientes.
 2. n8n: `POST /api/ingest/pull` diario por sucursal (primera prueba del pull desde Vercel).
-3. Usuario MariaDB de solo lectura `adn_agent` en lugar del usuario del sistema de cobro.
+3. (Descartado) usuario MariaDB de solo lectura.
 4. `/consulta` lento en Telegram.
 5. Eliminar `/api/ingest` y `/api/ingest/shifts` cuando ambas sucursales usen el pull.

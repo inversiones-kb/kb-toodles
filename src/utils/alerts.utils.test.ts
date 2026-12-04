@@ -19,7 +19,7 @@ const shift = (caja: number, diff: number, extra: object = {}, noAdnData = false
       ...extra,
     },
   }) as unknown as DayShift;
-const report = (...s: DayShift[]) => buildDayReport("Colón", "2026-12-03", s);
+const report = (...s: DayShift[]) => buildDayReport("Colón", "2026-12-03", s, { sales: [] });
 
 test("clean day still reports", () => assert.match(report(shift(1, 0)), /1 cuadran[\s\S]*Todo en orden/));
 test("unoffset shortage is urgent, name escaped", () =>
@@ -39,3 +39,27 @@ test("counted money without ADN data is urgent", () =>
   assert.match(report(shift(1, 0, { status: "PENDING" }, true)), /🔴 .*ADN no tiene datos/));
 test("adjustment shifts are ignored", () =>
   assert.match(report(shift(1, -900_000, { is_adjustment: true })), /Sin turnos/));
+
+const at = (hhmm: string) => new Date(`2026-12-03T${hhmm}:00-04:00`);
+const sales = (caja: number, ...horas: string[]) =>
+  horas.map((h) => ({ caja, usuario: "103", hora: `${h}:00` }));
+const withSales = (s: DayShift[], list: ReturnType<typeof sales>, history: DayShift[] = []) =>
+  buildDayReport("La Fría", "2026-12-03", s, { sales: list, history: history.map((h) => h.balance) });
+const morning = sales(1, "09:46", "11:00", "13:00", "15:00", "18:34");
+
+test("shift opened after the sales", () =>
+  assert.match(
+    withSales([shift(1, 0, { open_at: at("18:54"), closed_at: at("20:20") })], morning),
+    /🔴 Caja 1 .*turno sin ventas.*09:46 a 18:34/,
+  ));
+test("register selling with no shift at all", () =>
+  assert.match(withSales([], morning), /🔴 Caja 1: 5 ventas sin turno.*usuario ADN 103/));
+test("covered sales, grace and strays stay quiet", () => {
+  const s = shift(1, 0, { open_at: at("09:50"), closed_at: at("18:30") });
+  assert.doesNotMatch(withSales([s], [...morning, ...sales(1, "07:00", "21:00")]), /🔴/);
+});
+test("repeated shortages by the same cashier", () => {
+  const s = shift(1, -30_000, { user_id: "u1" });
+  assert.match(withSales([s], [], [s, s, s]), /3 faltantes en 7 días, suman 90\.000/);
+  assert.doesNotMatch(withSales([s], [], [s, s]), /en 7 días/);
+});
