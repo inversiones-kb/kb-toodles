@@ -58,6 +58,7 @@ export async function getShiftWindows(
     .flatMap((doc) => {
       const openAt = toDate(doc.data().open_at);
       const closedAt = toDate(doc.data().closed_at);
+      if (doc.data().is_deleted) return [];
       if (!openAt || !closedAt || !eligibleStatuses.includes(doc.data().status)) return [];
       return [{ id: doc.id, start_time: toLocalTime(openAt), end_time: toLocalTime(closedAt) }];
     })

@@ -35,6 +35,7 @@ detectar posibles robos o salidas de dinero sin control.
 | Faltante repetido | misma cajera o caja con varios faltantes en N días | alta |
 | Ventas fuera de turno | ADN tiene movimientos de la caja fuera de [apertura, cierre] | media |
 | Usuario de ADN sin turno | `DCL_USUARIO` cobra en una caja sin turno en la app que cubra esas horas (causó faltantes falsos en La Fría, nov. 2026) | alta |
+| Turno abierto después de vender | la ventana del turno no tiene ventas en ADN pero la caja sí vendió ese día; incluir hora de la primera y última venta (La Fría caja 1, 03-12) | alta: es error de apertura, no faltante |
 | Turnos solapados / sin cerrar | dos turnos de una caja se cruzan, o queda OPEN al día siguiente | media |
 | Bolívares en efectivo | cash_system > 0 (ya existe webhook) | media |
 | Dinero sin datos en ADN | turno contado y ADN sin filas | alta |
