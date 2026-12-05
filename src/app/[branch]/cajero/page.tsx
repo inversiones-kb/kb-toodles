@@ -15,6 +15,7 @@ import {
 import {
   Avatar,
   Button,
+  Checkbox,
   Modal,
   ModalBody,
   ModalContent,
@@ -29,7 +30,11 @@ import { useAuthStore } from "../../context/AuthProvider";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { RegisterBalance } from "@/validations/registerBalance.validations";
 import { where } from "firebase/firestore";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  getCheckoutOccupant,
+  getUnclaimedSalesStart,
+} from "@/actions/checkout.actions";
 import { toast } from "sonner";
 import {
   createRegisterBalance,
@@ -45,7 +50,7 @@ import { useParams, useRouter } from "next/navigation";
 import { logoutUser } from "@/services/auth.service";
 import BranchLink from "@/components/general/BranchLink";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
-import { BusinessBranch } from "@/types/businessBranch.types";
+import { BRANCH_CHECKOUT_COUNT, BusinessBranch } from "@/types/businessBranch.types";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
 
 export default function CashierPage() {
@@ -62,7 +67,7 @@ export default function CashierPage() {
   const clearAuth = useAuthStore((state) => state.clearAuth);
 
   const {
-    data: activeShifts,
+    data: openShifts,
     isLoading: shiftLoading,
     error,
     refetch,
@@ -70,6 +75,11 @@ export default function CashierPage() {
     "register_balances",
     [where("user_id", "==", user?.uid || ""), where("status", "==", "OPEN")],
     [user?.uid], // 🔥 CRUCIAL: Solo se vuelve a ejecutar si el usuario cambia
+  );
+
+  // A soft-deleted shift stays OPEN in the database: never offer to continue it.
+  const activeShifts = openShifts.filter(
+    (e) => !e.is_deleted && e.branch === branch,
   );
 
   const { currentShift, setCurrentShift, clearCurrentShift } =
@@ -105,6 +115,40 @@ export default function CashierPage() {
     [shift],
   );
 
+  const ownsSelected = activeShifts.some(
+    (e) => e.checkout_number === checkoutNumber,
+  );
+  const picking = !shiftLoading && !shift && !ownsSelected;
+
+  // Hints for the selected register. Kept with its register number so a slow
+  // answer for a previous selection is never shown.
+  const [hint, setHint] = useState<{
+    caja: number;
+    occupant: string | null;
+    salesSince: string | null;
+  } | null>(null);
+  const [useSalesStart, setUseSalesStart] = useState(true);
+
+  useEffect(() => {
+    if (!picking || !branch) return;
+    let stale = false;
+    setHint(null);
+    setUseSalesStart(true);
+    Promise.all([
+      getCheckoutOccupant(branch, checkoutNumber),
+      getUnclaimedSalesStart(branch, checkoutNumber),
+    ])
+      .then(([occupant, salesSince]) => {
+        if (!stale) setHint({ caja: checkoutNumber, occupant, salesSince });
+      })
+      .catch(console.error);
+    return () => {
+      stale = true;
+    };
+  }, [picking, branch, checkoutNumber]);
+
+  const currentHint = picking && hint?.caja === checkoutNumber ? hint : null;
+
   const handleOpenShift = async () => {
     if (!user || !branch) return;
     const existingShift = activeShifts.find(
@@ -120,6 +164,19 @@ export default function CashierPage() {
     }
 
     setIsLoading(true);
+    const occupant = await getCheckoutOccupant(branch, checkoutNumber).catch(
+      () => null,
+    );
+    if (occupant) {
+      setIsLoading(false);
+      return toast.error(
+        `La caja #${checkoutNumber} tiene un turno abierto de ${occupant}. Debe cerrarlo antes.`,
+      );
+    }
+    const openAt =
+      useSalesStart && currentHint?.salesSince
+        ? new Date(currentHint.salesSince)
+        : undefined;
     const res = await openRegisterBalance({
       checkout_number: checkoutNumber,
       user_snapshot: {
@@ -133,7 +190,7 @@ export default function CashierPage() {
       total_expenses: 0,
       total_mobile_payments: 0,
       branch,
-    });
+    }, openAt);
     /* const res = await createUser(data); */
 
     setIsLoading(false);
@@ -370,7 +427,7 @@ export default function CashierPage() {
             <div className="flex flex-col gap-3">
               <p>Caja número</p>
               <div className="flex-1 flex h-full gap-2">
-                {new Array(5).fill("").map((_, i) => (
+                {new Array(BRANCH_CHECKOUT_COUNT[branch] ?? 5).fill("").map((_, i) => (
                   <Button
                     key={i}
                     variant="faded"
@@ -389,6 +446,29 @@ export default function CashierPage() {
                   </Button>
                 ))}
               </div>
+              {currentHint?.occupant ? (
+                <p className="text-sm text-warning">
+                  La caja #{checkoutNumber} tiene un turno abierto de{" "}
+                  {currentHint.occupant}. Debe cerrarlo antes de que abras el tuyo.
+                </p>
+              ) : currentHint?.salesSince ? (
+                <Checkbox
+                  size="sm"
+                  isSelected={useSalesStart}
+                  onValueChange={setUseSalesStart}
+                >
+                  <span className="text-warning">
+                    Esta caja vende desde las{" "}
+                    {new Date(currentHint.salesSince).toLocaleTimeString("es-VE", {
+                      timeZone: "America/Caracas",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    . Abrir el turno desde esa hora. Si no fueron tus ventas,
+                    revisa que sea tu caja.
+                  </span>
+                </Checkbox>
+              ) : null}
               <Button
                 type="button"
                 className="flex flex-col p-3 items-center rounded-xl bg-layer-3 h-fit"

@@ -25,13 +25,15 @@ export const openRegisterBalance = async (
     | "total_mobile_payments"
   > &
     Pick<RegisterBalance, "user_snapshot" | "user_id">,
+  // Set when the register already sold before the cashier opened the shift.
+  openAt?: Date,
 ): Promise<CustomApiResponse> => {
   const coll = collection(db, "register_balances");
   try {
     const newDoc = await addDoc(coll, {
       ...data,
       created_at: new Date(),
-      open_at: new Date(),
+      open_at: openAt ?? new Date(),
       closed_at: null,
       total_expenses: 0,
       is_deleted: false,
