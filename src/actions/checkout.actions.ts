@@ -4,11 +4,9 @@ import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { BRANCH_CHECKOUT_COUNT, type BusinessBranch } from "@/types/businessBranch.types";
-import { firstUnclaimedSale } from "@/utils/checkout.utils";
+import { caracasDay, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
 
 const TIME_ZONE = "America/Caracas";
-const caracasDate = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(new Date());
 const dayStart = (date: string) => new Date(`${date}T00:00:00-04:00`);
 const valid = (branch: BusinessBranch, caja: number) =>
   Number.isInteger(caja) && caja >= 1 && caja <= (BRANCH_CHECKOUT_COUNT[branch] ?? 0);
@@ -30,7 +28,7 @@ export async function getCheckoutOccupant(
   if (!valid(branch, caja)) return null;
   try {
     const open = await shiftsOf(branch, caja).where("status", "==", "OPEN").get();
-    const today = dayStart(caracasDate());
+    const today = dayStart(caracasDay(new Date()));
     const shift = open.docs
       .map((d) => d.data())
       .find((d) => !d.is_deleted && d.open_at?.toDate() >= today);
@@ -50,7 +48,7 @@ export async function getUnclaimedSalesStart(
 ): Promise<string | null> {
   if (!valid(branch, caja)) return null;
   try {
-    const date = caracasDate();
+    const date = caracasDay(new Date());
     const time = new Intl.DateTimeFormat("en-GB", {
       timeZone: TIME_ZONE,
       hour12: false,
@@ -71,6 +69,28 @@ export async function getUnclaimedSalesStart(
     return first ? new Date(`${date}T${first}-04:00`).toISOString() : null;
   } catch (e) {
     console.error("getUnclaimedSalesStart failed:", e);
+    return null;
+  }
+}
+
+// Closing time to store for a shift (ISO). Differs from "now" only when the
+// shift is being closed on a later day. Null if it cannot be worked out.
+export async function getClosingTime(shiftId: string): Promise<string | null> {
+  try {
+    const shift = (await adminDb!.collection("register_balances").doc(shiftId).get()).data();
+    const openAt: Date | undefined = shift?.open_at?.toDate();
+    if (!shift || !openAt) return null;
+    const others = await shiftsOf(shift.branch, shift.checkout_number)
+      .where("open_at", ">", openAt)
+      .where("open_at", "<=", new Date(`${caracasDay(openAt)}T23:59:59-04:00`))
+      .get();
+    const openings = others.docs
+      .map((d) => d.data())
+      .filter((d) => !d.is_deleted)
+      .map((d) => d.open_at.toDate() as Date);
+    return closingTime(openAt, new Date(), openings).toISOString();
+  } catch (e) {
+    console.error("getClosingTime failed:", e);
     return null;
   }
 }

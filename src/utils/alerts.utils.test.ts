@@ -63,3 +63,19 @@ test("repeated shortages by the same cashier", () => {
   assert.match(withSales([s], [], [s, s, s]), /3 faltantes en 7 días, suman 90\.000/);
   assert.doesNotMatch(withSales([s], [], [s, s]), /en 7 días/);
 });
+
+test("a shift left open on an earlier day is reported", () => {
+  const old = shift(3, 0, { status: "OPEN", open_at: new Date("2026-11-30T14:26:00-04:00") }).balance;
+  const text = buildDayReport("La Fría", "2026-12-03", [], { sales: [], forgotten: [old] });
+  assert.match(text, /🟡 Caja 3 .*turno abierto desde 30-11/);
+});
+
+test("late shifts reconciled by this run are listed", () => {
+  const opened = { open_at: new Date("2026-12-01T08:00:00-04:00") };
+  const text = buildDayReport("Colón", "2026-12-03", [], {
+    sales: [],
+    recovered: [shift(1, 0, opened).balance, shift(2, -50_000, opened).balance],
+  });
+  assert.match(text, /🟡 Recuperado 01-12 · Caja 1 .*cuadra/);
+  assert.match(text, /🔴 Recuperado 01-12 · Caja 2 .*faltan 50\.000/);
+});

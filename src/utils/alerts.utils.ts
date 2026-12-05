@@ -1,4 +1,5 @@
 import { computeRegisterBalanceDiff, RECONCILIATION_GRACE_COP } from "@/utils/reconciliation.utils";
+import { caracasDay } from "@/utils/checkout.utils";
 import { numberFormatter } from "@/utils/formatters";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 
@@ -23,6 +24,10 @@ export interface DayExtras {
   sales?: AdnSale[];
   // Shifts of the last 7 days (report date included), for repeated shortages.
   history?: RegisterBalance[];
+  // Shifts still OPEN that were opened before the report date.
+  forgotten?: RegisterBalance[];
+  // Shifts of earlier days that this run reconciled.
+  recovered?: RegisterBalance[];
 }
 
 export interface DayShift {
@@ -96,6 +101,19 @@ function uncoveredSales(shifts: RegisterBalance[], sales: AdnSale[]): string[] {
   return out;
 }
 
+// dd-mm in store time.
+const localDay = (value: unknown) => {
+  const date =
+    value instanceof Date ? value : (value as { toDate?: () => Date } | null | undefined)?.toDate?.();
+  return date ? caracasDay(date).split("-").reverse().slice(0, 2).join("-") : "?";
+};
+
+const forgottenShifts = (shifts: RegisterBalance[]) =>
+  shifts
+    .filter((b) => b.status === "OPEN" && !b.is_deleted)
+    .sort((a, b) => a.checkout_number - b.checkout_number)
+    .map((b) => `Caja ${b.checkout_number} · ${esc(shortName(b))}: turno abierto desde ${localDay(b.open_at)}`);
+
 function repeatedShortages(history: RegisterBalance[]): string[] {
   const byUser = new Map<string, { name: string; diffs: number[] }>();
   for (const b of history) {
@@ -118,7 +136,7 @@ export function buildDayReport(
   branchTitle: string,
   date: string,
   shifts: DayShift[],
-  { sales, history = [] }: DayExtras = {},
+  { sales, history = [], forgotten = [], recovered = [] }: DayExtras = {},
 ): string {
   const live = shifts
     .filter((s) => !s.balance.is_adjustment && !s.balance.is_deleted)
@@ -129,7 +147,9 @@ export function buildDayReport(
   const adjusted = !live.length && shifts.some((s) => s.balance.is_adjustment);
   const loose =
     adjusted || !sales ? [] : uncoveredSales(live.map((s) => s.balance), sales);
-  if (!live.length && !loose.length && (sales || adjusted)) return `${title}\nSin turnos registrados.`;
+  const old = forgottenShifts(forgotten);
+  if (!live.length && !loose.length && !old.length && !recovered.length && (sales || adjusted))
+    return `${title}\nSin turnos registrados.`;
 
   const diffs = new Map(
     live
@@ -173,7 +193,15 @@ export function buildDayReport(
     if (cashBs > 0) review.push(`${who}: ${cop(cashBs)} Bs en efectivo`);
   }
 
+  for (const b of recovered) {
+    const { diff } = computeRegisterBalanceDiff(b);
+    const result =
+      Math.abs(diff) <= RECONCILIATION_GRACE_COP ? "cuadra" : `${diff < 0 ? "faltan" : "sobran"} ${cop(diff)}`;
+    const text = `Recuperado ${localDay(b.open_at)} · Caja ${b.checkout_number} · ${esc(shortName(b))}: ${result}`;
+    (diff < -BIG_DIFF_COP ? urgent : review).push(text);
+  }
   urgent.push(...loose, ...repeatedShortages(history));
+  review.push(...old);
   if (sales === undefined) review.push("No se pudo revisar ventas fuera de turno");
 
   const balanced = values.filter((v) => Math.abs(v) <= RECONCILIATION_GRACE_COP).length;

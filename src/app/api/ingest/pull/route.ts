@@ -4,8 +4,9 @@ import { adnQuery } from "@/lib/adn";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { buildCashSummary } from "@/services/cash-summary.service";
 import { applyIngest, type IngestMoney } from "@/services/ingest.service";
-import { getShiftWindows } from "@/services/shift-windows.service";
+import { getShiftWindows, type ShiftWindow } from "@/services/shift-windows.service";
 import { buildDayReport, type AdnSale, type DayShift } from "@/utils/alerts.utils";
+import { caracasDay } from "@/utils/checkout.utils";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 import {
   BRANCH_CHECKOUT_COUNT,
@@ -22,6 +23,8 @@ import {
 // writes nothing.
 // cajas defaults to every register of the branch (one without shifts is a no-op);
 // date defaults to yesterday in Caracas (the business day that just closed).
+// Pulling yesterday also catches up closed PENDING shifts of the 6 days before
+// it, so a shift closed late is still reconciled.
 export const maxDuration = 60;
 
 function yesterdayCaracas(): string {
@@ -30,6 +33,7 @@ function yesterdayCaracas(): string {
 }
 
 interface ShiftOutcome {
+  date: string;
   caja: string;
   shift_id: string;
   status: "ingested" | "skipped" | "error" | "dry_run";
@@ -58,6 +62,79 @@ async function daySales(
   }
 }
 
+async function pullShift(
+  branch: BusinessBranch,
+  date: string,
+  caja: string,
+  shift: ShiftWindow,
+  { includeChecked, dryRun }: { includeChecked: boolean; dryRun: boolean },
+): Promise<ShiftOutcome> {
+  const base = { date, caja, shift_id: shift.id };
+  try {
+    const { money, rowCount } = await buildCashSummary(
+      branch, date, caja, shift.start_time, shift.end_time,
+    );
+    if (dryRun) {
+      const window = `${shift.start_time}-${shift.end_time}`;
+      return { ...base, status: "dry_run", window, rows: rowCount, money };
+    }
+    // Same guard master-machine had: never overwrite good values with zeros.
+    if (rowCount === 0) return { ...base, status: "skipped", message: NO_ROWS };
+    const r = await applyIngest(shift.id, money, includeChecked);
+    return r.ok ? { ...base, status: "ingested" } : { ...base, status: "skipped", message: r.message };
+  } catch (e) {
+    console.error(`Pull ingest failed for ${branch} caja ${caja} shift ${shift.id}:`, e);
+    return { ...base, status: "error", message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// Closed shifts still PENDING from the 6 days before `date`. Adjustment-period
+// shifts are history already closed as-is: never touched.
+// ponytail: shifts without ADN data are retried each night until they age out.
+async function lateShifts(branch: BusinessBranch, date: string, cajas: string[]) {
+  const snapshot = await adminDb!
+    .collection("register_balances")
+    .where("branch", "==", branch)
+    .where("status", "==", "PENDING")
+    .get();
+  const from = new Date(`${daysBefore(date, 6)}T00:00:00-04:00`);
+  const to = new Date(`${date}T00:00:00-04:00`);
+  const wanted = new Set(cajas.map(Number));
+  const days = new Set<string>();
+  for (const doc of snapshot.docs) {
+    const d = doc.data();
+    const openAt: Date | undefined = d.open_at?.toDate();
+    if (!openAt || openAt < from || openAt >= to) continue;
+    if (d.is_deleted || d.is_adjustment || !wanted.has(d.checkout_number)) continue;
+    days.add(`${caracasDay(openAt)}|${d.checkout_number}`);
+  }
+  const ids = new Set(snapshot.docs.filter((x) => !x.data().is_adjustment).map((x) => x.id));
+  const out: { date: string; caja: string; shift: ShiftWindow }[] = [];
+  for (const key of [...days].sort()) {
+    const [day, number] = key.split("|");
+    for (const shift of await getShiftWindows(branch, Number(number), day, false)) {
+      if (ids.has(shift.id)) out.push({ date: day, caja: number.padStart(2, "0"), shift });
+    }
+  }
+  return out;
+}
+
+const daysBefore = (date: string, n: number) =>
+  new Date(Date.parse(`${date}T12:00:00-04:00`) - n * 86400_000).toISOString().slice(0, 10);
+
+// Shifts nobody closed, opened before the report day (equality filters only).
+async function openBefore(branch: BusinessBranch, date: string): Promise<RegisterBalance[]> {
+  const snapshot = await adminDb!
+    .collection("register_balances")
+    .where("branch", "==", branch)
+    .where("status", "==", "OPEN")
+    .get();
+  const start = new Date(`${date}T00:00:00-04:00`);
+  return snapshot.docs
+    .map((d) => d.data())
+    .filter((d) => d.open_at?.toDate() < start) as RegisterBalance[];
+}
+
 // Every shift opened between two Caracas days, whatever its status (open ones matter too).
 async function dayShifts(
   branch: BusinessBranch,
@@ -81,7 +158,7 @@ async function dayShifts(
   return snapshots
     .flatMap((s) => s.docs)
     .map((d) => {
-      const balance = d.data() as RegisterBalance;
+      const balance = { ...d.data(), id: d.id } as RegisterBalance;
       const m = simulated.get(d.id);
       if (m) {
         balance.status = "CHECKED";
@@ -137,39 +214,25 @@ export async function POST(req: NextRequest) {
     try {
       shifts = await getShiftWindows(branch, Number(caja), date, includeChecked || dryRun);
     } catch (e) {
-      results.push({ caja, shift_id: "", status: "error", message: String(e) });
+      results.push({ date, caja, shift_id: "", status: "error", message: String(e) });
       continue;
     }
     for (const shift of shifts) {
-      try {
-        const { money, rowCount } = await buildCashSummary(
-          branch, date, caja, shift.start_time, shift.end_time,
-        );
-        if (dryRun) {
-          const window = `${shift.start_time}-${shift.end_time}`;
-          results.push({ caja, shift_id: shift.id, status: "dry_run", window, rows: rowCount, money });
-          continue;
-        }
-        if (rowCount === 0) {
-          // Same guard master-machine had: never overwrite good values with zeros.
-          results.push({ caja, shift_id: shift.id, status: "skipped", message: NO_ROWS });
-          continue;
-        }
-        const r = await applyIngest(shift.id, money, includeChecked);
+      results.push(await pullShift(branch, date, caja, shift, { includeChecked, dryRun }));
+    }
+  }
+
+  // Nightly run only: asking for an older date stays limited to that date.
+  if (date === yesterdayCaracas()) {
+    try {
+      for (const late of await lateShifts(branch, date, cajas)) {
         results.push(
-          r.ok
-            ? { caja, shift_id: shift.id, status: "ingested" }
-            : { caja, shift_id: shift.id, status: "skipped", message: r.message },
+          await pullShift(branch, late.date, late.caja, late.shift, { includeChecked: false, dryRun }),
         );
-      } catch (e) {
-        console.error(`Pull ingest failed for ${branch} caja ${caja} shift ${shift.id}:`, e);
-        results.push({
-          caja,
-          shift_id: shift.id,
-          status: "error",
-          message: e instanceof Error ? e.message : String(e),
-        });
       }
+    } catch (e) {
+      console.error(`Catch-up failed for ${branch} ${date}:`, e);
+      results.push({ date, caja: "", shift_id: "", status: "error", message: String(e) });
     }
   }
 
@@ -186,17 +249,22 @@ export async function POST(req: NextRequest) {
     const simulated = new Map(
       results.filter((r) => r.status === "dry_run" && r.rows).map((r) => [r.shift_id, r.money!]),
     );
-    const week = new Date(Date.parse(`${date}T12:00:00-04:00`) - 6 * 86400_000)
-      .toISOString()
-      .slice(0, 10);
-    const [today, history, sales] = await Promise.all([
+    const recovered = new Set(
+      results
+        .filter((r) => r.date !== date && (r.status === "ingested" || (r.status === "dry_run" && r.rows)))
+        .map((r) => r.shift_id),
+    );
+    const [today, history, sales, forgotten] = await Promise.all([
       dayShifts(branch, date, date, cajas, noData, simulated),
-      dayShifts(branch, week, date, cajas, noData, simulated),
+      dayShifts(branch, daysBefore(date, 6), date, cajas, noData, simulated),
       daySales(branch, date, cajas),
+      openBefore(branch, date),
     ]);
     report = buildDayReport(BUSINESS_BRANCH_MAP[branch].title, date, today, {
       sales,
       history: history.map((s) => s.balance),
+      forgotten,
+      recovered: history.map((s) => s.balance).filter((b) => recovered.has(b.id)),
     });
   } catch (e) {
     console.error(`Alert report failed for ${branch} ${date}:`, e);

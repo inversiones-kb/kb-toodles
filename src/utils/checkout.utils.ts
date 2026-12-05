@@ -5,3 +5,34 @@ export function firstUnclaimedSale(sales: string[], closes: string[]): string | 
   const lastClose = closes.reduce((a, b) => (b > a ? b : a), "");
   return sales.filter((s) => s > lastClose).sort()[0] ?? null;
 }
+
+const TIME_ZONE = "America/Caracas";
+
+export const caracasDay = (date: Date) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(date);
+
+// The ADN pull matches sales by time of day only, so a shift must close on the
+// day it opened. A late close is stamped at the end of that day (the window then
+// covers the same sales as "last sale" would, without asking ADN), or just before
+// the next shift opened on the same register.
+export function closingTime(openAt: Date, now: Date, otherOpenings: Date[] = []): Date {
+  const day = caracasDay(openAt);
+  if (day === caracasDay(now)) return now;
+  const next = otherOpenings
+    .filter((d) => d > openAt && caracasDay(d) === day)
+    .sort((a, b) => a.getTime() - b.getTime())[0];
+  return next ? new Date(next.getTime() - 1000) : new Date(`${day}T23:59:59-04:00`);
+}
+
+// From this store time on, a cashier with an open shift is reminded to close it.
+const REMIND_FROM: Record<string, string> = { colon: "18:30", "la-fria": "20:00" };
+
+export function closeReminderDue(branch: string, now: Date): boolean {
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TIME_ZONE,
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(now);
+  return time >= (REMIND_FROM[branch] ?? "19:00");
+}

@@ -51,6 +51,7 @@ import { logoutUser } from "@/services/auth.service";
 import BranchLink from "@/components/general/BranchLink";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { BRANCH_CHECKOUT_COUNT, BusinessBranch } from "@/types/businessBranch.types";
+import { caracasDay, closeReminderDue } from "@/utils/checkout.utils";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
 
 export default function CashierPage() {
@@ -114,6 +115,28 @@ export default function CashierPage() {
     ],
     [shift],
   );
+
+  // Re-render every minute so the evening reminder shows on a page left open.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const openedOn = (s: RegisterBalance) =>
+    caracasDay(
+      (s.open_at as unknown as { toDate?: () => Date })?.toDate?.() ??
+        new Date(s.open_at),
+    );
+  const forgotten = activeShifts.filter((s) => openedOn(s) < caracasDay(now));
+  const closeToday =
+    closeReminderDue(branch, now) &&
+    activeShifts.some((s) => openedOn(s) === caracasDay(now));
+
+  const closeShift = (s: RegisterBalance) => {
+    setCurrentShift({ shift_id: s.id, checkout_number: s.checkout_number });
+    router.push("/cajero/cierre-de-caja");
+  };
 
   const ownsSelected = activeShifts.some(
     (e) => e.checkout_number === checkoutNumber,
@@ -270,6 +293,28 @@ export default function CashierPage() {
             Salir
           </Button>
         </div>
+
+        {forgotten.map((s) => (
+          <div
+            key={s.id}
+            className="flex items-center justify-between gap-3 rounded-xl bg-warning/10 p-3"
+          >
+            <p className="text-sm text-warning">
+              Tienes un turno sin cerrar del{" "}
+              {openedOn(s).split("-").reverse().slice(0, 2).join("-")} (caja #
+              {s.checkout_number}).
+            </p>
+            <Button size="sm" color="warning" variant="flat" onPress={() => closeShift(s)}>
+              Cerrarlo
+            </Button>
+          </div>
+        ))}
+
+        {closeToday ? (
+          <p className="text-sm text-warning rounded-xl bg-warning/10 p-3">
+            Recuerda cerrar tu turno antes de apagar el computador.
+          </p>
+        ) : null}
 
         {shiftLoading ? <Spinner label="Cargando turno" /> : null}
 

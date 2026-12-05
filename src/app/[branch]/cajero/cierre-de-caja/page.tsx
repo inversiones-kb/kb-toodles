@@ -55,10 +55,16 @@ import { NumericFormat } from "react-number-format";
 import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
 import { MobilePayment } from "@/validations/mobile_payment.validations";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
+import { getClosingTime } from "@/actions/checkout.actions";
+import { caracasDay, closingTime } from "@/utils/checkout.utils";
 import { useDoc } from "@/hooks/useDoc";
 import { useFocusNextFieldOnEnter } from "@/utils/formKeyNav";
 import ExpenseRow from "@/components/cajero/ExpenseRow";
 import MobilePaymentRow from "@/components/cajero/MobilePaymentRow";
+
+// Firestore hands back a Timestamp where the type says Date.
+const toDate = (value: unknown): Date =>
+  (value as { toDate?: () => Date })?.toDate?.() ?? new Date(value as Date);
 
 export default function CashierRegisterBalancePage() {
   const user = useAuthStore((store) => store.user);
@@ -181,8 +187,13 @@ export default function CashierRegisterBalancePage() {
 
     if (!user) return toast.error("No estás autenticado");
 
+    const stamped = await getClosingTime(shift.id).catch(() => null);
+
     const res = await updateRegisterBalance(shift.id, {
-      closed_at: new Date(),
+      // Fallback keeps the close on the opening day even if the lookup fails.
+      closed_at: stamped
+        ? new Date(stamped)
+        : closingTime(toDate(shift.open_at), new Date()),
       money: pendingData.money,
       z_report_number: pendingData.z_report_number,
       is_fiscal: pendingData.is_fiscal,
