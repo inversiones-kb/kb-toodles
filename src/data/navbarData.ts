@@ -11,6 +11,7 @@ import {
   IconCircleDashedCheck,
   IconKey,
   IconHours24,
+  IconPackages,
 } from "@tabler/icons-react";
 
 interface NavbarItem extends NavbarSection {
@@ -45,6 +46,18 @@ export const NAVBAR_DATA: NavbarSection[] = [
         href: "/dashboard/cuadre-de-cajas/crear",
         Icon: IconPlus,
       }, */
+    ],
+    mobile: true,
+  },
+  {
+    name: "Inventario",
+    Icon: IconPackages,
+    items: [
+      {
+        name: "Ver",
+        href: "/dashboard/inventario",
+        Icon: IconEye,
+      },
     ],
     mobile: true,
   },

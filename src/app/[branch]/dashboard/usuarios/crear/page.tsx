@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { UserInput, createUserSchema } from "@/validations/user.validations";
 import useEmployees from "@/hooks/employee/useEmployees";
 import { createUserAction } from "@/actions/user.actions";
+import { auth } from "@/firebaseConfig";
 import UserForm from "@/components/user/UserForm";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 
@@ -41,7 +42,7 @@ export default function CreateUserPage() {
   const { employees, isLoading: employeesLoading } = useEmployees({});
 
   const onSubmit = async (data: UserInput) => {
-    const res = await createUserAction(data);
+    const res = await createUserAction(data, await auth.currentUser?.getIdToken());
 
     if (!res.success) {
       return toast.error(res.message);

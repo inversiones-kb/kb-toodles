@@ -1,0 +1,34 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { adminDb } from "@/config/firebase-admin";
+
+// Verifies a Firebase ID token with jose directly: importing
+// firebase-admin/auth can crash a route at load time (see
+// src/config/firebase-admin-auth.ts).
+const JWKS = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),
+);
+
+/** For route handlers: reads `Authorization: Bearer <idToken>`. */
+export function isAdminRequest(request: Request): Promise<boolean> {
+  return isAdminToken(request.headers.get("authorization")?.replace(/^Bearer /, ""));
+}
+
+/** True only for the ID token of a signed-in, active ADMIN user. */
+export async function isAdminToken(token: string | undefined): Promise<boolean> {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!token || !projectId || !adminDb) return false;
+  let uid: string | undefined;
+  try {
+    const { payload } = await jwtVerify(token, JWKS, {
+      algorithms: ["RS256"],
+      audience: projectId,
+      issuer: `https://securetoken.google.com/${projectId}`,
+    });
+    uid = payload.sub;
+  } catch {
+    return false;
+  }
+  if (!uid) return false;
+  const user = (await adminDb.collection("users").doc(uid).get()).data();
+  return user?.role === "ADMIN" && user.is_active === true && !user.is_deleted;
+}

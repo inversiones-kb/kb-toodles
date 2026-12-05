@@ -1,0 +1,28 @@
+// Read-only inventory queries (run with adnQuery). Only real items: 6-digit
+// codes, so promotions/combos (PR..., etc.) are left out.
+
+// Price list "A" + unit "UND" gives exactly one price row per product (Colón
+// also has a list "B" for a few codes). PRE_PRECIOCOP is the real POS price,
+// saldoinv ADN's own stock balance (same as agent/main.go's /products).
+export const CATALOG_SQL = `
+SELECT p.PDT_CODIGO AS code, p.PDT_DESCRIPCION AS name,
+  CAST(pr.PRE_PRECIOCOP AS DOUBLE) AS price, CAST(IFNULL(s.stock, 0) AS DOUBLE) AS stock
+FROM ADN_PRODUCTOS p
+INNER JOIN ADN_PRECIOS pr ON pr.PRE_UGR_PDT_CODIGO = p.PDT_CODIGO
+  AND pr.PRE_PLT_LISTA = 'A' AND pr.PRE_UGR_UND_ID = 'UND'
+LEFT JOIN (SELECT CODIGO, SUM(SALDOF) AS stock FROM saldoinv GROUP BY CODIGO) s ON s.CODIGO = p.PDT_CODIGO
+WHERE p.PDT_ESTADO = '1' AND p.PDT_CODIGO REGEXP '^[0-9]{6}$'
+ORDER BY p.PDT_CODIGO`;
+
+// Stock entries from purchase documents, one row per product/date/supplier.
+// ponytail: returns the whole history (~17k movements today) and the app keeps
+// the latest; the agent caps at 50.000 rows, so add a date floor before that.
+export const ENTRIES_SQL = `
+SELECT m.MPR_UPP_PDT_CODIGO AS code, DATE_FORMAT(d.DPV_FECHA, '%Y-%m-%d') AS date,
+  v.PVD_NOMBRE AS supplier, CAST(SUM(m.MPR_CANTIDAD) AS DOUBLE) AS qty
+FROM ADN_MOVPRO m
+INNER JOIN ADN_DOCPRO d ON d.DPV_NUMERO = m.MPR_DPV_NUMERO AND d.DPV_TDT_CODIGO = m.MPR_DPV_TDT_CODIGO
+  AND d.DPV_SCS_CODIGO = m.MPR_DPV_SCS_CODIGO AND d.DPV_PVD_CODIGO = m.MPR_DPV_PVD_CODIGO
+LEFT JOIN ADN_PROVEEDORES v ON v.PVD_CODIGO = d.DPV_PVD_CODIGO
+WHERE m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0 AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D'
+GROUP BY code, date, supplier`;

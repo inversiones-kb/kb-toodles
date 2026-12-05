@@ -2,6 +2,7 @@
 
 import { adminDb } from "@/config/firebase-admin";
 import { adminAuth } from "@/config/firebase-admin-auth";
+import { isAdminToken } from "@/lib/require-admin";
 import { CustomApiResponse } from "@/types/coreTypes";
 import { USER_ROLE_MAP } from "@/types/user.types";
 import { API_MESSAGES } from "@/utils/apiUtils";
@@ -13,8 +14,12 @@ import {
 
 export async function createUserAction(
   formData: UserInput,
+  idToken: string | undefined,
 ): Promise<CustomApiResponse> {
   try {
+    // A server action is a public endpoint: the client's RoleGuard is no barrier.
+    if (!(await isAdminToken(idToken)))
+      return { success: false, message: "No autorizado" };
     if (!adminAuth || !adminDb)
       return { success: false, message: API_MESSAGES.users.error };
     // 1. Validamos los datos nuevamente en el servidor por seguridad estricta
