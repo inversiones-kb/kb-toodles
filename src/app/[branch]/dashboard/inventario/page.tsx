@@ -1,10 +1,15 @@
 "use client";
 
 import CardTitle from "@/components/home/CardTitle";
+import BulkOrder from "@/components/orders/BulkOrder";
+import OrderBar from "@/components/orders/OrderBar";
+import QtyInput, { Pairing } from "@/components/orders/QtyInput";
 import useInventory from "@/hooks/useInventory";
-import { BusinessBranch } from "@/types/businessBranch.types";
+import { BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
 import { categoryLabel, filterInventory } from "@/utils/inventory.utils";
+import { useMemoryStore } from "@/store/memoryStore";
+import { buildNameIndex, twinOf } from "@/utils/orders.utils";
 import {
   Button,
   Input,
@@ -22,9 +27,18 @@ import {
 import { IconPackages, IconRefresh, IconSearch } from "@tabler/icons-react";
 import clsx from "clsx";
 import { useParams } from "next/navigation";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 const PAGE_SIZE = 50;
+
+// Phone list and desktop table are different markup: mount only the one in use (halves the rows).
+const WIDE = "(min-width: 640px)";
+const useIsWide = () =>
+  useSyncExternalStore(
+    (cb) => (window.matchMedia(WIDE).addEventListener("change", cb), () => window.matchMedia(WIDE).removeEventListener("change", cb)),
+    () => window.matchMedia(WIDE).matches,
+    () => true,
+  );
 const STOCK_FILTERS = [
   { key: "all", label: "Todo el stock", max: null },
   { key: "out", label: "Agotados", max: 0 },
@@ -35,6 +49,32 @@ const STOCK_FILTERS = [
 const formatStock = (n: number) => moneyFormatter.format(n).replace(/,00$/, "");
 const formatDate = (iso: string) => iso.split("-").reverse().join("/");
 
+/**
+ * Owns its own text, so typing never re-renders the table; the page is told only after a pause
+ * (or when the box is cleared).
+ */
+function SearchBox({ onSearch }: { onSearch: (value: string) => void }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => onSearch(text), 200);
+    return () => clearTimeout(t);
+    // onSearch only sets state in the parent: its identity doesn't matter.
+  }, [text]);
+  return (
+    <Input
+      aria-label="Buscar producto"
+      className="max-sm:col-span-2"
+      // 16px: iOS Safari zooms the page when focusing smaller text.
+      classNames={{ input: "max-sm:text-base" }}
+      placeholder="Buscar por nombre o código"
+      startContent={<IconSearch size={16} />}
+      value={text}
+      onValueChange={setText}
+      isClearable
+    />
+  );
+}
+
 export default function InventoryPage() {
   const branch = useParams().branch as BusinessBranch;
   const { snapshot, isLoading, error, refresh } = useInventory(branch);
@@ -42,7 +82,19 @@ export default function InventoryPage() {
   const [category, setCategory] = useState("");
   const [stockKey, setStockKey] = useState("all");
   const [page, setPage] = useState(1);
-  const deferredSearch = useDeferredValue(search);
+
+  const wide = useIsWide();
+  const [bulkOpen, setBulkOpen] = useState(false);
+
+  // The other branch's catalog lets each row show its stock and order it in the same tap.
+  const otherBranch = BUSINESS_BRANCHES.find((b) => b !== branch)!;
+  const otherInv = useInventory(otherBranch);
+  const otherProducts = otherInv.snapshot?.products;
+  // What earlier sent orders taught us (manual links, units, last costs...).
+  const memory = useMemoryStore((s) => s.byBranch);
+  useEffect(() => {
+    useMemoryStore.getState().load();
+  }, []);
 
   const products = snapshot?.products ?? [];
   const categories = useMemo(
@@ -55,12 +107,30 @@ export default function InventoryPage() {
   const filtered = useMemo(
     () =>
       filterInventory(products, {
-        search: deferredSearch,
+        search,
         category,
         maxStock: STOCK_FILTERS.find((f) => f.key === stockKey)!.max,
       }),
-    [snapshot, deferredSearch, category, stockKey],
+    [snapshot, search, category, stockKey],
   );
+  const pairing = useMemo<Pairing>(() => {
+    const ownIndex = buildNameIndex(products);
+    const otherIndex = buildNameIndex(otherProducts ?? []);
+    const otherByCode = new Map((otherProducts ?? []).map((p) => [p.code, p]));
+    return {
+      other: otherBranch,
+      products: otherProducts,
+      loading: !otherProducts && !otherInv.error,
+      otherByCode,
+      memoryOf: (b, code) => memory[b]?.[code],
+      // A link remembered from a sent order beats guessing by name.
+      twinFor: (p) => {
+        const known = memory[branch]?.[p.code]?.link;
+        if (known) return otherByCode.get(known.code) ?? null;
+        return twinOf(p, ownIndex, otherIndex);
+      },
+    };
+  }, [snapshot, otherProducts, otherInv.error, otherBranch, memory, branch]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
   const rows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -79,19 +149,11 @@ export default function InventoryPage() {
         />
 
         <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Input
-            aria-label="Buscar producto"
-            className="max-sm:col-span-2"
-            // 16px: iOS Safari zooms the page when focusing smaller text.
-            classNames={{ input: "max-sm:text-base" }}
-            placeholder="Buscar por nombre o código"
-            startContent={<IconSearch size={16} />}
-            value={search}
-            onValueChange={(v) => {
+          <SearchBox
+            onSearch={(v) => {
               setSearch(v);
               setPage(1);
             }}
-            isClearable
           />
           <Select
             aria-label="Categoría"
@@ -122,21 +184,32 @@ export default function InventoryPage() {
           </Select>
         </div>
 
+        <OrderBar />
+
         {error && (
           <p role="alert" className="text-sm text-danger">
             {error}.{snapshot ? " Se muestran los últimos datos cargados." : ""}
           </p>
         )}
         {snapshot && (
-          <p className="text-xs text-soft-light">
-            {numberFormatter.format(filtered.length)} de {numberFormatter.format(products.length)} productos · datos de las{" "}
-            {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-soft-light">
+              {numberFormatter.format(filtered.length)} de {numberFormatter.format(products.length)} productos · datos de las{" "}
+              {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
+            </p>
+            {/* Only with a search or filter on: ordering the whole catalog by accident is never the intent. */}
+            {filtered.length > 0 && filtered.length < products.length && (
+              <Button size="sm" variant="flat" color="primary" onPress={() => setBulkOpen(true)}>
+                Pedir estos {numberFormatter.format(filtered.length)} productos
+              </Button>
+            )}
+          </div>
         )}
 
         {/* isolate: HeroUI paints stripes at z -10, which would fall behind the card. */}
         <div key={currentPage} className="isolate flex-1 min-h-0 overflow-auto">
           {/* Phones: six columns don't fit, so each product is a stacked row. */}
+          {!wide && (
           <ul className="sm:hidden" aria-label="Inventario de la sucursal">
             {rows.map((p) => (
               <li key={p.code} className="flex gap-3 rounded-lg px-2 py-2.5 even:bg-light/5">
@@ -156,21 +229,26 @@ export default function InventoryPage() {
                     </p>
                   )}
                 </div>
-                <div className="text-right shrink-0">
-                  <p className={clsx("text-lg leading-tight", { "text-danger font-semibold": p.stock <= 0 })}>
-                    {formatStock(p.stock)}
-                  </p>
-                  <p className="text-[10px] text-soft-light">existencia</p>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <div className="text-right">
+                    <p className={clsx("text-lg leading-tight", { "text-danger font-semibold": p.stock <= 0 })}>
+                      {formatStock(p.stock)}
+                    </p>
+                    <p className="text-[10px] text-soft-light">existencia</p>
+                  </div>
+                  <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />
                 </div>
               </li>
             ))}
           </ul>
-          {!rows.length && (
+          )}
+          {!wide && !rows.length && (
             <div className="sm:hidden flex justify-center py-10 text-sm text-soft-light">
               {isLoading ? <Spinner label="Consultando la sucursal..." /> : "Sin productos"}
             </div>
           )}
 
+          {wide && (
           <Table
             className="max-sm:hidden"
             aria-label="Inventario de la sucursal"
@@ -186,6 +264,7 @@ export default function InventoryPage() {
               <TableColumn align="end">Precio (COP)</TableColumn>
               <TableColumn>Última entrada</TableColumn>
               <TableColumn>Último proveedor</TableColumn>
+              <TableColumn align="end">Pedir</TableColumn>
             </TableHeader>
             <TableBody
               items={rows}
@@ -205,11 +284,17 @@ export default function InventoryPage() {
                     {p.entry_date ? `${formatDate(p.entry_date)} (${numberFormatter.format(p.entry_qty!)})` : "--"}
                   </TableCell>
                   <TableCell>{p.supplier ? `${p.supplier} (${formatDate(p.supplier_date!)})` : "--"}</TableCell>
+                  <TableCell>
+                    <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />
+                  </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
+          )}
         </div>
+
+        <BulkOrder isOpen={bulkOpen} onClose={() => setBulkOpen(false)} branch={branch} items={filtered} pairing={pairing} />
 
         {pages > 1 && (
           <>

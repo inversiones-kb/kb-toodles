@@ -436,14 +436,14 @@ const CustomNavbar = () => {
 
       <nav
         className={clsx([
-          "bg-layer-2 h-full max-sm:hidden rounded-3xl flex flex-col p-3 items-left justify-between w-full opacity-0 transition-all gap-3 overflow-hidden max-w-56 min-w-56 fadeIn",
+          "print:hidden bg-layer-2 h-full max-sm:hidden rounded-3xl flex flex-col p-3 items-left justify-between w-full opacity-0 transition-all gap-3 overflow-hidden max-w-56 min-w-56 fadeIn",
           /* { "max-w-56 min-w-56": !isCollapsed }, */
         ])}
       >
         <Content />
       </nav>
 
-      <nav className="max-sm:flex hidden bg-layer-2 p-1.5 rounded-3xl items-center gap-2 justify-between">
+      <nav className="print:hidden max-sm:flex hidden bg-layer-2 p-1.5 rounded-3xl items-center gap-2 justify-between">
         <Button
           as={BranchLink}
           href="/dashboard"

@@ -25,10 +25,10 @@ export default function DashboardLayout({
     <RoleGuard allowedRoles={["ADMIN"]}>
       <div
         /* className={`${poppins.variable} gap-5 p-5 bg-background h-dvh text-light grid grid-cols-12`} */
-        className={`${poppins.variable} gap-5 p-5 bg-background h-dvh text-light flex max-sm:flex-col-reverse`}
+        className={`${poppins.variable} gap-5 p-5 bg-background h-dvh text-light flex max-sm:flex-col-reverse print:block print:h-auto print:bg-white print:p-0`}
       >
         <CustomNavbar />
-        <div className="flex-1 overflow-hidden w-full h-[calc(100dvh-2.5rem)] max-h-full relative">
+        <div className="flex-1 overflow-hidden w-full h-[calc(100dvh-2.5rem)] max-h-full relative print:h-auto print:overflow-visible">
           {children}
         </div>
       </div>

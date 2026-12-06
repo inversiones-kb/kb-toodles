@@ -69,9 +69,20 @@ const CATEGORY_NAMES: Record<BusinessBranch, Record<string, string>> = {
 export const categoryLabel = (branch: BusinessBranch, id: string) =>
   `${id} · ${CATEGORY_NAMES[branch][id] ?? "Sin nombre"}`;
 
+/** Block title for orders: the category's name, or "Categoría NN" while it has none. */
+export const categoryName = (branch: BusinessBranch, id: string) => CATEGORY_NAMES[branch][id] ?? `Categoría ${id}`;
+
 const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Every word of `search` must appear in the code or name, ignoring accents. */
+// Each product's searchable text is built once, not on every keystroke (11k products).
+const searchText = new WeakMap<InventoryProduct, string>();
+const textOf = (p: InventoryProduct) => {
+  let t = searchText.get(p);
+  if (t === undefined) searchText.set(p, (t = normalize(`${p.code} ${p.name}`)));
+  return t;
+};
+
 export function filterInventory(
   products: InventoryProduct[],
   { search, category, maxStock }: { search: string; category: string; maxStock: number | null },
@@ -81,7 +92,7 @@ export function filterInventory(
     if (category && !p.code.startsWith(category)) return false;
     if (maxStock !== null && p.stock > maxStock) return false;
     if (!words.length) return true;
-    const text = normalize(`${p.code} ${p.name}`);
+    const text = textOf(p);
     return words.every((w) => text.includes(w));
   });
 }

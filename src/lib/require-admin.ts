@@ -13,10 +13,19 @@ export function isAdminRequest(request: Request): Promise<boolean> {
   return isAdminToken(request.headers.get("authorization")?.replace(/^Bearer /, ""));
 }
 
+/** The uid of the signed-in, active ADMIN making this request, or null. */
+export async function adminUidOf(request: Request): Promise<string | null> {
+  return adminUidFromToken(request.headers.get("authorization")?.replace(/^Bearer /, ""));
+}
+
 /** True only for the ID token of a signed-in, active ADMIN user. */
 export async function isAdminToken(token: string | undefined): Promise<boolean> {
+  return (await adminUidFromToken(token)) !== null;
+}
+
+async function adminUidFromToken(token: string | undefined): Promise<string | null> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
-  if (!token || !projectId || !adminDb) return false;
+  if (!token || !projectId || !adminDb) return null;
   let uid: string | undefined;
   try {
     const { payload } = await jwtVerify(token, JWKS, {
@@ -26,9 +35,9 @@ export async function isAdminToken(token: string | undefined): Promise<boolean> 
     });
     uid = payload.sub;
   } catch {
-    return false;
+    return null;
   }
-  if (!uid) return false;
+  if (!uid) return null;
   const user = (await adminDb.collection("users").doc(uid).get()).data();
-  return user?.role === "ADMIN" && user.is_active === true && !user.is_deleted;
+  return user?.role === "ADMIN" && user.is_active === true && !user.is_deleted ? uid : null;
 }

@@ -76,7 +76,7 @@ export const NAVBAR_DATA: NavbarSection[] = [
         Icon: IconPlus,
       },
     ],
-    mobile: true,
+    mobile: false,
   },
   {
     name: "Usuarios",
@@ -128,22 +128,18 @@ export const NAVBAR_DATA: NavbarSection[] = [
       },
     ],
   }, */
-  /* {
+  {
     name: "Pedidos",
     Icon: IconInvoice,
     items: [
       {
-        name: "Ver",
+        name: "Ver pedidos",
         href: "/dashboard/pedidos",
         Icon: IconEye,
       },
-      {
-        name: "Crear",
-        href: "/dashboard/pedidos/crear",
-        Icon: IconPlus,
-      },
     ],
-  }, */
+    mobile: true,
+  },
   {
     name: "Notas",
     Icon: IconNote,
