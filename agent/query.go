@@ -48,13 +48,8 @@ func sign(secret string, ts int64, sqlText string, params []byte) string {
 // the leading keyword; the signature is the real gate. Parse properly only
 // if a legit query ever needs a literal ';'.
 func checkQuery(req queryRequest, secret string, now time.Time) error {
-	skew := now.Sub(time.Unix(req.TS, 0))
-	if skew > maxSkew || skew < -maxSkew {
-		return errors.New("stale timestamp")
-	}
-	want, err := hex.DecodeString(req.Sig)
-	if err != nil || !hmac.Equal(want, mustDecode(sign(secret, req.TS, req.SQL, req.Params))) {
-		return errors.New("bad signature")
+	if err := verifySig(secret, req.TS, req.SQL, req.Params, req.Sig, now); err != nil {
+		return err
 	}
 	s := strings.TrimSpace(req.SQL)
 	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
@@ -64,6 +59,19 @@ func checkQuery(req queryRequest, secret string, now time.Time) error {
 	}
 	if !strings.HasPrefix(l, "select") && !strings.HasPrefix(l, "with") {
 		return errors.New("only SELECT/WITH allowed")
+	}
+	return nil
+}
+
+// verifySig checks freshness and the HMAC over ts, text and params.
+func verifySig(secret string, ts int64, text string, params []byte, sig string, now time.Time) error {
+	skew := now.Sub(time.Unix(ts, 0))
+	if skew > maxSkew || skew < -maxSkew {
+		return errors.New("stale timestamp")
+	}
+	want, err := hex.DecodeString(sig)
+	if err != nil || !hmac.Equal(want, mustDecode(sign(secret, ts, text, params))) {
+		return errors.New("bad signature")
 	}
 	return nil
 }

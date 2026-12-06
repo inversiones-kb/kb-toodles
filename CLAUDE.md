@@ -1,0 +1,145 @@
+# ADN Cash Reconciliation Sync
+
+Automate cash (checkout) reconciliation between the ADN management software (local, no API) and our
+first-party Next.js management tool, plus live read-only product/stock lookups and any future ADN data
+(stats, payroll inputs, AI tools) from the same ADN database. One Go program, `adn-agent`, runs on each
+branch's master machine (the always-on one); it only answers requests, the Next.js app decides what to ask.
+
+## Hard rules
+- **ADN's database is READ-ONLY, with one owner-approved exception (2026-12-06):** the agent's `POST /write` runs ONE signed `UPDATE` or `INSERT` per call (`agent/write.go`), and only while a signed `POST /write/arm` window (max 60 min, memory only) is open. Never DELETE/DDL/stacked statements/temp tables/stored procedures (those need a new binary on purpose). Every write carries a row cap (rolled back if exceeded), `mode: "preview"` runs and rolls back first (data rolls back, but ADN's `AUDITOR.*` audit tables are MyISAM, so a preview still leaves a phantom `MODIF` audit row per product: use previews sparingly), and applied statements are logged to `write.log` beside `config.json`. Drive it only through scripts that plan, preview and back up first (`scripts/adn-names.ts`, and `scripts/adn-prices.ts` for one-product price changes: ADN prices are 3 columns written together, PRE_PRECIOCOP / PRE_PRECIO = COP x tasa.TASAVTACOP / PRE_PRECIOUSD = PRE_PRECIO / tasa.TASAVTA; pilot only until the owner approves more); close the window (`arm ... 0`) when done. Multi-table documents (purchases into ADN) must first be studied on a DB copy: ADN's own logic spans several tables. `/query` stays plain `SELECT` (CTEs allowed).
+- Owner decision (2026-12-04): no dedicated SELECT-only DB user; the branches use ADN's existing users, so the agent's own barriers (HMAC signature + single SELECT/WITH on `/query`; armed window + UPDATE/INSERT-only + row cap on `/write`) are what protect the database. Never weaken them.
+- Avoid dirty reads (`NOLOCK` / READ UNCOMMITTED): cash data must be exact. Keep queries short, indexed.
+- Never commit credentials or secrets. Use `.env.local` (app) / `config.json` (agents, gitignored).
+- Keep code light and fast; minimal dependencies.
+- ADN's engine is MariaDB/MySQL (`?` placeholders, backtick-safe identifiers, `IFNULL`/`CAST(... AS DOUBLE)` style functions).
+- Never run Claude Code on a master machine; develop/test locally against a DB copy or sample rows.
+
+
+## Repo layout (Next.js repo `kb-toodles`, App Router, `src/`, npm)
+```
+kb-toodles/
+├── CLAUDE.md
+├── agent/                              # Go, independent of npm/TS/ESLint — the single `adn-agent` binary
+│   ├── go.mod, main.go                 # /health, /products, config loading, DB connection
+│   ├── query.go, query_test.go         # POST /query: HMAC-verified, SELECT/WITH-only SQL from the app
+│   ├── config.example.json             # committed, no secrets
+│   └── deploy/                         # gitignored — exactly what gets copied to a master machine
+│       ├── config.json                 # real creds for that branch (dsn, api_key, signing_secret)
+│       └── bin/adn-agent.exe
+├── src/lib/adn.ts                      # adnQuery(): signs SQL, POSTs it to the branch's agent
+├── src/lib/adn-queries.ts              # the SQL itself (ResumenT1/T2 so far) — changing a query = app deploy
+├── src/services/cash-summary.service.ts   # reduces ResumenT1/T2 rows into the money._system fields
+├── src/services/shift-windows.service.ts  # per-shift [open_at, closed_at] windows
+├── src/services/ingest.service.ts         # applyIngest(): the only writer of money._system + status CHECKED
+├── src/app/api/ingest/pull/route.ts       # POST — scheduler asks the app to pull a branch/day from the agent
+├── src/app/api/ingest/route.ts, shifts/   # legacy push endpoints (the old master-machine agent); removable once pull is the only path
+├── src/app/api/reports/daily-conciliation/route.ts  # GET — n8n's Telegram bot (/cuadre) reads this
+├── src/app/[branch]/cajero/                         # cashier UI (open/close shift, expenses, mobile payments)
+├── src/app/[branch]/dashboard/cuadre-de-cajas/       # admin reconciliation dashboard
+└── n8n-workflows/kb-toodles/bot-router.json          # Telegram bot ("Toodles"): /cuadre + /consulta
+```
+- Build for a master machine (Windows) from macOS:
+  `cd agent && GOOS=windows GOARCH=amd64 go build -o deploy/bin/adn-agent.exe .`
+  then copy the whole `agent/deploy/` folder to the machine (e.g. `C:\adn-agent\`) and edit the `dsn` in its `config.json`.
+- `.gitignore` covers `agent/deploy/`.
+- Deployed layout on the master machine mirrors `deploy/`: `config.json` sits one level above `bin/adn-agent.exe` — the agent resolves its config path relative to `os.Executable()`'s own directory, never the process's working directory (Task Scheduler's cwd is unreliable).
+- DSN convention: MySQL driver needs `?parseTime=true&loc=Local&interpolateParams=true` — `interpolateParams=true` specifically avoids `ER_NEED_REPREPARE` (1615) from server-side prepared statements against ADN's live, schema-shifting DB. `config.example.json` defaults to this. The DSN host is `127.0.0.1` (the agent runs on the ADN server itself).
+
+## `agent/` — adn-agent (the only thing installed on a branch)
+
+An always-on HTTP server on the master machine, reachable only via **Tailscale Funnel** (binds
+`127.0.0.1` only — never a public interface directly; no inbound ports opened on the ADN network).
+Exposes:
+- `GET /products?code=&q=&max_stock=` — filterable by exact code, name substring, or a stock ceiling.
+  Auth: header `x-ingest-key` (legacy header name, kept so n8n keeps working) must match the agent's `api_key`.
+- `POST /query` — `{sql, params, ts, sig}`; enabled only when `signing_secret` is configured. Checks, in
+  order: `api_key`, `|now-ts| <= 60s`, `sig = HMAC-SHA256(signing_secret, ts\nsql\nparams)` over the
+  exact received bytes, single `SELECT`/`WITH` statement, 30s timeout, 50.000-row cap. Returns `{rows: [...]}`
+  with numeric columns as JSON numbers. A leaked `api_key` alone cannot run arbitrary SQL; the signing
+  secret lives only in the app's server env and the agent's `config.json`.
+- `GET /health` — `{status, db_ok, time}`; never fails to start just because ADN's DB is briefly
+  unreachable, so a healthcheck can tell "agent down" apart from "agent up, DB down".
+
+**Cash reconciliation (pull model):** `POST /api/ingest/pull {branch, cajas?, date?, include_checked?, dry_run?}` (cajas default: La Fría 01-05, Colón 01-04)
+(header `x-ingest-key` = `INGEST_API_KEY`; date defaults to yesterday in Caracas, and pulling yesterday also catches up non-adjustment PENDING shifts of the 6 days before) → for each caja,
+`getShiftWindows` asks Firestore which `register_balances` are `PENDING`; each shift's window is its own
+`[open_at, closed_at]` (ADN knows nothing about our employees, so time + caja is the only link) →
+`buildCashSummary` runs `ResumenT1`/`ResumenT2` via `adnQuery`, scoped to that exact window, and reduces rows
+by `NOMBRE` (`PUNTO DE VENTA` / `BANESCO` / `BANCO EFECTIVO PESOS` / `EFECTIVO BOLIVARES`) → `applyIngest`
+writes only the `_system` money fields and flips `status` to `CHECKED`; it never touches the cashier's own
+cash counts. A `PENDING` doc is the only eligible target unless `include_checked` is sent (a deliberate
+remediation re-run). A shift where ADN returns no rows is skipped, never posted as zeros. Intended caller:
+a daily n8n schedule per branch. New ADN-derived features follow the same shape: SQL in `src/lib/`, call
+`adnQuery`, no agent change.
+
+Validate any change to the summary against a rendered ADN checkout PDF: totals must match to the cent.
+(The original FastReport exports and a sample PDF live in git history under `agent/master-machine/`.)
+
+Product query (`productsBaseQuery` in `main.go`) joins `ADN_PRODUCTOS` (product master) → `ADN_PRECIOS`
+(**`PRE_PRECIOCOP`**, not `PRE_PRECIO` — the latter is a different base currency needing its own
+USD-rate conversion; `PRE_PRECIOCOP` is ADN's own precomputed real POS price) → a `saldoinv` subquery
+(`SUM(SALDOF) GROUP BY CODIGO`; `saldoinv` is ADN's own maintained balance snapshot, not a ledger
+scan, so each branch's full catalog — La Fría ~10.800 products, Colón 6.679 — answers in ~1-2s. Do
+not query `MOV_PRODUCTOS_FECHADEC` directly for this, it's the raw movement ledger and far too slow).
+
+**Consumers:** the n8n Telegram bot's `/consulta <code|name>` (`/products`; both branches queried in
+parallel, each with its own Funnel URL but sharing the same api key — deliberate, not an oversight) and the
+Next.js app (`POST /query` via `src/lib/adn.ts`). A dashboard low-stock report was discussed but never built.
+
+### Tailscale Funnel — reliability notes
+Each branch's master machine runs Tailscale with **Unattended Mode enabled** (keeps the tailnet
+connection alive independent of any logged-in session — the earlier root cause of intermittent
+"servidor no disponible" after a restart), **key expiry disabled** on the node, and Windows
+sleep/power-saving disabled (`powercfg /change standby-timeout-ac/dc 0`, network-adapter power-saving
+off — the other half of that same root cause). `tailscale funnel --bg <port>` is the current CLI syntax
+(older `tailscale funnel <port> on` is deprecated). Funnel needs a one-time tailnet-level "Funnel enabled"
+approval plus the separate "HTTPS Certificates" toggle, both in the Tailscale admin console, before first
+use. Public hostnames are `servidor-colon.tail1e64f4.ts.net` and `servidor-la-fria.tail1e64f4.ts.net` — they
+follow the Tailscale machine name, so rename the node, don't change the URL consumers.
+`adn-agent.exe` is registered as a Task Scheduler task under `SYSTEM` with no execution time limit,
+so it survives logoff/reboot without manual restart.
+
+## Data model actually in use
+
+Firestore, not a SQL warehouse — there is no `adn_transactions`/`cash_sessions`/`reconciliations`
+tables layer; the single collection the app and the dashboard read/write is
+`register_balances` (`src/validations/registerBalance.validations.ts`): one doc per shift, keyed by
+`branch` (`la-fria` | `colon`, `src/types/businessBranch.types.ts`), `checkout_number`, `status`
+(`PENDING`/`CHECKED`, plus admin-side chip states), `open_at`/`closed_at`, `money.{cop,usd,bs}.*`
+(cashier-entered cash counts + the app-written `_system` fields (from ADN via the agent)), and `total_expenses`. `is_adjustment: true` marks a catch-up period closed as-is: excluded from the
+dashboard's differences chart, period net and (future) alerts. Related
+collections: expenses and mobile payments per shift, each with `is_deleted` soft-delete (see
+`src/services/expense.service.ts` / `mobile-payment.service.ts` for the admin edit/delete + balance
+resync logic — deleting or editing either must keep `register_balances`' derived totals in sync).
+
+`src/utils/reconciliation.utils.ts` is the one source of truth for the match/diff formula
+(`computeRegisterBalanceDiff`, `RECONCILIATION_GRACE_COP`) — used by the dashboard, by
+`GET /api/reports/daily-conciliation` (the Telegram `/cuadre` command's data source), and nowhere
+else; don't reimplement it inline.
+
+## Env vars
+| Var | Where | Used by |
+|---|---|---|
+| `INGEST_API_KEY` | `.env.local` / Vercel + the scheduler's HTTP credential | `/api/ingest/pull` (and the legacy `/api/ingest`, `/api/ingest/shifts`) |
+| `REPORTS_API_KEY` | `.env.local` + n8n HTTP Request credential | `/api/reports/daily-conciliation` (Telegram `/cuadre`) |
+| `ADN_AGENT_API_KEY` | `.env.local` / Vercel + each `agent/deploy/config.json` `api_key` (both branches share one key) + n8n Telegram credential | agent's `/products` and `/query` (header `x-ingest-key`) |
+| `ADN_AGENT_SIGNING_SECRET` | `.env.local` / Vercel + each `agent/deploy/config.json` `signing_secret` | HMAC for `/query`; deliberately different from the api key |
+| `ADN_AGENT_URL_LA_FRIA` / `ADN_AGENT_URL_COLON` | `.env.local` / Vercel | Funnel base URLs; `src/lib/adn.ts` calls `<url>/query` |
+| `N8N_BS_CASH_WEBHOOK_URL` | `.env.local` | `applyIngest` POSTs `{branch, checkout_number, cashier, date, cash_bs, doc_id}` here when a shift has any `EFECTIVO BOLIVARES` (a cashier mistake); n8n Webhook → Telegram alert. Optional; unset = no alert |
+| `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | `.env.local` | `src/config/firebase-admin.ts` (server-side Firestore) |
+
+## Status
+As of 2026-12-05 the pull model is live on both branches: `adn-agent`, `/api/ingest/pull`, the n8n nightly
+pull (00:05 America/Caracas) that forwards the app's alert report to the owner's Telegram, the cashier/admin
+UI, and the Telegram bot (`/cuadre`, `/consulta`). Both ADN servers are meant to stay on at all times.
+
+Shift rules: a cashier may hold several registers; a physical register holds one open shift per day. Opening
+hints when the register already sold (`src/actions/checkout.actions.ts`); a late close is stamped on the
+opening day (`src/utils/checkout.utils.ts`); alert rules live in `src/utils/alerts.utils.ts`. Pulling
+yesterday also catches up non-adjustment PENDING shifts of the 6 days before. Tests:
+`npx tsx --test src/utils/*.test.ts`.
+
+Cleanup, only when the owner asks (after a stable week): legacy `/api/ingest` + `/api/ingest/shifts`, the Bs
+Cash Guard workflow and `N8N_BS_CASH_WEBHOOK_URL`, old agent folders/tasks on the servers, the old n8n
+healthcheck, slow `/consulta`. Also n8n v2 migration before 31-01-2027. Dropped by the owner: read-only DB
+user, Telegram close-shift reminder, per-person ADN users (we only control our own system).

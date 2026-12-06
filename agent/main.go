@@ -1,12 +1,13 @@
 // adn-agent is the only program installed on a branch's ADN master machine:
 // a small always-on, read-only HTTP gateway to ADN's local MariaDB, reachable
 // from outside only via Tailscale Funnel (never bound to a public interface
-// directly). Same DSN convention for every branch; never write to that
-// database (see project CLAUDE.md's hard rule).
+// directly). Same DSN convention for every branch. The database is read-only
+// except the signed, time-boxed /write (see project CLAUDE.md's hard rule).
 //
 //	GET  /products  code/name/price/stock lookup (n8n's /consulta)
 //	POST /query     read-only SQL signed by the Next.js app (query.go), so new
 //	                reports, stats or AI tools never need a new binary here
+//	POST /write     one signed UPDATE/INSERT, only while a signed /write/arm window is open (write.go)
 //	GET  /health    liveness + DB reachability
 package main
 
@@ -188,9 +189,10 @@ func main() {
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"status": "ok",
-			"db_ok":  dbOK,
-			"time":   time.Now().Format(time.RFC3339),
+			"status":       "ok",
+			"db_ok":        dbOK,
+			"writes_armed": isArmed(time.Now()),
+			"time":         time.Now().Format(time.RFC3339),
 		})
 	})
 
@@ -199,6 +201,11 @@ func main() {
 		http.HandleFunc("/query", handleQuery(db, cfg.APIKey, cfg.SigningSecret))
 	} else {
 		log.Printf("signing_secret not set: POST /query disabled")
+	}
+	if cfg.SigningSecret != "" {
+		logPath := filepath.Join(filepath.Dir(*configPath), "write.log")
+		http.HandleFunc("/write", handleWrite(db, cfg.APIKey, cfg.SigningSecret, logPath))
+		http.HandleFunc("/write/arm", handleArm(cfg.APIKey, cfg.SigningSecret))
 	}
 
 	addr := "127.0.0.1:" + *port
