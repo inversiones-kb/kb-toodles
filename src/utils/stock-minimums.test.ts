@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { STOCK_RULES } from "../data/stockRules";
+import { matchingRules, resolveMinimum } from "./stock-minimums";
+
+const rules = STOCK_RULES["la-fria"]!;
+const min = (code: string, name: string, price = 3000) => resolveMinimum({ code, name, price }, rules)?.min ?? null;
+
+test("a group inside a department, with a fallback of 12 for the rest of papelería and ropa", () => {
+  assert.equal(min("010531", "FOAMI ESCAR CARTA AMARILLO P1"), 20);
+  assert.equal(min("010001", "LAPICEROS NEGROS X12 P6"), 100); // plural
+  assert.equal(min("010002", "CUADERNO ARGOLLADO P8"), 12); // papelería outside a group falls back to 12
+  assert.equal(min("090001", "SOMBRERO PLAYA P5"), 12); // ropa outside a group falls back to 12
+});
+test("departments with one number apply to everything in them", () => {
+  assert.equal(min("020100", "BALDE PLASTICO P4"), 12);
+  assert.equal(min("060100", "COLLAR PLATA P4"), 24);
+  assert.equal(min("260100", "AUDIFONOS P9"), 6);
+  assert.equal(min("180100", "ACETAMINOFEN P1"), null); // undefined department
+});
+test("the more specific phrase wins, then the earlier rule", () => {
+  assert.equal(min("010700", "PAPEL BOND CARTA RESMA P20"), 200); // phrase beats "Papel" and "Resma"
+  assert.equal(min("010701", "PAPEL CRESPON ROJO P1"), 20);
+  assert.equal(min("010702", "POINTER MARC PERM ROJO REF-PM803 P2.5"), 24); // Pointer is listed before Marcadores
+  assert.equal(min("010703", "PAQ MARC OFFI-ESCO TRAZO X12 P25"), 50);
+});
+test("price ranges split a group", () => {
+  assert.equal(min("090100", "BOXER CABALLERO P6", 6000), 50);
+  assert.equal(min("090101", "BOXER CABALLERO P12", 12000), 12);
+  assert.equal(min("090200", "BLUSA DAMA P20", 20000), 24);
+  assert.equal(min("090201", "BLUSA DAMA P35", 35000), 12);
+});
+test("conflicts are visible, not hidden", () => {
+  const m = matchingRules({ code: "090300", name: "CONJ TOP+CACHETERO NIÑA P6", price: 6000 }, rules);
+  // The department fallback always matches too, but last.
+  assert.deepEqual(m.map((x) => x.rule.label), ["Conjuntos", "Cachetero", "Ropa (resto)"]);
+});
+test("a franelilla is not a franela", () => {
+  assert.equal(min("090400", "FRANELILLA BEBE P3"), 12);
+  assert.deepEqual(matchingRules({ code: "090400", name: "FRANELILLA BEBE P3", price: 3000 }, rules).map((x) => x.rule.label), ["Franelilla", "Ropa (resto)"]);
+});
+
+test("below the minimum, only products a reception note brought in recently", async () => {
+  const { belowMinimum } = await import("./stock-minimums");
+  const now = new Date("2026-12-06T12:00:00Z").getTime();
+  const p = (code: string, name: string, stock: number, entry_date: string | null) => ({ code, name, price: 3000, stock, entry_date });
+  const rows = belowMinimum(
+    [
+      p("010531", "FOAMI ESCAR CARTA AMARILLO P1", 5, "2026-11-01"), // below 20, active
+      p("010532", "FOAMI ESCAR CARTA AZUL P1", 25, "2026-11-01"), // enough
+      p("010533", "FOAMI ESCAR CARTA ROJO P1", 0, "2026-05-01"), // below, last entry 7 months ago
+      p("010534", "FOAMI ESCAR CARTA VERDE P1", 2, null), // never received
+      p("020001", "BALDE P4", 3, "2026-06-10"), // hogar: 12, active (6 months back is 2026-06-06)
+    ],
+    rules,
+    { now },
+  );
+  assert.deepEqual(rows.map((r) => [r.product.code, r.min, r.missing]), [["010531", 20, 15], ["020001", 12, 9]]);
+  // A product that sells but was never reordered is active too.
+  const sold = belowMinimum([p("010534", "FOAMI ESCAR CARTA VERDE P1", 2, null), p("010535", "FOAMI ESCAR CARTA GRIS P1", 2, null)], rules, { now, sales: { "010534": 3, "010535": 2 } });
+  assert.deepEqual(sold.map((r) => r.product.code), ["010534"]);
+  const all = belowMinimum([p("010533", "FOAMI ESCAR CARTA ROJO P1", 0, "2026-05-01")], rules, { now, includeInactive: true });
+  assert.equal(all.length, 1);
+});

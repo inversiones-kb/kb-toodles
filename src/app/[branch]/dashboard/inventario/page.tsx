@@ -3,13 +3,14 @@
 import CardTitle from "@/components/home/CardTitle";
 import BulkOrder from "@/components/orders/BulkOrder";
 import OrderBar from "@/components/orders/OrderBar";
-import QtyInput, { Pairing } from "@/components/orders/QtyInput";
+import SearchBox from "@/components/orders/SearchBox";
+import QtyInput from "@/components/orders/QtyInput";
+import useIsWide from "@/hooks/useIsWide";
+import usePairing from "@/hooks/usePairing";
 import useInventory from "@/hooks/useInventory";
-import { BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
+import { BusinessBranch } from "@/types/businessBranch.types";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
 import { categoryLabel, filterInventory } from "@/utils/inventory.utils";
-import { useMemoryStore } from "@/store/memoryStore";
-import { buildNameIndex, twinOf } from "@/utils/orders.utils";
 import {
   Button,
   Input,
@@ -27,18 +28,10 @@ import {
 import { IconPackages, IconRefresh, IconSearch } from "@tabler/icons-react";
 import clsx from "clsx";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const PAGE_SIZE = 50;
 
-// Phone list and desktop table are different markup: mount only the one in use (halves the rows).
-const WIDE = "(min-width: 640px)";
-const useIsWide = () =>
-  useSyncExternalStore(
-    (cb) => (window.matchMedia(WIDE).addEventListener("change", cb), () => window.matchMedia(WIDE).removeEventListener("change", cb)),
-    () => window.matchMedia(WIDE).matches,
-    () => true,
-  );
 const STOCK_FILTERS = [
   { key: "all", label: "Todo el stock", max: null },
   { key: "out", label: "Agotados", max: 0 },
@@ -48,32 +41,6 @@ const STOCK_FILTERS = [
 
 const formatStock = (n: number) => moneyFormatter.format(n).replace(/,00$/, "");
 const formatDate = (iso: string) => iso.split("-").reverse().join("/");
-
-/**
- * Owns its own text, so typing never re-renders the table; the page is told only after a pause
- * (or when the box is cleared).
- */
-function SearchBox({ onSearch }: { onSearch: (value: string) => void }) {
-  const [text, setText] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => onSearch(text), 200);
-    return () => clearTimeout(t);
-    // onSearch only sets state in the parent: its identity doesn't matter.
-  }, [text]);
-  return (
-    <Input
-      aria-label="Buscar producto"
-      className="max-sm:col-span-2"
-      // 16px: iOS Safari zooms the page when focusing smaller text.
-      classNames={{ input: "max-sm:text-base" }}
-      placeholder="Buscar por nombre o código"
-      startContent={<IconSearch size={16} />}
-      value={text}
-      onValueChange={setText}
-      isClearable
-    />
-  );
-}
 
 export default function InventoryPage() {
   const branch = useParams().branch as BusinessBranch;
@@ -85,16 +52,6 @@ export default function InventoryPage() {
 
   const wide = useIsWide();
   const [bulkOpen, setBulkOpen] = useState(false);
-
-  // The other branch's catalog lets each row show its stock and order it in the same tap.
-  const otherBranch = BUSINESS_BRANCHES.find((b) => b !== branch)!;
-  const otherInv = useInventory(otherBranch);
-  const otherProducts = otherInv.snapshot?.products;
-  // What earlier sent orders taught us (manual links, units, last costs...).
-  const memory = useMemoryStore((s) => s.byBranch);
-  useEffect(() => {
-    useMemoryStore.getState().load();
-  }, []);
 
   const products = snapshot?.products ?? [];
   const categories = useMemo(
@@ -113,24 +70,8 @@ export default function InventoryPage() {
       }),
     [snapshot, search, category, stockKey],
   );
-  const pairing = useMemo<Pairing>(() => {
-    const ownIndex = buildNameIndex(products);
-    const otherIndex = buildNameIndex(otherProducts ?? []);
-    const otherByCode = new Map((otherProducts ?? []).map((p) => [p.code, p]));
-    return {
-      other: otherBranch,
-      products: otherProducts,
-      loading: !otherProducts && !otherInv.error,
-      otherByCode,
-      memoryOf: (b, code) => memory[b]?.[code],
-      // A link remembered from a sent order beats guessing by name.
-      twinFor: (p) => {
-        const known = memory[branch]?.[p.code]?.link;
-        if (known) return otherByCode.get(known.code) ?? null;
-        return twinOf(p, ownIndex, otherIndex);
-      },
-    };
-  }, [snapshot, otherProducts, otherInv.error, otherBranch, memory, branch]);
+  // The other branch's catalog + remembered links let each row show its stock and order it in the same tap.
+  const pairing = usePairing(branch, snapshot?.products);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
   const rows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
