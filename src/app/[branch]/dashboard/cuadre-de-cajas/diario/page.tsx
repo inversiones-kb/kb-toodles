@@ -7,8 +7,8 @@ import {
   IconChevronRight,
   IconUserDollar,
 } from "@tabler/icons-react";
-import { getLocalTimeZone, today } from "@internationalized/date";
-import { useMemo, useState } from "react";
+import { getLocalTimeZone, parseDate, today } from "@internationalized/date";
+import { Suspense, useMemo, useState } from "react";
 import { RegisterBalance } from "@/validations/registerBalance.validations";
 import { Button, DateRangePicker, Spinner } from "@heroui/react";
 
@@ -23,22 +23,42 @@ import {
 } from "firebase/firestore";
 
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { dateToString } from "@/utils/dateUtils";
 import EmptyState from "@/components/general/EmptyState";
 import RegisterBalanceCard from "@/components/registerBalances/RegisterBalanceCard";
 
-export default function DaylyRegisterBalancesPage() {
+/** The day in `?date=YYYY-MM-DD`, else today. */
+function dayFrom(value: string | null) {
+  try {
+    if (value) return parseDate(value);
+  } catch {
+    // A mistyped date falls back to today.
+  }
+  return today(getLocalTimeZone());
+}
+
+export default function Page() {
+  return (
+    <Suspense>
+      <DaylyRegisterBalancesPage />
+    </Suspense>
+  );
+}
+
+function DaylyRegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
+
+  const day = dayFrom(useSearchParams().get("date"));
 
   const [filters, setFilters] = useState<RegisterBalanceFilters>({
     search: "",
     status: "PENDING",
     checkout_number: undefined,
     dateRange: {
-      start: today(getLocalTimeZone()) as any,
-      end: today(getLocalTimeZone()) as any,
+      start: day as any,
+      end: day as any,
     },
   });
 
@@ -84,6 +104,9 @@ export default function DaylyRegisterBalancesPage() {
   );
 
   function changeDatePeriod(orientation: -1 | 1) {
+    // The day stays in the address, so coming back from a review lands on it again.
+    const next = filters.dateRange!.start.add({ days: orientation });
+    window.history.replaceState(null, "", `?date=${next.toString()}`);
     setFilters((e) => ({
       ...e,
       dateRange: {
@@ -130,7 +153,7 @@ export default function DaylyRegisterBalancesPage() {
           ) : null}
 
           {!isLoading && data ? (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
               {data.map((item) => {
                 return (
                   <RegisterBalanceCard

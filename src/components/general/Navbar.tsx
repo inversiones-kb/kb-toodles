@@ -132,7 +132,7 @@ const Content = () => {
         </ModalContent>
       </Modal>
 
-      <BranchLink href={"/dashboard"} className="flex items-center gap-3">
+      <BranchLink href={"/dashboard/hoy"} className="flex items-center gap-3">
         <Image
           width={120}
           height={120}

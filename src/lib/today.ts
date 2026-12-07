@@ -2,9 +2,15 @@ import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
+import { computeBankDiffs, computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
 import { type DayShiftSummary, type OrderSummaryForToday, todayItems } from "@/utils/today";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
+
+/** A Firestore timestamp as the Caracas time, "2:25 pm". */
+const hour = (value: unknown) => {
+  const date = (value as { toDate?: () => Date } | undefined)?.toDate?.();
+  return date ? date.toLocaleTimeString("en-US", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).toLowerCase() : null;
+};
 
 /** What needs attention today: yesterday's registers of both branches and the orders. Firestore only. */
 export async function buildToday(branch: BusinessBranch) {
@@ -28,7 +34,22 @@ export async function buildToday(branch: BusinessBranch) {
         const balance = d.data() as RegisterBalance & { is_adjustment?: boolean };
         if (balance.is_adjustment) return []; // catch-up periods closed as-is don't alert
         const result = balance.status === "CHECKED" ? computeRegisterBalanceDiff(balance) : null;
-        return [{ branch: b, checkout_number: balance.checkout_number, status: balance.status, diff: result?.diff ?? null, balanced: result?.isBalanced ?? null }];
+        const { name, last_name } = balance.user_snapshot ?? {};
+        return [{
+          id: d.id,
+          branch: b,
+          checkout_number: balance.checkout_number,
+          cashier: [name, last_name].filter(Boolean).join(" ") || "sin cajero",
+          status: balance.status,
+          opened: hour(balance.open_at),
+          closed: hour(balance.closed_at),
+          counted: result?.totalCop ?? null,
+          system: result ? result.totalCop - result.diff : null,
+          bs_cop: (balance.money.bs.cash_system ?? 0) * (balance.money.bs.cash_cop_rate ?? 0),
+          bank: result ? computeBankDiffs(balance) : [],
+          diff: result?.diff ?? null,
+          balanced: result?.isBalanced ?? null,
+        }];
       });
     }),
   );

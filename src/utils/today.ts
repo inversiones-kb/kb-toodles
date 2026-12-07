@@ -1,3 +1,4 @@
+import type { BankDiff } from "./reconciliation.utils";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "../types/businessBranch.types";
 
 // What the "Hoy" board says: only things someone has to act on, most urgent first. The same list
@@ -15,9 +16,23 @@ export type TodayItem = {
   detail: string;
   /** Absolute path in the app. */
   href: string;
+  /** The registers behind a cash line, for its dropdown. */
+  shifts?: DayShiftSummary[];
 };
 
 export type DayShiftSummary = {
+  id: string;
+  cashier: string;
+  /** "2:25 pm" in Caracas; null while the shift has no such time. */
+  opened: string | null;
+  closed: string | null;
+  /** Cash counted plus expenses and what ADN says (COP); null until checked. */
+  counted: number | null;
+  system: number | null;
+  /** Pesos of bolívares cash ADN registered (a cashier mistake), already inside `system`. */
+  bs_cop: number;
+  /** Card terminal / mobile payment mismatches (Bs). */
+  bank: BankDiff[];
   branch: BusinessBranch;
   checkout_number: number;
   status: string;
@@ -38,7 +53,7 @@ export type OrderSummaryForToday = {
   diff_count?: number;
 };
 
-const money = (n: number) => `${n < 0 ? "-" : "+"}$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
+export const signedCop = (n: number) => `${n < 0 ? "-" : "+"}$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
 const daysSince = (iso: string | null | undefined, now: number) => (iso ? Math.floor((now - Date.parse(iso)) / 864e5) : 0);
 const label = (o: OrderSummaryForToday) => (o.ref ? `#${o.ref}` : o.supplier || "sin proveedor");
 const names = (orders: OrderSummaryForToday[]) => orders.slice(0, 3).map(label).join(", ") + (orders.length > 3 ? "…" : "");
@@ -46,12 +61,14 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForToday[], branch: BusinessBranch, now: number): TodayItem[] {
   const items: TodayItem[] = [];
+  // Yesterday in Caracas (UTC-4, no daylight saving).
+  const day = new Date(now - 864e5 - 4 * 36e5).toISOString().slice(0, 10);
 
   for (const b of BUSINESS_BRANCHES) {
     const mine = shifts.filter((s) => s.branch === b);
-    const off = mine.filter((s) => s.balanced === false);
+    const off = mine.filter((s) => s.balanced === false || s.bank.length > 0);
     const open = mine.filter((s) => s.status !== "CHECKED");
-    const href = `/${b}/dashboard/cuadre-de-cajas/diario`;
+    const href = `/${b}/dashboard/cuadre-de-cajas/diario?date=${day}`;
     const title = BUSINESS_BRANCH_MAP[b].title;
     if (off.length) {
       items.push({
@@ -59,8 +76,14 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
         area: "cuadres",
         tone: "danger",
         title: `${title}: ${plural(off.length, "caja descuadrada", "cajas descuadradas")} ayer`,
-        detail: off.map((s) => `Caja ${s.checkout_number}: ${money(s.diff ?? 0)}`).join(" · "),
+        detail: off
+          .map((s) => {
+            const what = [...(s.balanced === false ? [signedCop(s.diff ?? 0)] : []), ...s.bank.map((x) => x.label.toLowerCase())];
+            return `Caja ${s.checkout_number} (${s.cashier.split(" ")[0]}): ${what.join(", ")}`;
+          })
+          .join(" · "),
         href,
+        shifts: off,
       });
     }
     if (open.length) {
@@ -69,8 +92,9 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
         area: "cuadres",
         tone: "warning",
         title: `${title}: ${plural(open.length, "turno de ayer sin revisar", "turnos de ayer sin revisar")}`,
-        detail: `Caja ${open.map((s) => s.checkout_number).join(", ")}`,
+        detail: open.map((s) => `Caja ${s.checkout_number} (${s.cashier.split(" ")[0]})`).join(" · "),
         href,
+        shifts: open,
       });
     }
   }
@@ -92,4 +116,16 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
 
   const weight = { danger: 0, warning: 1, default: 2 };
   return items.sort((a, b) => weight[a.tone] - weight[b.tone]);
+}
+
+/** The morning notification: how many things are urgent and the first few, one per line. */
+export function noticeOf(items: TodayItem[], max = 4): { title: string; body: string } {
+  const urgent = items.filter((i) => i.tone !== "default");
+  // A mismatch line reads better with the registers and amounts than with the long title.
+  const lines = urgent.map((i) => (i.id.startsWith("diff:") ? `${i.title.split(":")[0]}: ${i.detail.replace(/: (?=[-+]\$)/g, " ")}` : i.title));
+  const extra = lines.length - max;
+  return {
+    title: `Toodles: ${urgent.length} ${urgent.length === 1 ? "pendiente" : "pendientes"}`,
+    body: [...lines.slice(0, max), ...(extra > 0 ? [`y ${extra} más`] : [])].join("\n"),
+  };
 }

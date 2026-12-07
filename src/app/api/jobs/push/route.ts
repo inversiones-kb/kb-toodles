@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { buildToday } from "@/lib/today";
-import { sendPush } from "@/lib/web-push";
+import { type PushSubscriptionData, sendPush } from "@/lib/web-push";
+import { noticeOf } from "@/utils/today";
 
 export const maxDuration = 60;
 
@@ -18,8 +19,9 @@ export async function POST(req: NextRequest) {
     if (!urgent) return NextResponse.json({ success: true, pending: 0, sent: 0 });
     const subs = await adminDb.collection("push_subscriptions").get();
     let sent = 0;
+    const message = noticeOf(items);
     for (const doc of subs.docs) {
-      const status = await sendPush(String(doc.data().endpoint));
+      const status = await sendPush(doc.data() as PushSubscriptionData, message);
       if (status === 404 || status === 410) await doc.ref.delete();
       else if (status < 300) sent++;
       else console.error("Push rejected", status);

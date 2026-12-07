@@ -4,26 +4,31 @@ import { todayItems } from "./today";
 
 const now = Date.parse("2026-12-07T12:00:00Z");
 const ago = (days: number) => new Date(now - days * 864e5).toISOString();
+const shift = (over: object) => ({
+  id: "s1", branch: "la-fria" as const, checkout_number: 1, cashier: "Ana Pérez", status: "CHECKED",
+  opened: "08:00", closed: "18:00", counted: 0, system: 0, bs_cop: 0, bank: [], diff: 0 as number | null, balanced: true as boolean | null, ...over,
+});
 const order = (over: object) => ({ id: "o1", ref: "7", supplier: "", status: "SENT", updated_at: ago(0), ...over });
 
 test("nothing to do gives an empty list", () => {
-  const shifts = [{ branch: "colon" as const, checkout_number: 1, status: "CHECKED", diff: 0, balanced: true }];
+  const shifts = [shift({ branch: "colon" })];
   assert.deepEqual(todayItems(shifts, [order({ sent_at: ago(2) })], "la-fria", now), []);
 });
 
 test("mismatched and unchecked registers, by branch, mismatches first", () => {
   const items = todayItems(
     [
-      { branch: "colon", checkout_number: 2, status: "PENDING", diff: null, balanced: null },
-      { branch: "la-fria", checkout_number: 3, status: "CHECKED", diff: -12000, balanced: false },
+      shift({ branch: "colon", checkout_number: 2, status: "PENDING", diff: null, balanced: null }),
+      shift({ checkout_number: 3, diff: -12000, balanced: false }),
     ],
     [],
     "la-fria",
     now,
   );
   assert.deepEqual(items.map((i) => i.id), ["diff:la-fria", "open:colon"]);
-  assert.match(items[0].detail, /Caja 3: -\$12\.000/);
-  assert.equal(items[1].href, "/colon/dashboard/cuadre-de-cajas/diario");
+  assert.match(items[0].detail, /Caja 3 \(Ana\): -\$12\.000/);
+  assert.equal(items[0].shifts?.length, 1);
+  assert.equal(items[1].href, "/colon/dashboard/cuadre-de-cajas/diario?date=2026-12-06");
 });
 
 test("orders: to rectify, late, with differences and stale drafts", () => {
@@ -41,4 +46,27 @@ test("orders: to rectify, late, with differences and stale drafts", () => {
   );
   assert.deepEqual(items.map((i) => i.id), ["differences", "rectify", "late", "drafts"]);
   assert.equal(items[0].href, "/colon/dashboard/pedidos/c");
+});
+
+test("the notification says what is urgent, with the mismatched registers", async () => {
+  const { noticeOf } = await import("./today");
+  const items = todayItems(
+    [shift({ checkout_number: 4, diff: -22000, balanced: false })],
+    [order({ id: "a", status: "RECEIVED" }), order({ id: "e", status: "DRAFT", updated_at: ago(5) })],
+    "la-fria",
+    now,
+  );
+  assert.deepEqual(noticeOf(items), { title: "Toodles: 2 pendientes", body: "La Fría: Caja 4 (Ana) -$22.000\n1 pedido por rectificar" });
+  assert.match(noticeOf(items, 1).body, /y 1 más$/);
+});
+
+test("card terminal and mobile payments must match to the cent", async () => {
+  const { computeBankDiffs } = await import("./reconciliation.utils");
+  const balance = (bs: object) => ({ money: { bs } }) as never;
+  assert.deepEqual(computeBankDiffs(balance({ pos: 192405.87, pos_system: 192405.88, mobile: 0, mobile_system: 0 })), []);
+  const found = computeBankDiffs(balance({ pos: 100, pos_system: 100, mobile: 31280.97, mobile_system: 31279.98 }));
+  assert.deepEqual(found.map((x) => x.label), ["Pago móvil"]);
+  // A register whose cash is fine is still flagged for it.
+  const [item] = todayItems([shift({ bank: found })], [], "la-fria", now);
+  assert.equal(item.detail, "Caja 1 (Ana): pago móvil");
 });

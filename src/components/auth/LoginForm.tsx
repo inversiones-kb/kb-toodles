@@ -54,7 +54,7 @@ const LoginForm = ({ users }: Props) => {
 
       nextRouter.push(`/${branch}/cajero`);
     } else if (res.data.role === "ADMIN") {
-      router.push(`/dashboard`);
+      router.push(`/dashboard/hoy`);
     }
 
     /* return router.push("/proveedores"); */

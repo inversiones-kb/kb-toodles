@@ -16,9 +16,15 @@ export default function PushToggle() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     navigator.serviceWorker
       .getRegistration("/sw.js")
-      .then((r) => r?.pushManager.getSubscription())
-      .then((s) => setState(s ? "on" : "off"))
-      .catch(() => setState("off"));
+      .then(async (r) => {
+        const sub = await r?.pushManager.getSubscription();
+        setState(sub ? "on" : "off");
+        if (!sub) return;
+        // Keeps an already subscribed device current: newest service worker and its keys saved.
+        await r!.update();
+        await authFetch("/api/push", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
+      })
+      .catch(() => setState((s) => (s === "hidden" ? "off" : s)));
   }, []);
 
   const toggle = async () => {
@@ -36,7 +42,7 @@ export default function PushToggle() {
       const { key } = await authFetch("/api/push").then((r) => r.json());
       if (!key) throw new Error("Falta configurar las llaves de avisos en el servidor");
       const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-      const res = await authFetch("/api/push", { method: "PUT", body: JSON.stringify({ endpoint: sub.endpoint }) });
+      const res = await authFetch("/api/push", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
       if (!res.ok) throw new Error("No se pudo guardar este dispositivo");
       setState("on");
       toast.success("Listo: este dispositivo recibirá el aviso de la mañana");

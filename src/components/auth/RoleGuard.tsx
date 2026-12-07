@@ -34,7 +34,7 @@ export default function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
         if (user.role === "CASHIER") {
           router.replace("/cajero");
         } else if (user.role === "ADMIN") {
-          router.replace("/dashboard");
+          router.replace("/dashboard/hoy");
         } else {
           router.replace("/unauthorized"); // Ruta genérica de "Sin acceso"
         }

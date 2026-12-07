@@ -28,3 +28,22 @@ export function computeRegisterBalanceDiff(balance: RegisterBalance) {
     isBalanced: Math.abs(diff) <= RECONCILIATION_GRACE_COP,
   };
 }
+
+export type BankDiff = { label: "Punto" | "Pago móvil"; own: number; adn: number; diff: number };
+
+/**
+ * Card terminal and mobile payments (Bs) against ADN. They come from a machine, so they must match
+ * exactly: only a few cents of conversion rounding are forgiven. Only the mismatches are returned.
+ */
+export function computeBankDiffs(balance: RegisterBalance): BankDiff[] {
+  const bs = balance.money.bs;
+  return (
+    [
+      ["Punto", bs.pos, bs.pos_system],
+      ["Pago móvil", bs.mobile, bs.mobile_system],
+    ] as const
+  ).flatMap(([label, own, adn]) => {
+    const diff = Number(own ?? 0) - Number(adn ?? 0);
+    return Math.abs(diff) > 0.05 ? [{ label, own: Number(own ?? 0), adn: Number(adn ?? 0), diff }] : [];
+  });
+}
