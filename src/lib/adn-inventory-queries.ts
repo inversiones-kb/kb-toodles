@@ -35,6 +35,15 @@ FROM ADN_MOVCLI
 WHERE MCL_ACTIVO = 1 AND MCL_FECHAHORA >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
 GROUP BY MCL_UPP_PDT_CODIGO`;
 
+// Units and sale lines per product and week (params: from date, to date, both 'YYYY-MM-DD', `to` excluded).
+// Weeks are numbered from Monday 1970-01-05 (see src/utils/sales-history.ts).
+export const WEEKLY_SALES_SQL = `
+SELECT MCL_UPP_PDT_CODIGO AS code, DATEDIFF(DATE(MCL_FECHAHORA), '1970-01-05') DIV 7 AS wk,
+  CAST(SUM(MCL_CANTIDAD) AS DOUBLE) AS units, COUNT(*) AS n
+FROM ADN_MOVCLI
+WHERE MCL_ACTIVO = 1 AND MCL_FECHAHORA >= ? AND MCL_FECHAHORA < ?
+GROUP BY code, wk`;
+
 // One product's performance, for its detail panel (params: code). Month by month for a year,
 // totals over the usual 6 months plus the last sale ever, and its latest reception notes.
 export const PRODUCT_MONTHLY_SQL = `
@@ -65,7 +74,7 @@ GROUP BY date, supplier ORDER BY date DESC LIMIT 8`;
  * whole catalog; with a code (params: code, code) about 0.3 s. Days before the first movement of
  * the window are not counted (unknown).
  */
-const outDaysSql = (byCode: boolean) => `
+const outDaysCte = (byCode: boolean) => `
 WITH mv AS (
   SELECT CODIGO c, FECHA d, SUM(CONTABLE * CANTIDAD * CXUND) net
   FROM mov_productos_fechadec WHERE FECHA >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)${byCode ? " AND CODIGO = ?" : ""} GROUP BY CODIGO, FECHA
@@ -75,8 +84,15 @@ bal AS (
   SELECT mv.c, mv.d, cur.s - tot.t + SUM(mv.net) OVER (PARTITION BY mv.c ORDER BY mv.d) b,
          IFNULL(LEAD(mv.d) OVER (PARTITION BY mv.c ORDER BY mv.d), CURDATE()) nd
   FROM mv JOIN tot ON tot.c = mv.c JOIN cur ON cur.c = mv.c
-)
+)`;
+const outDaysSql = (byCode: boolean) =>
+  `${outDaysCte(byCode)}
 SELECT c AS code, CAST(SUM(IF(b <= 0, DATEDIFF(nd, d), 0)) AS SIGNED) AS out_days FROM bal GROUP BY c`;
+
+// The same, by week (numbered like src/utils/sales-history.ts); an interval counts in the week it starts.
+export const OUT_DAYS_WEEKLY_SQL = `${outDaysCte(false)}
+SELECT c AS code, DATEDIFF(d, '1970-01-05') DIV 7 AS wk, CAST(SUM(IF(b <= 0, DATEDIFF(nd, d), 0)) AS SIGNED) AS out_days
+FROM bal GROUP BY c, wk HAVING out_days > 0`;
 export const OUT_DAYS_SQL = outDaysSql(false);
 export const PRODUCT_OUT_DAYS_SQL = outDaysSql(true);
 

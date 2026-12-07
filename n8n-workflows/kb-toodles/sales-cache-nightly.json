@@ -1,16 +1,52 @@
 {
   "name": "[kb-toodles] Ventas para existencias mínimas",
   "active": false,
-  "settings": { "executionOrder": "v1", "timezone": "America/Caracas" },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Caracas"
+  },
   "pinData": {},
   "nodes": [
     {
-      "parameters": { "rule": { "interval": [{ "field": "days", "triggerAtHour": 3, "triggerAtMinute": 30 }] } },
-      "id": "cron",
-      "name": "Madrugada",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 7-21/2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-fast",
+      "name": "Cada 2 horas (rápido)",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 300]
+      "position": [
+        0,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 3,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "cron",
+      "name": "Madrugada (completo)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
     },
     {
       "parameters": {},
@@ -18,15 +54,36 @@
       "name": "Probar ahora",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
-      "position": [0, 460]
+      "position": [
+        0,
+        460
+      ]
     },
     {
-      "parameters": { "jsCode": "return [{ json: { branch: 'la-fria' } }, { json: { branch: 'colon' } }];" },
-      "id": "branches",
-      "name": "Sucursales",
+      "parameters": {
+        "jsCode": "return ['la-fria', 'colon'].map((branch) => ({ json: { branch, mode: 'fast' } }));"
+      },
+      "id": "branches-fast",
+      "name": "Sucursales rápido",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [220, 300]
+      "position": [
+        220,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return ['la-fria', 'colon'].map((branch) => ({ json: { branch, mode: 'full' } }));"
+      },
+      "id": "branches",
+      "name": "Sucursales completo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
     },
     {
       "parameters": {
@@ -36,26 +93,91 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ branch: $json.branch }) }}",
+        "jsonBody": "={{ JSON.stringify({ branch: $json.branch, mode: $json.mode }) }}",
         "options": {
           "timeout": 120000,
-          "batching": { "batch": { "batchSize": 1, "batchInterval": 1000 } }
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
         }
       },
       "id": "job",
       "name": "Calcular ventas",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [440, 300],
-      "credentials": { "httpHeaderAuth": { "id": "REPLACE_ME", "name": "KBToodles - Ingest API Key" } },
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "KBToodles - Ingest API Key"
+        }
+      },
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 60000
     }
   ],
   "connections": {
-    "Madrugada": { "main": [[{ "node": "Sucursales", "type": "main", "index": 0 }]] },
-    "Probar ahora": { "main": [[{ "node": "Sucursales", "type": "main", "index": 0 }]] },
-    "Sucursales": { "main": [[{ "node": "Calcular ventas", "type": "main", "index": 0 }]] }
+    "Cada 2 horas (rápido)": {
+      "main": [
+        [
+          {
+            "node": "Sucursales rápido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Madrugada (completo)": {
+      "main": [
+        [
+          {
+            "node": "Sucursales completo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probar ahora": {
+      "main": [
+        [
+          {
+            "node": "Sucursales completo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sucursales rápido": {
+      "main": [
+        [
+          {
+            "node": "Calcular ventas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sucursales completo": {
+      "main": [
+        [
+          {
+            "node": "Calcular ventas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   }
 }

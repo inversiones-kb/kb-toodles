@@ -284,7 +284,7 @@ export default function MinimumsPage() {
                 {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
               </Select>
               <span className="ml-auto max-lg:hidden">
-                {numberFormatter.format(filtered.length)} productos · existencias {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}{salesAt ? ` · ventas del ${new Date(salesAt).toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit" })}` : ""}
+                {numberFormatter.format(filtered.length)} productos · existencias {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}{salesAt ? ` · ventas de ${new Date(salesAt).toLocaleString("es-VE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}
               </span>
               {filtered.length > 0 && (
                 <Button size="sm" variant="flat" color="primary" onPress={() => setBulkOpen(true)}>
