@@ -32,6 +32,7 @@ import { createMobilePayment } from "@/services/mobile-payment.service";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
 import { useDoc } from "@/hooks/useDoc";
 import { useFocusNextFieldOnEnter } from "@/utils/formKeyNav";
+import AmountCheck, { amountAccepted } from "@/components/forms/AmountCheck";
 
 export default function CashierNewMobilePayment() {
   const branch = useParams().branch as BusinessBranch;
@@ -76,6 +77,8 @@ export default function CashierNewMobilePayment() {
     },
   });
   const [isLoading, setIsLoading] = useState(false);
+  const [confirmed, setConfirmed] = useState<number | null>(null);
+  const amount = Number(watch("amount"));
   const router = useBranchRouter();
   const formContainerRef = useRef<HTMLDivElement>(null);
   useFocusNextFieldOnEnter(formContainerRef);
@@ -84,6 +87,9 @@ export default function CashierNewMobilePayment() {
     console.log(data);
     if (!user) {
       return toast.error("No estás autenticado");
+    }
+    if (!amountAccepted(data.amount, confirmed)) {
+      return toast.error("Confirma que el monto está correcto");
     }
 
     setIsLoading(true);
@@ -160,14 +166,18 @@ export default function CashierNewMobilePayment() {
                   <FormattedNumberInput
                     control={control}
                     name="amount"
-                    placeholder="Cantidad"
+                    placeholder="Cantidad en bolívares"
+                    startContent={<span className="text-soft-light">Bs</span>}
                   />
+
+                  <AmountCheck amount={amount} confirmed={confirmed} onConfirm={setConfirmed} />
 
                   <Button
                     type="submit"
                     color="primary"
                     className="w-full mt-4"
                     isLoading={isLoading}
+                    isDisabled={!amountAccepted(amount, confirmed)}
                   >
                     Guardar nuevo pago móvil
                   </Button>

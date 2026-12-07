@@ -22,6 +22,7 @@ import {
 import { dateToString, formatOnlyTime } from "@/utils/dateUtils";
 import { moneyFormatter } from "@/utils/formatters";
 import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
+import AmountCheck, { amountAccepted } from "@/components/forms/AmountCheck";
 import { CustomApiResponse } from "@/types/coreTypes";
 
 interface MobilePaymentRowProps {
@@ -50,14 +51,17 @@ export default function MobilePaymentRow({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const { control, register, handleSubmit, reset } = useForm({
+  const [confirmed, setConfirmed] = useState<number | null>(null);
+  const { control, register, handleSubmit, reset, watch } = useForm({
     defaultValues: {
       amount: payment.amount,
       ref: payment.ref,
     },
   });
+  const amount = Number(watch("amount"));
 
   const openEdit = () => {
+    setConfirmed(null);
     reset({ amount: payment.amount, ref: payment.ref });
     editDisclosure.onOpen();
   };
@@ -68,6 +72,10 @@ export default function MobilePaymentRow({
     }
     if (!data.ref) {
       return toast.error("Ingresa los últimos dígitos del número de referencia");
+    }
+
+    if (!amountAccepted(Number(data.amount), confirmed)) {
+      return toast.error("Confirma que el monto está correcto");
     }
 
     setIsSaving(true);
@@ -151,8 +159,10 @@ export default function MobilePaymentRow({
                 <FormattedNumberInput
                   control={control}
                   name="amount"
-                  placeholder="Cantidad"
+                  placeholder="Cantidad en bolívares"
+                  startContent={<span className="text-soft-light">Bs</span>}
                 />
+                <AmountCheck amount={amount} confirmed={confirmed} onConfirm={setConfirmed} />
               </ModalBody>
               <ModalFooter>
                 <Button variant="light" onPress={onClose} isDisabled={isSaving}>
@@ -162,6 +172,7 @@ export default function MobilePaymentRow({
                   color="primary"
                   onPress={() => onSave()}
                   isLoading={isSaving}
+                  isDisabled={!amountAccepted(amount, confirmed)}
                 >
                   Guardar
                 </Button>
