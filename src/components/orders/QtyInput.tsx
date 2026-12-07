@@ -6,7 +6,7 @@ import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { categoryName, filterInventory, InventoryProduct } from "@/utils/inventory.utils";
 import type { ProductMemory } from "@/types/productMemory.types";
-import { cleanName, costSuggestion, DEFAULT_UNIT, formatQty, parseQty } from "@/utils/orders.utils";
+import { canonicalUnit, cleanName, costSuggestion, DEFAULT_UNIT, formatQty, parseQty } from "@/utils/orders.utils";
 import { Input, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import clsx from "clsx";
 import { useState } from "react";
@@ -249,7 +249,7 @@ export default function QtyInput({
             />
             <UnitChips value={f.unit} onPick={(unit) => set({ unit })} />
             <div className="grid grid-cols-2 gap-3 pt-3">
-              {box(`Piezas por ${f.unit || "unidad"}`, "pieces", f.unit === "doc" ? "12" : "—")}
+              {box(`Piezas por ${f.unit || "unidad"}`, "pieces", canonicalUnit(f.unit) === "doc" ? "12" : "—")}
               {box(`Costo por ${f.unit || "unidad"}`, "cost")}
             </div>
             {suggestion && num(f.cost) !== suggestion.cost && (

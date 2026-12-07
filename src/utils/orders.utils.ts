@@ -13,6 +13,19 @@ const UNIT_ALIASES: Record<string, string> = {
   rollo: "rollo", rollos: "rollo", par: "par", pares: "par",
 };
 export const DEFAULT_UNIT = "paq";
+
+// Whole words a unit can be shortened from ("uni", "unid", "pa" is ambiguous so it stays as typed).
+const UNIT_WORDS: Record<string, string> = { unidad: "und", pieza: "und", paquete: "paq", docena: "doc", bulto: "bulto", resma: "resma", millar: "millar", caja: "caja", rollo: "rollo", par: "par" };
+
+/** The unit as the system knows it: "Uni", "unidad." and "u" all give "und"; unknown text stays (trimmed, lowercase). */
+export function canonicalUnit(text: string): string {
+  const t = text.trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[.\s]+/g, "");
+  if (!t) return "";
+  if (UNIT_ALIASES[t]) return UNIT_ALIASES[t];
+  if (/^(pz|pza|pzas|piezas?)$/.test(t)) return "und";
+  const hits = new Set(Object.entries(UNIT_WORDS).filter(([word]) => t.length >= 2 && word.startsWith(t)).map(([, unit]) => unit));
+  return hits.size === 1 ? [...hits][0] : t;
+}
 export const UNIT_SUGGESTIONS = ["paq", "bulto", "doc", "resma", "millar", "caja", "rollo", "par", "und"];
 
 export function parseQty(text: string): { qty: number; unit?: string } | null {
@@ -124,11 +137,11 @@ export function clearProductQty(lines: OrderLine[], branch: BusinessBranch, code
   });
 }
 
-export const piecesPerUnit = (l: OrderLine) => l.pieces_per_unit ?? (l.unit === "doc" ? 12 : null);
+export const piecesPerUnit = (l: OrderLine) => l.pieces_per_unit ?? (canonicalUnit(l.unit) === "doc" ? 12 : null);
 
 const piecesOf = (l: OrderLine, qty: number): number | null => {
   if (qty === 0) return 0;
-  const per = piecesPerUnit(l) ?? (/^(und|unidad(es)?|pieza|pza)s?$/i.test(l.unit.trim()) ? 1 : null);
+  const per = piecesPerUnit(l) ?? (canonicalUnit(l.unit) === "und" ? 1 : null);
   return per ? qty * per : null;
 };
 
@@ -137,6 +150,9 @@ export const orderedUnits = (l: OrderLine, branch: BusinessBranch): number | nul
   const qty = l.qty[branch];
   return qty ? piecesOf(l, qty) : null;
 };
+
+/** True if some branch has a quantity but the unit doesn't say how many pieces that is (so it can't be discounted). */
+export const piecesUnknown = (l: OrderLine) => BUSINESS_BRANCHES.some((b) => (l.qty[b] ?? 0) > 0 && orderedUnits(l, b) === null);
 
 /** What really arrived on a line for a branch (order unit): the checked count, else what was ordered. */
 export const arrivedQty = (l: OrderLine, branch: BusinessBranch) => l.received?.[branch] ?? l.qty[branch] ?? 0;

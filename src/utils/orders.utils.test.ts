@@ -201,3 +201,16 @@ test("checking a line: arrived quantity, differences and the list to load", asyn
   assert.match(text, /012345\tLENTE LECT PASTA\t18\tdoc\t216\t2/); // cost 24 per doc = 2 per piece
   assert.equal(text.split("\n").filter((x) => x.startsWith("012345")).length, 1); // the 0-arrived line is left out
 });
+
+test("units are forgiving: uni, Unidad. and u all mean und", async () => {
+  const { canonicalUnit, orderedUnits, piecesUnknown } = await import("./orders.utils");
+  for (const t of ["uni", "Unidad.", "u", "UND", "unid", "pza", "Piezas", " unidades "]) assert.equal(canonicalUnit(t), "und", t);
+  for (const t of ["doc", "docena", "Docenas", "doce"]) assert.equal(canonicalUnit(t), "doc", t);
+  assert.equal(canonicalUnit("pa"), "pa"); // paq or par: stays as typed
+  assert.equal(canonicalUnit("bulto"), "bulto");
+  const line = (unit: string) => ({ id: "1", description: "X", group: "g", links: {}, qty: { "la-fria": 5 }, unit, note: "" }) as never;
+  assert.equal(orderedUnits(line("uni"), "la-fria"), 5);
+  assert.equal(orderedUnits(line("docena"), "la-fria"), 60);
+  assert.equal(piecesUnknown(line("bulto")), true);
+  assert.equal(piecesUnknown(line("uni")), false);
+});

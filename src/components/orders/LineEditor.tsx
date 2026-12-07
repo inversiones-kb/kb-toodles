@@ -6,7 +6,7 @@ import { FIELD } from "./fieldStyle";
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { filterInventory, InventoryProduct } from "@/utils/inventory.utils";
-import { CostSuggestion, cleanName, costPerPiece, piecesPerUnit } from "@/utils/orders.utils";
+import { CostSuggestion, canonicalUnit, cleanName, costPerPiece, piecesPerUnit, piecesUnknown } from "@/utils/orders.utils";
 import { OrderLine } from "@/validations/purchase-order.validations";
 import {
   Button,
@@ -211,7 +211,12 @@ export default function LineEditor({
         />
       </div>
 
-      <UnitChips value={line.unit} onPick={(unit) => patch({ unit })} />
+      <UnitChips value={canonicalUnit(line.unit)} onPick={(unit) => patch({ unit })} />
+      {piecesUnknown(line) && (
+        <p className="text-xs text-warning">
+          No sé cuántas piezas son «{line.unit || "sin unidad"}»: no se descontará de los mínimos. Elige «und» o indica las piezas por {line.unit || "unidad"} en «Costo, precio y notas».
+        </p>
+      )}
 
       <button
         type="button"
@@ -242,7 +247,7 @@ export default function LineEditor({
           <NumField
             label={`Piezas por ${line.unit || "unidad"}`}
             value={line.pieces_per_unit}
-            placeholder={line.unit === "doc" ? "12" : "—"}
+            placeholder={canonicalUnit(line.unit) === "doc" ? "12" : "—"}
             onCommit={(pieces_per_unit) => patch({ pieces_per_unit })}
           />
           <NumField label="Precio de venta (pieza)" value={line.price} onCommit={(price) => patch({ price })} />

@@ -4,7 +4,7 @@ import UnitChips from "./UnitChips";
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import { categoryName, InventoryProduct } from "@/utils/inventory.utils";
-import { cleanName, DEFAULT_UNIT } from "@/utils/orders.utils";
+import { canonicalUnit, cleanName, DEFAULT_UNIT } from "@/utils/orders.utils";
 import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/react";
 import clsx from "clsx";
 import { useMemo, useState } from "react";
@@ -57,7 +57,7 @@ export default function BulkOrder({
   }
 
   // The suggestion is in single units; the order's unit may hold many (a dozen, a bundle).
-  const perUnit = (code: string) => pairing.memoryOf(branch, code)?.pieces_per_unit ?? (unit.trim() === "doc" ? 12 : 1);
+  const perUnit = (code: string) => pairing.memoryOf(branch, code)?.pieces_per_unit ?? (canonicalUnit(unit) === "doc" ? 12 : 1);
   const suggested = (code: string) => {
     const need = suggest?.[code];
     return need ? Math.ceil(need / perUnit(code)) : null;
