@@ -7,9 +7,11 @@ import SearchBox from "@/components/orders/SearchBox";
 import OverrideButton from "@/components/orders/OverrideButton";
 import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
 import QtyInput from "@/components/orders/QtyInput";
+import type { InTransit } from "@/app/api/orders/in-transit/route";
 import { STOCK_RULES } from "@/data/stockRules";
 import useInventory from "@/hooks/useInventory";
 import useOverrides from "@/hooks/useOverrides";
+import useInTransit from "@/hooks/useInTransit";
 import useIsWide from "@/hooks/useIsWide";
 import usePairing from "@/hooks/usePairing";
 import useSales from "@/hooks/useSales";
@@ -34,6 +36,17 @@ const formatStock = (n: number) => moneyFormatter.format(n).replace(/,00$/, "");
 const formatPace = (n: number) => (n >= 10 ? Math.round(n) : n.toFixed(1).replace(".", ","));
 const formatDate = (iso: string) => iso.split("-").reverse().join("/");
 
+/** What sent orders still have on the way for a product, under its stock. */
+function OnWay({ t }: { t?: InTransit }) {
+  if (!t) return null;
+  const refs = t.orders.map((o) => (o.ref ? `#${o.ref}` : o.supplier || "pedido")).join(", ");
+  return (
+    <span className="block text-[10px] font-normal text-success" title={`En: ${refs}`}>
+      {t.units > 0 ? `+${formatStock(t.units)} en camino` : t.unknown ? "pedido" : ""}
+    </span>
+  );
+}
+
 /** Manual report: what is below its minimum, from products a reception note brought in recently. */
 export default function MinimumsPage() {
   const branch = useParams().branch as BusinessBranch;
@@ -42,6 +55,7 @@ export default function MinimumsPage() {
   const pairing = usePairing(branch, snapshot?.products);
   const { sales, at: salesAt, error: salesError } = useSales(branch);
   const { overrides, save, remove } = useOverrides(branch);
+  const onWay = useInTransit(branch);
   const pace = (code: string) => formatPace(weeklyPace(sales?.[code]?.u ?? 0, MONTHS, sales?.[code]?.o ?? 0));
   const wide = useIsWide();
 
@@ -53,6 +67,7 @@ export default function MinimumsPage() {
   const [onlyOut, setOnlyOut] = useState(false);
   const [inactive, setInactive] = useState(false);
   const [showExcluded, setShowExcluded] = useState(false);
+  const [showOrdered, setShowOrdered] = useState(false);
   const [bySales, setBySales] = useState(true);
   const [seasonal, setSeasonal] = useState(true);
   const [orderWeeks, setOrderWeeks] = useState(ORDER_WEEKS);
@@ -64,7 +79,17 @@ export default function MinimumsPage() {
     () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales, bySales, seasonal, orderWeeks, overrides, showExcluded }) : []),
     [snapshot, rules, inactive, sales, minSales, bySales, seasonal, orderWeeks, overrides, showExcluded],
   );
-  const base = useMemo(() => (onlyOut ? all.filter((r) => r.product.stock <= 0) : all), [all, onlyOut]);
+  // What sent orders still have on the way counts as stock: a product whose pending order covers its
+  // minimum is not shown again (unless asked), so it is not ordered twice.
+  const covered = (r: (typeof all)[number]) => {
+    const t = onWay?.[r.product.code];
+    return !!t && (t.unknown || r.product.stock + t.units >= r.min);
+  };
+  const orderedCount = useMemo(() => all.filter(covered).length, [all, onWay]);
+  const base = useMemo(
+    () => all.filter((r) => (!onlyOut || r.product.stock <= 0) && (showOrdered || !covered(r))),
+    [all, onlyOut, showOrdered, onWay],
+  );
   const depCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of base) m.set(r.rule.department, (m.get(r.rule.department) ?? 0) + 1);
@@ -88,9 +113,13 @@ export default function MinimumsPage() {
   // Units missing to reach the desired stock, for the bulk order.
   const suggest = useMemo(() => {
     const m: Record<string, number> = {};
-    for (const r of filtered) if (r.desired > r.product.stock) m[r.product.code] = Math.ceil(r.desired - r.product.stock);
+    for (const r of filtered) {
+      const t = onWay?.[r.product.code];
+      const need = Math.ceil(r.desired - r.product.stock - (t?.units ?? 0));
+      if (need > 0 && !t?.unknown) m[r.product.code] = need;
+    }
     return m;
-  }, [filtered]);
+  }, [filtered, onWay]);
   const statsSeason = useMemo(() => {
     if (!statsFor || !rules || !seasonal) return 1;
     const { index, keyOf } = seasonIndexes(snapshot?.products ?? [], sales, rules);
@@ -200,6 +229,11 @@ export default function MinimumsPage() {
               <Checkbox size="sm" isSelected={inactive} onValueChange={(v) => pick(() => setInactive(v))} title={`Sin entrada ni ventas suficientes en ${MONTHS} meses`}>
                 Incluir inactivos
               </Checkbox>
+              {orderedCount > 0 && (
+                <Checkbox size="sm" isSelected={showOrdered} onValueChange={(v) => pick(() => setShowOrdered(v))} title="Productos que ya están en un pedido enviado y cuya llegada cubre el mínimo">
+                  Ver ya pedidos ({orderedCount})
+                </Checkbox>
+              )}
               {Object.values(overrides).some((o) => o.exclude) && (
                 <Checkbox size="sm" isSelected={showExcluded} onValueChange={(v) => pick(() => setShowExcluded(v))}>
                   Ver excluidos ({Object.values(overrides).filter((o) => o.exclude).length})
@@ -285,6 +319,7 @@ export default function MinimumsPage() {
                         <p className={clsx("text-lg leading-tight", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>
                           {formatStock(p.stock)}
                         </p>
+                        <OnWay t={onWay?.[p.code]} />
                         <p className="text-[10px] text-soft-light">de {min}{source === "ventas" && ruleMin > 0 ? ` (regla ${ruleMin})` : ""}</p>
                       </div>
                       <div className="flex items-center gap-1">
@@ -326,7 +361,10 @@ export default function MinimumsPage() {
                           {p.code} · {rule.label}
                         </p>
                       </td>
-                      <td className={clsx("px-2 py-2 text-right", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>{formatStock(p.stock)}</td>
+                      <td className={clsx("px-2 py-2 text-right", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>
+                        {formatStock(p.stock)}
+                        <OnWay t={onWay?.[p.code]} />
+                      </td>
                       <td className="px-2 py-2 text-right" title={source === "regla" ? "Mínimo de la regla del grupo" : source === "ventas" ? `${COVER_WEEKS} semanas de venta${ruleMin > 0 ? ` (la regla dice ${ruleMin})` : ""}` : "Mínimo propio"}>
                         {min}
                         {source === "propio" && <span className="block text-[10px] text-soft-light">propio</span>}

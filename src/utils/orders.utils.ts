@@ -126,6 +126,14 @@ export function clearProductQty(lines: OrderLine[], branch: BusinessBranch, code
 
 export const piecesPerUnit = (l: OrderLine) => l.pieces_per_unit ?? (l.unit === "doc" ? 12 : null);
 
+/** Pieces ordered for a branch, when the unit says how many pieces it holds (a doc, "und", or pieces per unit set). */
+export const orderedUnits = (l: OrderLine, branch: BusinessBranch): number | null => {
+  const qty = l.qty[branch];
+  if (!qty) return null;
+  const per = piecesPerUnit(l) ?? (/^(und|unidad(es)?|pieza|pza)s?$/i.test(l.unit.trim()) ? 1 : null);
+  return per ? qty * per : null;
+};
+
 export const costPerPiece = (l: OrderLine) => {
   const pieces = piecesPerUnit(l);
   return l.cost != null && pieces ? l.cost / pieces : null;

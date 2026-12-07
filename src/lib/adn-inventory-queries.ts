@@ -92,3 +92,14 @@ WHERE MCL_ACTIVO = 1
   AND MCL_FECHAHORA >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL 1 YEAR), INTERVAL 182 DAY)
   AND MCL_FECHAHORA < DATE_ADD(DATE_SUB(CURDATE(), INTERVAL 1 YEAR), INTERVAL 42 DAY)
 GROUP BY MCL_UPP_PDT_CODIGO`;
+
+// Reception notes of some products from a date on (params: the codes, then 'YYYY-MM-DD'), one row per
+// product and day: what arrived after an order was sent.
+export const receiptsSql = (count: number) => `
+SELECT m.MPR_UPP_PDT_CODIGO AS code, DATE_FORMAT(d.DPV_FECHA, '%Y-%m-%d') AS date, CAST(SUM(m.MPR_CANTIDAD) AS DOUBLE) AS qty
+FROM ADN_MOVPRO m
+INNER JOIN ADN_DOCPRO d ON d.DPV_NUMERO = m.MPR_DPV_NUMERO AND d.DPV_TDT_CODIGO = m.MPR_DPV_TDT_CODIGO
+  AND d.DPV_SCS_CODIGO = m.MPR_DPV_SCS_CODIGO AND d.DPV_PVD_CODIGO = m.MPR_DPV_PVD_CODIGO
+WHERE m.MPR_UPP_PDT_CODIGO IN (${Array(count).fill("?").join(",")}) AND m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0
+  AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D' AND d.DPV_FECHA >= ?
+GROUP BY code, date`;

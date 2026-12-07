@@ -174,3 +174,14 @@ test("relative dates read like a person would say them", () => {
   assert.equal(ago("2026-11-26T08:00:00Z", now), "hace 3 sem");
   assert.equal(ago("2026-08-20T08:00:00Z", now), "hace 4 meses");
 });
+
+test("orderedUnits: pieces ordered when the unit says how many a piece holds", async () => {
+  const { orderedUnits } = await import("./orders.utils");
+  const line = (unit: string, qty: number, pieces?: number) =>
+    ({ id: "1", description: "X", group: "g", links: {}, qty: { "la-fria": qty }, unit, pieces_per_unit: pieces, note: "" }) as never;
+  assert.equal(orderedUnits(line("doc", 3), "la-fria"), 36); // a doc is 12
+  assert.equal(orderedUnits(line("paq", 5, 24), "la-fria"), 120);
+  assert.equal(orderedUnits(line("und", 7), "la-fria"), 7);
+  assert.equal(orderedUnits(line("bulto", 2), "la-fria"), null); // no way to count pieces
+  assert.equal(orderedUnits(line("doc", 3), "colon"), null); // nothing ordered for that branch
+});

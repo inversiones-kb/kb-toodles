@@ -4,6 +4,7 @@ import { FIELD } from "@/components/orders/fieldStyle";
 import BranchLink from "@/components/general/BranchLink";
 import CardTitle from "@/components/home/CardTitle";
 import LineEditor from "@/components/orders/LineEditor";
+import OrderReceipts from "@/components/orders/OrderReceipts";
 import OrderSheet from "@/components/orders/OrderSheet";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
@@ -190,6 +191,8 @@ export default function OrderEditorPage() {
               </Button>
             )}
           </div>
+
+          {order.status === "SENT" && <OrderReceipts orderId={id} />}
 
           <div className="flex flex-wrap items-center gap-2">
             <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as "edit" | "sheet")} size="sm" variant="solid">
