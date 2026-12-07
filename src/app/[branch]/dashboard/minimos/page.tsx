@@ -5,6 +5,7 @@ import BulkOrder from "@/components/orders/BulkOrder";
 import OrderBar from "@/components/orders/OrderBar";
 import SearchBox from "@/components/orders/SearchBox";
 import OverrideButton from "@/components/orders/OverrideButton";
+import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
 import QtyInput from "@/components/orders/QtyInput";
 import { STOCK_RULES } from "@/data/stockRules";
 import useInventory from "@/hooks/useInventory";
@@ -14,7 +15,7 @@ import usePairing from "@/hooks/usePairing";
 import useSales from "@/hooks/useSales";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
-import { categoryLabel, filterInventory } from "@/utils/inventory.utils";
+import { categoryName, filterInventory } from "@/utils/inventory.utils";
 import { belowMinimum, COVER_WEEKS, weeklyPace } from "@/utils/stock-minimums";
 import { Button, Checkbox, Pagination, Select, SelectItem, Spinner } from "@heroui/react";
 import { IconAlertTriangle, IconCopy, IconRefresh } from "@tabler/icons-react";
@@ -53,6 +54,7 @@ export default function MinimumsPage() {
   const [showExcluded, setShowExcluded] = useState(false);
   const [bySales, setBySales] = useState(true);
   const [page, setPage] = useState(1);
+  const [statsFor, setStatsFor] = useState<StatsTarget | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const all = useMemo(
@@ -93,7 +95,7 @@ export default function MinimumsPage() {
     const lines = [`EXISTENCIAS BAJO EL MÍNIMO - ${BUSINESS_BRANCH_MAP[branch].title} - ${new Date().toLocaleDateString("es-VE")}`];
     let last = "";
     for (const r of filtered) {
-      const head = `${categoryLabel(branch, r.rule.department)} · ${r.rule.label} (mínimo ${r.min})`;
+      const head = `${categoryName(branch, r.rule.department)} · ${r.rule.label} (mínimo ${r.min})`;
       if (head !== last) lines.push("", head);
       last = head;
       lines.push(`- ${r.product.code} ${r.product.name}: ${formatStock(r.product.stock)} de ${r.min}`);
@@ -158,7 +160,7 @@ export default function MinimumsPage() {
                 className="w-full sm:w-64"
                 selectedKeys={dep ? [dep] : []}
                 onSelectionChange={(keys) => pick(() => { setDep(String(Array.from(keys)[0] ?? "")); setGroup(""); })}
-                items={depCounts.map(([d, n]) => ({ key: d, label: `${categoryLabel(branch, d).slice(5)} (${numberFormatter.format(n)})` }))}
+                items={depCounts.map(([d, n]) => ({ key: d, label: `${categoryName(branch, d)} (${numberFormatter.format(n)})` }))}
               >
                 {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
               </Select>
@@ -239,7 +241,7 @@ export default function MinimumsPage() {
                 return (
                   <li key={p.code} className="flex gap-3 rounded-lg px-2 py-2.5 even:bg-light/5">
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm">{p.name}</p>
+                      <button type="button" className="cursor-pointer text-left text-sm break-words hover:underline" onClick={() => setStatsFor(p)}>{p.name}</button>
                       <p className="text-xs text-soft-light">
                         {p.code} · {rule.label}
                       </p>
@@ -254,7 +256,7 @@ export default function MinimumsPage() {
                         <p className={clsx("text-lg leading-tight", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>
                           {formatStock(p.stock)}
                         </p>
-                        <p className="text-[10px] text-soft-light">de {min}{source === "ventas" ? ` (regla ${ruleMin})` : ""}</p>
+                        <p className="text-[10px] text-soft-light">de {min}{source === "ventas" && ruleMin > 0 ? ` (regla ${ruleMin})` : ""}</p>
                       </div>
                       <div className="flex items-center gap-1">
                         <OverrideButton code={p.code} name={p.name} current={overrides[p.code]} onSave={save} onRemove={remove} />
@@ -288,15 +290,18 @@ export default function MinimumsPage() {
                   return (
                     <tr key={p.code} className="even:bg-light/5 hover:bg-primary/15">
                       <td className="rounded-l-lg px-2 py-2">
-                        <p>{p.name}</p>
+                        <button type="button" className="cursor-pointer text-left hover:underline" onClick={() => setStatsFor(p)}>
+                          {p.name}
+                        </button>
                         <p className="text-xs text-soft-light">
                           {p.code} · {rule.label}
                         </p>
                       </td>
                       <td className={clsx("px-2 py-2 text-right", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>{formatStock(p.stock)}</td>
-                      <td className="px-2 py-2 text-right" title={source === "regla" ? "Mínimo de la regla del grupo" : source === "ventas" ? `${COVER_WEEKS} semanas de venta (la regla dice ${ruleMin})` : "Mínimo propio"}>
+                      <td className="px-2 py-2 text-right" title={source === "regla" ? "Mínimo de la regla del grupo" : source === "ventas" ? `${COVER_WEEKS} semanas de venta${ruleMin > 0 ? ` (la regla dice ${ruleMin})` : ""}` : "Mínimo propio"}>
                         {min}
-                        {source !== "regla" && <span className="block text-[10px] text-soft-light">{source === "ventas" ? `regla ${ruleMin}` : "propio"}</span>}
+                        {source === "propio" && <span className="block text-[10px] text-soft-light">propio</span>}
+                        {source === "ventas" && ruleMin > 0 && <span className="block text-[10px] text-soft-light">regla {ruleMin}</span>}
                       </td>
                       <td className="px-2 py-2 text-right">{formatStock(missing)}</td>
                       <td className="whitespace-nowrap px-2 py-2">
@@ -318,6 +323,7 @@ export default function MinimumsPage() {
           )}
         </div>
 
+        <ProductStats branch={branch} product={statsFor} onClose={() => setStatsFor(null)} />
         <BulkOrder isOpen={bulkOpen} onClose={() => setBulkOpen(false)} branch={branch} items={filtered.map((r) => r.product)} pairing={pairing} />
 
         {pages > 1 && (

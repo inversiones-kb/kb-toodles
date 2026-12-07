@@ -49,4 +49,5 @@ const LA_FRIA: StockRule[] = [
   dept("24", 12, "Relojería"), dept("25", 6, "Prendas de acero"), dept("26", 6, "Tecnología"),
 ];
 
-export const STOCK_RULES: Partial<Record<BusinessBranch, StockRule[]>> = { "la-fria": LA_FRIA };
+// Colón has no group rules yet: its minimums come only from each product's sales ("Por ventas").
+export const STOCK_RULES: Partial<Record<BusinessBranch, StockRule[]>> = { "la-fria": LA_FRIA, colon: [] };

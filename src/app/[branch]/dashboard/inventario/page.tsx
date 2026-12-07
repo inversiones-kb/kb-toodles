@@ -4,6 +4,7 @@ import CardTitle from "@/components/home/CardTitle";
 import BulkOrder from "@/components/orders/BulkOrder";
 import OrderBar from "@/components/orders/OrderBar";
 import SearchBox from "@/components/orders/SearchBox";
+import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
 import QtyInput from "@/components/orders/QtyInput";
 import useIsWide from "@/hooks/useIsWide";
 import usePairing from "@/hooks/usePairing";
@@ -51,6 +52,7 @@ export default function InventoryPage() {
   const [page, setPage] = useState(1);
 
   const wide = useIsWide();
+  const [statsFor, setStatsFor] = useState<StatsTarget | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const products = snapshot?.products ?? [];
@@ -155,7 +157,7 @@ export default function InventoryPage() {
             {rows.map((p) => (
               <li key={p.code} className="flex gap-3 rounded-lg px-2 py-2.5 even:bg-light/5">
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm break-words">{p.name}</p>
+                  <button type="button" className="cursor-pointer text-left text-sm break-words hover:underline" onClick={() => setStatsFor(p)}>{p.name}</button>
                   <p className="text-xs text-soft-light">
                     {p.code} · <span className="text-light">$ {numberFormatter.format(p.price)}</span>
                   </p>
@@ -216,7 +218,11 @@ export default function InventoryPage() {
               {(p) => (
                 <TableRow key={p.code}>
                   <TableCell>{p.code}</TableCell>
-                  <TableCell>{p.name}</TableCell>
+                  <TableCell>
+                    <button type="button" className="cursor-pointer text-left hover:underline" onClick={() => setStatsFor(p)}>
+                      {p.name}
+                    </button>
+                  </TableCell>
                   <TableCell className={clsx("text-right", { "text-danger font-semibold": p.stock <= 0 })}>
                     {formatStock(p.stock)}
                   </TableCell>
@@ -235,6 +241,7 @@ export default function InventoryPage() {
           )}
         </div>
 
+        <ProductStats branch={branch} product={statsFor} onClose={() => setStatsFor(null)} />
         <BulkOrder isOpen={bulkOpen} onClose={() => setBulkOpen(false)} branch={branch} items={filtered} pairing={pairing} />
 
         {pages > 1 && (

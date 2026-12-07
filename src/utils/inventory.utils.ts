@@ -50,11 +50,8 @@ export function buildInventory(catalog: Row[], entries: Row[]): InventoryProduct
   return [...products.values()];
 }
 
-// Category = first two digits of the code, numbered independently per branch.
-// La Fría's names come from ADN_DEPARTAMENTOS; Colón has none in ADN, so add
-// them here when the owner provides them (unnamed ones show their number).
-const CATEGORY_NAMES: Record<BusinessBranch, Record<string, string>> = {
-  "la-fria": {
+// Category = first two digits of the code. The names come from La Fría's ADN_DEPARTAMENTOS.
+const LA_FRIA_CATEGORIES: Record<string, string> = {
     "01": "Papelería", "02": "Hogar", "03": "Juguetería", "04": "Ferretería",
     "05": "Cosas personales", "06": "Bisutería", "07": "Artículos de cabello", "08": "Uñas",
     "09": "Ropa", "10": "Navidad", "11": "Maquillaje", "12": "Plástico desechable",
@@ -62,9 +59,10 @@ const CATEGORY_NAMES: Record<BusinessBranch, Record<string, string>> = {
     "17": "Detalles y regalos", "18": "Medicamentos", "19": "Mercería", "20": "Producto KB",
     "21": "Tienda D1", "22": "Artículo mango bajito", "23": "Artículos de belleza", "24": "Relojería",
     "25": "Prendas de acero", "26": "Tecnología", "27": "Librería", "29": "Mayor KB",
-  },
-  colon: {},
 };
+
+// Colón uses the same categories: its products were created in La Fría first.
+const CATEGORY_NAMES: Record<BusinessBranch, Record<string, string>> = { "la-fria": LA_FRIA_CATEGORIES, colon: LA_FRIA_CATEGORIES };
 
 export const categoryLabel = (branch: BusinessBranch, id: string) =>
   `${id} · ${CATEGORY_NAMES[branch][id] ?? "Sin nombre"}`;
