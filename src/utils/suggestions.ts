@@ -1,4 +1,4 @@
-import { type MinimumRow, type SalesInfo, weeklyPace } from "./stock-minimums";
+import { matchingRules, type MinimumRow, type SalesInfo, type StockRule, weeklyPace } from "./stock-minimums";
 
 // "Por pedir": a SHORT list of what is worth ordering now, grouped by product group. It is meant to
 // help, not to repeat the whole minimums list: only products that really sell, only a few groups.
@@ -26,10 +26,16 @@ export type Suggestion<T extends Product> = {
 export type SuggestionGroup<T extends Product> = {
   key: string;
   items: Suggestion<T>[];
-  /** How many more products of the group qualify beyond the ones listed. */
-  more: number;
+  /** The other products of the group that also qualify, beyond the ones suggested. */
+  rest: Suggestion<T>[];
   out: number;
   score: number;
+};
+
+/** A product's group: a named group of the rules (Pointer, Lapiceros…), else its department. */
+export const groupName = (product: { code: string; name: string; price: number }, rules: StockRule[], department: (prefix: string) => string) => {
+  const rule = matchingRules(product, rules)[0]?.rule;
+  return rule?.words ? rule.label : department(product.code.slice(0, 2));
 };
 
 export function suggestGroups<T extends Product>(
@@ -66,7 +72,7 @@ export function suggestGroups<T extends Product>(
     return {
       key,
       items,
-      more: sorted.length - items.length,
+      rest: sorted.slice(MAX_PER_GROUP),
       out: items.filter((i) => i.product.stock <= 0).length,
       score: items.reduce((s, i) => s + i.score, 0),
     };

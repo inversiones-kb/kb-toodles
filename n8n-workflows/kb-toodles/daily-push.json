@@ -1,0 +1,43 @@
+{
+  "name": "[kb-toodles] Aviso de la mañana (Hoy)",
+  "active": false,
+  "settings": { "executionOrder": "v1", "timezone": "America/Caracas" },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "days", "triggerAtHour": 8, "triggerAtMinute": 0 }] } },
+      "id": "cron",
+      "name": "8 de la mañana",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {},
+      "id": "manual",
+      "name": "Probar ahora",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 460]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://kb-toodles.vercel.app/api/jobs/push",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 90000 }
+      },
+      "id": "push",
+      "name": "Enviar aviso",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 300],
+      "credentials": { "httpHeaderAuth": { "id": "REPLACE_ME", "name": "KBToodles - Ingest API Key" } }
+    }
+  ],
+  "connections": {
+    "8 de la mañana": { "main": [[{ "node": "Enviar aviso", "type": "main", "index": 0 }]] },
+    "Probar ahora": { "main": [[{ "node": "Enviar aviso", "type": "main", "index": 0 }]] }
+  }
+}

@@ -34,6 +34,6 @@ test("the list stays short and the most valuable come first", () => {
   assert.equal(groups.length, MAX_GROUPS);
   assert.equal(otherGroups, 3);
   assert.equal(groups[0].items.length, MAX_PER_GROUP);
-  assert.equal(groups[0].more, 4);
+  assert.equal(groups[0].rest.length, 4);
   assert.equal(groups[0].key, `G${MAX_GROUPS + 2}`); // the most expensive group sells the most value
 });

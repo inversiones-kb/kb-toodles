@@ -128,6 +128,7 @@ else; don't reimplement it inline.
 | `ADN_AGENT_SIGNING_SECRET` | `.env.local` / Vercel + each `agent/deploy/config.json` `signing_secret` | HMAC for `/query`; deliberately different from the api key |
 | `ADN_AGENT_URL_LA_FRIA` / `ADN_AGENT_URL_COLON` | `.env.local` / Vercel | Funnel base URLs; `src/lib/adn.ts` calls `<url>/query` |
 | `N8N_BS_CASH_WEBHOOK_URL` | `.env.local` | `applyIngest` POSTs `{branch, checkout_number, cashier, date, cash_bs, doc_id}` here when a shift has any `EFECTIVO BOLIVARES` (a cashier mistake); n8n Webhook → Telegram alert. Optional; unset = no alert |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | `.env.local` / Vercel | web push of the morning notice: `/api/push` (device subscriptions, `push_subscriptions`) and `/api/jobs/push` (n8n `daily-push.json`, 08:00; sends only if `/[branch]/dashboard/hoy` has something urgent). Changing the keys means every device subscribes again |
 | `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | `.env.local` | `src/config/firebase-admin.ts` (server-side Firestore) |
 
 ## Status

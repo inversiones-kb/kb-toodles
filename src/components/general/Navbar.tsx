@@ -34,6 +34,7 @@ import {
   IconChevronsRight,
   IconChevronUp,
   IconDashboard,
+  IconSunHigh,
   IconMenu,
   IconSelector,
 } from "@tabler/icons-react";
@@ -166,6 +167,18 @@ const Content = () => {
           <BranchLink
             className={clsx([
               "flex items-center gap-3 p-2 hover:bg-layer-3 transition-colors rounded-2xl",
+              { "text-light bg-light/10": branchlessPathname === "/dashboard/hoy" },
+            ])}
+            href={"/dashboard/hoy"}
+          >
+            <IconSunHigh size={32} />
+            <span className="w-full text-ellipsis overflow-hidden whitespace-nowrap text-xs">
+              Hoy
+            </span>
+          </BranchLink>
+          <BranchLink
+            className={clsx([
+              "flex items-center gap-3 p-2 hover:bg-layer-3 transition-colors rounded-2xl",
               { "text-light bg-light/10": branchlessPathname === "/dashboard" },
             ])}
             href={"/dashboard"}
@@ -227,6 +240,13 @@ const Content = () => {
             { "opacity-100 z-10": isCollapsed },
           ])}
         >
+          <li>
+            <Tooltip content="Hoy" placement="right" color="secondary">
+              <Button isIconOnly as={BranchLink} href={"/dashboard/hoy"} color="secondary" className="text-soft-light" variant="light">
+                <IconSunHigh />
+              </Button>
+            </Tooltip>
+          </li>
           <li>
             <Tooltip content="Panel" placement="right" color="secondary">
               <Button
@@ -444,6 +464,16 @@ const CustomNavbar = () => {
       </nav>
 
       <nav className="print:hidden max-sm:flex hidden bg-layer-2 p-1.5 rounded-3xl items-center gap-2 justify-between">
+        <Button
+          as={BranchLink}
+          href="/dashboard/hoy"
+          isIconOnly
+          variant="light"
+          aria-label="Hoy"
+          className={clsx(["flex-1 rounded-[1.2rem] py-6", { "bg-primary/10 text-primary": branchlessPathname === "/dashboard/hoy" }])}
+        >
+          <IconSunHigh />
+        </Button>
         <Button
           as={BranchLink}
           href="/dashboard"
