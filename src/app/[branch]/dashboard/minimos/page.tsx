@@ -14,7 +14,7 @@ import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.type
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
 import { categoryLabel, filterInventory } from "@/utils/inventory.utils";
 import { belowMinimum } from "@/utils/stock-minimums";
-import { Button, Pagination, Spinner } from "@heroui/react";
+import { Button, Checkbox, Pagination, Select, SelectItem, Spinner } from "@heroui/react";
 import { IconAlertTriangle, IconCopy, IconRefresh } from "@tabler/icons-react";
 import clsx from "clsx";
 import { useParams } from "next/navigation";
@@ -23,22 +23,11 @@ import { toast } from "sonner";
 
 const PAGE_SIZE = 50;
 const MONTHS = 6;
-const MIN_SALES = 3; // sale lines in those months that make a product worth restocking
+const SALES_STEPS = [1, 3, 6, 12, 24]; // sale lines in those months that make a product worth restocking
+const SORTS = { code: "Código", sales: "Más vendidos", stock: "Menor existencia" } as const;
+type Sort = keyof typeof SORTS;
 const formatStock = (n: number) => moneyFormatter.format(n).replace(/,00$/, "");
 const formatDate = (iso: string) => iso.split("-").reverse().join("/");
-
-const chip = (on: boolean) =>
-  clsx(
-    "cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors",
-    on ? "border-primary bg-primary/20 text-light" : "border-light/10 bg-light/5 text-soft-light hover:bg-light/10",
-  );
-
-// Groups sit under their department: smaller, squarer, indented behind a label.
-const groupChip = (on: boolean) =>
-  clsx(
-    "cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-    on ? "border-secondary bg-secondary/20 text-light" : "border-transparent bg-light/5 text-soft-light hover:bg-light/10",
-  );
 
 /** Manual report: what is below its minimum, from products a reception note brought in recently. */
 export default function MinimumsPage() {
@@ -52,14 +41,16 @@ export default function MinimumsPage() {
   const [dep, setDep] = useState("");
   const [group, setGroup] = useState("");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>("code");
+  const [minSales, setMinSales] = useState(3);
   const [onlyOut, setOnlyOut] = useState(false);
   const [inactive, setInactive] = useState(false);
   const [page, setPage] = useState(1);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const all = useMemo(
-    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales: MIN_SALES }) : []),
-    [snapshot, rules, inactive, sales],
+    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales }) : []),
+    [snapshot, rules, inactive, sales, minSales],
   );
   const base = useMemo(() => (onlyOut ? all.filter((r) => r.product.stock <= 0) : all), [all, onlyOut]);
   const depCounts = useMemo(() => {
@@ -75,10 +66,13 @@ export default function MinimumsPage() {
   }, [base, dep]);
   const filtered = useMemo(() => {
     const scoped = base.filter((r) => (!dep || r.rule.department === dep) && (!group || r.rule.label === group));
-    if (!search.trim()) return scoped;
-    const hits = new Set(filterInventory(scoped.map((r) => r.product), { search, category: "", maxStock: null }));
-    return scoped.filter((r) => hits.has(r.product));
-  }, [base, dep, group, search]);
+    const hits = search.trim() ? new Set(filterInventory(scoped.map((r) => r.product), { search, category: "", maxStock: null })) : null;
+    const found = hits ? scoped.filter((r) => hits.has(r.product)) : scoped;
+    // The base order (department, group, code) is already what "code" shows.
+    if (sort === "sales") return [...found].sort((a, b) => (sales?.[b.product.code] ?? 0) - (sales?.[a.product.code] ?? 0));
+    if (sort === "stock") return [...found].sort((a, b) => a.product.stock - b.product.stock);
+    return found;
+  }, [base, dep, group, search, sort, sales]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
   const rows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -149,39 +143,65 @@ export default function MinimumsPage() {
             <SearchBox onSearch={(v) => pick(() => setSearch(v))} />
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="w-24 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-soft-light">Departamento</span>
-              <button type="button" className={chip(!dep)} onClick={() => pick(() => { setDep(""); setGroup(""); })}>
+              <Button size="sm" radius="full" variant={dep ? "flat" : "solid"} color={dep ? "default" : "primary"} onPress={() => pick(() => { setDep(""); setGroup(""); })}>
                 Todos {numberFormatter.format(base.length)}
-              </button>
+              </Button>
               {depCounts.map(([d, n]) => (
-                <button key={d} type="button" className={chip(dep === d)} onClick={() => pick(() => { setDep(d); setGroup(""); })}>
+                <Button key={d} size="sm" radius="full" variant={dep === d ? "solid" : "flat"} color={dep === d ? "primary" : "default"} onPress={() => pick(() => { setDep(d); setGroup(""); })}>
                   {categoryLabel(branch, d).slice(5)} {numberFormatter.format(n)}
-                </button>
+                </Button>
               ))}
             </div>
             {groupCounts.length > 0 && (
               <div className="ml-6 flex flex-wrap items-center gap-1.5 border-l-2 border-secondary/50 pl-3">
                 <span className="w-14 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-soft-light">Grupo</span>
-                <button type="button" className={groupChip(!group)} onClick={() => pick(() => setGroup(""))}>
+                <Button size="sm" radius="sm" className="h-6 min-w-0 px-2 text-[11px]" variant={group ? "light" : "flat"} color={group ? "default" : "secondary"} onPress={() => pick(() => setGroup(""))}>
                   Todos los grupos
-                </button>
+                </Button>
                 {groupCounts.map(([g, n]) => (
-                  <button key={g} type="button" className={groupChip(group === g)} onClick={() => pick(() => setGroup(g))}>
+                  <Button key={g} size="sm" radius="sm" className="h-6 min-w-0 px-2 text-[11px]" variant={group === g ? "flat" : "light"} color={group === g ? "secondary" : "default"} onPress={() => pick(() => setGroup(g))}>
                     {g} {numberFormatter.format(n)}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-4 text-xs text-soft-light">
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input type="checkbox" className="cursor-pointer" checked={onlyOut} onChange={(e) => pick(() => setOnlyOut(e.target.checked))} />
+                <Checkbox size="sm" isSelected={onlyOut} onValueChange={(v) => pick(() => setOnlyOut(v))}>
                   Solo agotados
-                </label>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input type="checkbox" className="cursor-pointer" checked={inactive} onChange={(e) => pick(() => setInactive(e.target.checked))} />
+                </Checkbox>
+                <Checkbox size="sm" isSelected={inactive} onValueChange={(v) => pick(() => setInactive(v))}>
                   Incluir sin entrada ni ventas en {MONTHS} meses
-                </label>
+                </Checkbox>
+                <Select
+                  aria-label="Ordenar"
+                  label="Ordenar"
+                  labelPlacement="outside-left"
+                  size="sm"
+                  className="w-52"
+                  classNames={{ label: "text-xs text-soft-light" }}
+                  selectedKeys={[sort]}
+                  disallowEmptySelection
+                  onSelectionChange={(keys) => pick(() => setSort(String(Array.from(keys)[0]) as Sort))}
+                  items={Object.entries(SORTS).map(([key, label]) => ({ key, label }))}
+                >
+                  {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+                </Select>
+                <Select
+                  aria-label="Activo si vendió"
+                  label="Activo si vendió"
+                  labelPlacement="outside-left"
+                  size="sm"
+                  className="w-56"
+                  classNames={{ label: "text-xs text-soft-light" }}
+                  selectedKeys={[String(minSales)]}
+                  disallowEmptySelection
+                  onSelectionChange={(keys) => pick(() => setMinSales(Number(Array.from(keys)[0])))}
+                  items={SALES_STEPS.map((n) => ({ key: String(n), label: `${n}+ veces` }))}
+                >
+                  {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+                </Select>
                 <span>
                   {numberFormatter.format(filtered.length)} productos · datos de las{" "}
                   {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
