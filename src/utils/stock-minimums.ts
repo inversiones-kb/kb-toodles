@@ -59,8 +59,8 @@ export function resolveMinimum(p: RuleProduct, rules: StockRule[]): { min: numbe
 }
 
 export type MinimumOverride = { exclude?: boolean; min?: number };
-/** Sale lines (`n`) and units (`u`) of a product over the sales window. */
-export type SalesInfo = { n: number; u: number };
+/** Sale lines (`n`), units (`u`) and days out of stock (`o`) of a product over the sales window. */
+export type SalesInfo = { n: number; u: number; o?: number };
 /** Where a row's minimum came from: the product's own exception, its sales, or its group's rule. */
 export type MinimumSource = "propio" | "ventas" | "regla";
 export type MinimumRow<T> = {
@@ -72,13 +72,21 @@ const WEEKS_PER_MONTH = 30.4 / 7;
 export const COVER_WEEKS = 3; // weeks of sales to keep on hand: supplier lead time plus a margin
 export const MIN_SALE_LINES = 3; // fewer sales than this say too little about a product's pace
 
-/** Minimum from sales: `coverWeeks` of the weekly pace over the window, rounded up, never below 2. */
-export function salesMinimum(units: number, months: number, coverWeeks = COVER_WEEKS): number {
-  return Math.max(2, Math.ceil((units / (months * WEEKS_PER_MONTH)) * coverWeeks));
+const MIN_WEEKS_IN_STOCK = 4; // a product in stock for less than this says too little: don't inflate its pace
+
+/**
+ * Units per week over the window, counting only the weeks the product had stock: while it was out
+ * it could not sell, so averaging those weeks in would make a popular product look slow.
+ */
+export function weeklyPace(units: number, months: number, outDays = 0): number {
+  const weeks = Math.max(months * WEEKS_PER_MONTH - outDays / 7, MIN_WEEKS_IN_STOCK);
+  return units / weeks;
 }
 
-/** Units per week over the window. */
-export const weeklyPace = (units: number, months: number) => units / (months * WEEKS_PER_MONTH);
+/** Minimum from sales: `coverWeeks` of the weekly pace, rounded up, never below 2. */
+export function salesMinimum(units: number, months: number, outDays = 0, coverWeeks = COVER_WEEKS): number {
+  return Math.max(2, Math.ceil(weeklyPace(units, months, outDays) * coverWeeks));
+}
 
 type Stocked = RuleProduct & { stock: number; entry_date: string | null };
 
@@ -114,7 +122,7 @@ export function belowMinimum<T extends Stocked>(
     let min = rule.min;
     let source: MinimumSource = "regla";
     if (override?.min !== undefined) [min, source] = [override.min, "propio"];
-    else if (bySales && sold && sold.n >= MIN_SALE_LINES && sold.u > 0) [min, source] = [salesMinimum(sold.u, months, coverWeeks), "ventas"];
+    else if (bySales && sold && sold.n >= MIN_SALE_LINES && sold.u > 0) [min, source] = [salesMinimum(sold.u, months, sold.o ?? 0, coverWeeks), "ventas"];
     if (!(min > 0) || !(product.stock < min)) continue;
     if (!includeInactive && !(product.entry_date && product.entry_date >= cutoff) && !((sold?.n ?? 0) >= minSales)) continue;
     out.push({ product, min, rule, ruleIndex: natural?.index ?? 0, missing: min - product.stock, override, source, ruleMin: rule.min });

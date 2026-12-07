@@ -57,3 +57,25 @@ INNER JOIN ADN_DOCPRO d ON d.DPV_NUMERO = m.MPR_DPV_NUMERO AND d.DPV_TDT_CODIGO 
 LEFT JOIN ADN_PROVEEDORES v ON v.PVD_CODIGO = d.DPV_PVD_CODIGO
 WHERE m.MPR_UPP_PDT_CODIGO = ? AND m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0 AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D'
 GROUP BY date, supplier ORDER BY date DESC LIMIT 8`;
+
+/**
+ * Days each product spent with no stock in the last 6 months, rebuilt from ADN's movement ledger
+ * (view mov_productos_fechadec: signed quantity per movement) walking back from today's stock.
+ * Balance is constant between movement days, so each interval is counted whole. About 12 s for the
+ * whole catalog; with a code (params: code, code) about 0.3 s. Days before the first movement of
+ * the window are not counted (unknown).
+ */
+const outDaysSql = (byCode: boolean) => `
+WITH mv AS (
+  SELECT CODIGO c, FECHA d, SUM(CONTABLE * CANTIDAD * CXUND) net
+  FROM mov_productos_fechadec WHERE FECHA >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)${byCode ? " AND CODIGO = ?" : ""} GROUP BY CODIGO, FECHA
+), cur AS (SELECT CODIGO c, SUM(SALDOF) s FROM saldoinv${byCode ? " WHERE CODIGO = ?" : ""} GROUP BY CODIGO),
+tot AS (SELECT c, SUM(net) t FROM mv GROUP BY c),
+bal AS (
+  SELECT mv.c, mv.d, cur.s - tot.t + SUM(mv.net) OVER (PARTITION BY mv.c ORDER BY mv.d) b,
+         IFNULL(LEAD(mv.d) OVER (PARTITION BY mv.c ORDER BY mv.d), CURDATE()) nd
+  FROM mv JOIN tot ON tot.c = mv.c JOIN cur ON cur.c = mv.c
+)
+SELECT c AS code, CAST(SUM(IF(b <= 0, DATEDIFF(nd, d), 0)) AS SIGNED) AS out_days FROM bal GROUP BY c`;
+export const OUT_DAYS_SQL = outDaysSql(false);
+export const PRODUCT_OUT_DAYS_SQL = outDaysSql(true);

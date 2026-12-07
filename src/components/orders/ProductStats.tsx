@@ -42,7 +42,7 @@ export default function ProductStats({ branch, product, onClose }: { branch: Bus
   const mine = state && state.code === code ? state : null;
   const stats = mine?.stats;
   const error = mine?.error;
-  const pace = stats ? weeklyPace(stats.units6, 6) : 0;
+  const pace = stats ? weeklyPace(stats.units6, 6, stats.out_days) : 0;
   const byMonth = new Map(stats?.months.map((m) => [m.month, m]));
   const months = lastMonths().map((m) => ({ m, units: byMonth.get(m)?.units ?? 0 }));
   const top = Math.max(1, ...months.map((x) => x.units));
@@ -62,7 +62,7 @@ export default function ProductStats({ branch, product, onClose }: { branch: Bus
             <>
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <div><dt className="text-xs text-soft-light">Existencia</dt><dd className="text-lg">{num(product.stock)}</dd></div>
-                <div><dt className="text-xs text-soft-light">Vende por semana</dt><dd className="text-lg">{stats.lines6 ? num(pace) : "--"}</dd></div>
+                <div><dt className="text-xs text-soft-light" title="Solo cuenta las semanas con existencia">Vende por semana</dt><dd className="text-lg">{stats.lines6 ? num(pace) : "--"}</dd></div>
                 <div>
                   <dt className="text-xs text-soft-light">Le alcanza para</dt>
                   <dd className="text-lg">{pace > 0 ? (product.stock <= 0 ? "agotado" : `${num(product.stock / pace)} sem`) : "--"}</dd>
@@ -71,7 +71,8 @@ export default function ProductStats({ branch, product, onClose }: { branch: Bus
               </dl>
               {stats.lines6 >= 3 && (
                 <p className="text-xs text-soft-light">
-                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(stats.units6, 6)}.
+                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(stats.units6, 6, stats.out_days)}.
+                  {stats.out_days > 0 && ` Estuvo agotado ${stats.out_days} ${stats.out_days === 1 ? "día" : "días"} en 6 meses; ese tiempo no cuenta para el ritmo.`}
                 </p>
               )}
 

@@ -41,7 +41,7 @@ export default function MinimumsPage() {
   const pairing = usePairing(branch, snapshot?.products);
   const { sales, error: salesError } = useSales(branch);
   const { overrides, save, remove } = useOverrides(branch);
-  const pace = (code: string) => formatPace(weeklyPace(sales?.[code]?.u ?? 0, MONTHS));
+  const pace = (code: string) => formatPace(weeklyPace(sales?.[code]?.u ?? 0, MONTHS, sales?.[code]?.o ?? 0));
   const wide = useIsWide();
 
   const [dep, setDep] = useState("");
@@ -307,7 +307,7 @@ export default function MinimumsPage() {
                       <td className="whitespace-nowrap px-2 py-2">
                         {p.entry_date ? `${formatDate(p.entry_date)} (${numberFormatter.format(p.entry_qty!)})` : "--"}
                       </td>
-                      <td className="px-2 py-2 text-right" title={`${sales?.[p.code]?.n ?? 0} ventas, ${sales?.[p.code]?.u ?? 0} unidades en ${MONTHS} meses`}>{sales ? pace(p.code) : "--"}</td>
+                      <td className="px-2 py-2 text-right" title={`${sales?.[p.code]?.n ?? 0} ventas, ${sales?.[p.code]?.u ?? 0} unidades en ${MONTHS} meses, agotado ${sales?.[p.code]?.o ?? 0} días`}>{sales ? pace(p.code) : "--"}</td>
                       <td className="px-2 py-2 text-right">{twin ? formatStock(twin.stock) : "--"}</td>
                       <td className="px-2 py-2 text-right">
                         <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />

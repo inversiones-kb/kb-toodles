@@ -77,6 +77,10 @@ test("an exception wins over the rules: excluded products leave, own minimums re
 test("minimum from sales: three weeks of the weekly pace, never below 2, only with enough sales", async () => {
   const { belowMinimum, salesMinimum } = await import("./stock-minimums");
   assert.equal(salesMinimum(26, 6), 3); // 26 units in ~26 weeks = 1/week -> 3
+  // 26 units but out of stock half of the window: it sold in 13 weeks -> 2/week -> 6
+  assert.equal(salesMinimum(26, 6, 91), 6);
+  // almost always out: the pace is not inflated beyond 4 weeks of stock
+  assert.equal(salesMinimum(8, 6, 175), 6);
   assert.equal(salesMinimum(1, 6), 2); // floor
   assert.equal(salesMinimum(8600, 6), 991); // papel bond sold by the sheet
   const now = new Date("2026-12-06T12:00:00Z").getTime();
