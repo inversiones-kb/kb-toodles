@@ -5,6 +5,7 @@ import BranchLink from "@/components/general/BranchLink";
 import CardTitle from "@/components/home/CardTitle";
 import LineEditor from "@/components/orders/LineEditor";
 import OrderReceipts from "@/components/orders/OrderReceipts";
+import OrderRectify from "@/components/orders/OrderRectify";
 import OrderSheet from "@/components/orders/OrderSheet";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
@@ -40,10 +41,11 @@ import { toast } from "sonner";
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 const NEXT: Record<OrderStatus, { to: OrderStatus; label: string } | null> = {
   DRAFT: { to: "SENT", label: "Marcar como enviado" },
-  SENT: { to: "RECEIVED", label: "Marcar como recibido" },
+  SENT: null, // received and rectified are done in the "Recepción" tab, where who did it is asked
   RECEIVED: null,
+  RECTIFIED: null,
 };
-const PREVIOUS: Record<OrderStatus, OrderStatus | null> = { DRAFT: null, SENT: "DRAFT", RECEIVED: "SENT" };
+const PREVIOUS: Record<OrderStatus, OrderStatus | null> = { DRAFT: null, SENT: "DRAFT", RECEIVED: "SENT", RECTIFIED: "RECEIVED" };
 
 export default function OrderEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -52,7 +54,7 @@ export default function OrderEditorPage() {
   const loading = useOrderStore((s) => s.loading);
   const loadError = useOrderStore((s) => s.loadError);
   const save = useOrderStore((s) => s.save);
-  const [tab, setTab] = useState<"edit" | "sheet">("edit");
+  const [tab, setTab] = useState<"edit" | "sheet" | "check">("edit");
   const deleteModal = useDisclosure();
 
   const store = useOrderStore.getState();
@@ -88,6 +90,12 @@ export default function OrderEditorPage() {
       autoPair(remembered ?? order.lines, { "la-fria": buildNameIndex(laFria), colon: buildNameIndex(colon) }) ?? remembered;
     if (paired) useOrderStore.getState().setLines(paired);
   }, [order?.lines, laFria, colon, memory]);
+
+  // A sent order opens on its reception tab; a draft on the editor (also when it changes between them).
+  const isDraft = order?.status === "DRAFT";
+  useEffect(() => {
+    if (order) setTab(isDraft ? "edit" : "check");
+  }, [order?.id, isDraft]);
 
   const total = order ? orderTotal(order.lines) : 0;
   const groups = useMemo(() => (order ? groupLines(order.lines) : []), [order?.lines]);
@@ -192,10 +200,11 @@ export default function OrderEditorPage() {
             )}
           </div>
 
-          {order.status === "SENT" && <OrderReceipts orderId={id} />}
+          {order.status !== "DRAFT" && <OrderReceipts orderId={id} status={order.status} />}
 
           <div className="flex flex-wrap items-center gap-2">
-            <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as "edit" | "sheet")} size="sm" variant="solid">
+            <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as "edit" | "sheet" | "check")} size="sm" variant="solid">
+              {order.status !== "DRAFT" && <Tab key="check" title="Recepción" />}
               <Tab key="edit" title="Editar" />
               <Tab key="sheet" title="Hoja del proveedor" />
             </Tabs>
@@ -208,6 +217,8 @@ export default function OrderEditorPage() {
             )}
           </div>
         </div>
+
+        {tab === "check" && order.status !== "DRAFT" && <OrderRectify order={order} />}
 
         {tab === "edit" && (
           <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 max-sm:flex-none max-sm:overflow-visible print:hidden">

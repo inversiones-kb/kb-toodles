@@ -42,7 +42,9 @@ function OnWay({ t }: { t?: InTransit }) {
   const refs = t.orders.map((o) => (o.ref ? `#${o.ref}` : o.supplier || "pedido")).join(", ");
   return (
     <span className="block text-[10px] font-normal text-success" title={`En: ${refs}`}>
-      {t.units > 0 ? `+${formatStock(t.units)} en camino` : t.unknown ? "pedido" : ""}
+      {[t.way > 0 && `+${formatStock(t.way)} en camino`, t.deposit > 0 && `+${formatStock(t.deposit)} en depósito`, !t.way && !t.deposit && t.unknown && "pedido"]
+        .filter(Boolean)
+        .join(" · ")}
     </span>
   );
 }
@@ -83,7 +85,7 @@ export default function MinimumsPage() {
   // minimum is not shown again (unless asked), so it is not ordered twice.
   const covered = (r: (typeof all)[number]) => {
     const t = onWay?.[r.product.code];
-    return !!t && (t.unknown || r.product.stock + t.units >= r.min);
+    return !!t && (t.unknown || r.product.stock + t.way + t.deposit >= r.min);
   };
   const orderedCount = useMemo(() => all.filter(covered).length, [all, onWay]);
   const base = useMemo(
@@ -115,7 +117,7 @@ export default function MinimumsPage() {
     const m: Record<string, number> = {};
     for (const r of filtered) {
       const t = onWay?.[r.product.code];
-      const need = Math.ceil(r.desired - r.product.stock - (t?.units ?? 0));
+      const need = Math.ceil(r.desired - r.product.stock - (t ? t.way + t.deposit : 0));
       if (need > 0 && !t?.unknown) m[r.product.code] = need;
     }
     return m;

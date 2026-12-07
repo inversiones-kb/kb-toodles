@@ -126,13 +126,55 @@ export function clearProductQty(lines: OrderLine[], branch: BusinessBranch, code
 
 export const piecesPerUnit = (l: OrderLine) => l.pieces_per_unit ?? (l.unit === "doc" ? 12 : null);
 
-/** Pieces ordered for a branch, when the unit says how many pieces it holds (a doc, "und", or pieces per unit set). */
-export const orderedUnits = (l: OrderLine, branch: BusinessBranch): number | null => {
-  const qty = l.qty[branch];
-  if (!qty) return null;
+const piecesOf = (l: OrderLine, qty: number): number | null => {
+  if (qty === 0) return 0;
   const per = piecesPerUnit(l) ?? (/^(und|unidad(es)?|pieza|pza)s?$/i.test(l.unit.trim()) ? 1 : null);
   return per ? qty * per : null;
 };
+
+/** Pieces ordered for a branch, when the unit says how many pieces it holds (a doc, "und", or pieces per unit set). */
+export const orderedUnits = (l: OrderLine, branch: BusinessBranch): number | null => {
+  const qty = l.qty[branch];
+  return qty ? piecesOf(l, qty) : null;
+};
+
+/** What really arrived on a line for a branch (order unit): the checked count, else what was ordered. */
+export const arrivedQty = (l: OrderLine, branch: BusinessBranch) => l.received?.[branch] ?? l.qty[branch] ?? 0;
+
+/** Pieces ADN should end up with for this line: what arrived if the goods are in, else what was ordered. */
+export const expectedUnits = (l: OrderLine, branch: BusinessBranch, arrived: boolean): number | null =>
+  !l.qty[branch] ? null : piecesOf(l, arrived ? arrivedQty(l, branch) : l.qty[branch]!);
+
+/** True if what arrived differs from what was ordered in any branch. */
+export const hasDifference = (l: OrderLine) =>
+  BUSINESS_BRANCHES.some((b) => (l.qty[b] ?? 0) > 0 && l.received?.[b] !== undefined && l.received[b] !== l.qty[b]);
+
+export const diffCount = (lines: OrderLine[]) => lines.filter(hasDifference).length;
+
+/** What to load into the system (tab-separated, to paste into a sheet): what arrived, by branch. */
+export function loadListText(lines: OrderLine[]): string {
+  const sections: string[] = [];
+  for (const b of BUSINESS_BRANCHES) {
+    const rows: string[] = [];
+    const unlinked: string[] = [];
+    for (const l of lines) {
+      const qty = arrivedQty(l, b);
+      if (!(l.qty[b] ?? 0) || qty <= 0) continue;
+      const link = l.links[b];
+      if (!link) {
+        unlinked.push(`${l.description} · ${qty} ${l.unit}`);
+        continue;
+      }
+      const pieces = expectedUnits(l, b, true);
+      const per = costPerPiece(l);
+      rows.push([link.code, cleanName(l.description || link.name), qty, l.unit, pieces ?? "", per != null ? Math.round(per * 100) / 100 : ""].join("\t"));
+    }
+    if (!rows.length && !unlinked.length) continue;
+    const head = ["Código", "Descripción", "Cantidad", "Unidad", "Piezas", "Costo por pieza"].join("\t");
+    sections.push([BUSINESS_BRANCH_MAP[b].title, head, ...rows, ...(unlinked.length ? ["Sin código en esta sucursal:", ...unlinked] : [])].join("\n"));
+  }
+  return sections.join("\n\n");
+}
 
 export const costPerPiece = (l: OrderLine) => {
   const pieces = piecesPerUnit(l);

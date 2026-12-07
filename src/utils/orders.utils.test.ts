@@ -185,3 +185,19 @@ test("orderedUnits: pieces ordered when the unit says how many a piece holds", a
   assert.equal(orderedUnits(line("bulto", 2), "la-fria"), null); // no way to count pieces
   assert.equal(orderedUnits(line("doc", 3), "colon"), null); // nothing ordered for that branch
 });
+
+test("checking a line: arrived quantity, differences and the list to load", async () => {
+  const { arrivedQty, diffCount, expectedUnits, loadListText } = await import("./orders.utils");
+  const l = (qty: number, received?: number, over: object = {}) =>
+    ({ id: "1", description: "LENTE LECT PASTA P3", group: "g", links: { "la-fria": { code: "012345", name: "LENTE" } }, qty: { "la-fria": qty }, unit: "doc", cost: 24, note: "", received: received === undefined ? undefined : { "la-fria": received }, ...over }) as never;
+  assert.equal(arrivedQty(l(20), "la-fria"), 20); // not checked: as ordered
+  assert.equal(arrivedQty(l(20, 18), "la-fria"), 18);
+  assert.equal(diffCount([l(20), l(20, 20), l(20, 18), l(20, 0)]), 2);
+  assert.equal(expectedUnits(l(20, 18), "la-fria", false), 240); // sent: what was ordered (20 doc)
+  assert.equal(expectedUnits(l(20, 18), "la-fria", true), 216); // arrived: what came (18 doc)
+  assert.equal(expectedUnits(l(20, 0), "la-fria", true), 0); // did not come: nothing to wait for
+  const text = loadListText([l(20, 18), l(5, 0)]);
+  assert.match(text, /La Fría/);
+  assert.match(text, /012345\tLENTE LECT PASTA\t18\tdoc\t216\t2/); // cost 24 per doc = 2 per piece
+  assert.equal(text.split("\n").filter((x) => x.startsWith("012345")).length, 1); // the 0-arrived line is left out
+});

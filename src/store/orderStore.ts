@@ -40,7 +40,7 @@ interface OrderState {
   patchLine: (id: string, patch: Partial<OrderLine>) => void;
   setLines: (lines: OrderLine[]) => void;
   removeLine: (id: string) => void;
-  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier">>) => void;
+  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier" | "received_by" | "rectified_by">>) => void;
   setStatus: (status: OrderStatus) => void;
   /** Saves pending edits now (e.g. when leaving the page). */
   flush: () => Promise<void>;
@@ -67,8 +67,8 @@ export const useOrderStore = create<OrderState>((set, get) => {
     inflight = true;
     set({ save: "saving" });
     try {
-      const { ref, supplier, status, lines } = order;
-      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines }) });
+      const { ref, supplier, status, lines, received_by, rectified_by } = order;
+      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines, received_by, rectified_by }) });
       set({ save: res.ok ? "saved" : "error" });
     } catch {
       set({ save: "error" });

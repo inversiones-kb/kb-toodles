@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const snapshot = await adminDb
     .collection(COLLECTION)
     .where("is_deleted", "==", false)
-    .select("ref", "supplier", "status", "branches", "line_count", "product_keys", "created_at", "updated_at")
+    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "product_keys", "created_at", "updated_at")
     .get();
   // ponytail: sorted here to avoid a composite index; paginate if orders pile up.
   const orders = snapshot.docs
@@ -40,10 +40,12 @@ export async function POST(request: Request) {
     updated_at: now,
     sent_at: null,
     received_at: null,
+    rectified_at: null,
+    diff_count: 0,
     created_by: uid,
     is_deleted: false,
   };
   const ref = await adminDb.collection(COLLECTION).add(doc);
-  const { is_deleted, created_by, branches, line_count, product_keys, ...order } = doc;
+  const { is_deleted, created_by, branches, line_count, product_keys, diff_count, ...order } = doc;
   return NextResponse.json({ success: true, order: { id: ref.id, ...order } });
 }

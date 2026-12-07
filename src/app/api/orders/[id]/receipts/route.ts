@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
-import { arrivalsOfOrders } from "@/lib/order-receipts";
+import { arrivalsOfOrders, trackedOrders } from "@/lib/order-receipts";
 import { adminUidOf } from "@/lib/require-admin";
 import type { PurchaseOrder } from "@/validations/purchase-order.validations";
 
@@ -17,10 +17,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const data = (await adminDb.collection(ORDERS_COLLECTION).doc(id).get()).data();
   if (!data || data.is_deleted) return NextResponse.json({ success: false, message: "Pedido no encontrado" }, { status: 404 });
   try {
-    // Earlier sent orders with the same products take their share of each delivery first.
-    const sent = await adminDb.collection(ORDERS_COLLECTION).where("status", "==", "SENT").get();
-    const orders = sent.docs.filter((d) => !d.data().is_deleted && d.id !== id).map((d) => ({ id: d.id, ...d.data() }) as PurchaseOrder);
-    const arrivals = await arrivalsOfOrders([...orders, { id, ...data } as PurchaseOrder]);
+    // Earlier orders with the same products take their share of each delivery first.
+    const others = (await trackedOrders()).filter((o) => o.id !== id);
+    const arrivals = await arrivalsOfOrders([...others, { id, ...data } as PurchaseOrder]);
     return NextResponse.json({ success: true, arrivals: arrivals.get(id) ?? [] });
   } catch (error) {
     console.error("Receipts failed", error);

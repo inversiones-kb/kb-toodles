@@ -102,6 +102,9 @@ export default function OrdersPage() {
                 </p>
               </div>
               <div className="flex gap-1">
+                {!!o.diff_count && (
+                  <Chip size="sm" color="warning" variant="flat">{o.diff_count} con diferencia</Chip>
+                )}
                 {o.status === "DRAFT" && o.id === activeId && (
                   <Chip size="sm" color="primary" variant="dot">Activo</Chip>
                 )}

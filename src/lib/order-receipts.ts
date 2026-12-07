@@ -1,16 +1,18 @@
+import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
 import { receiptsSql } from "@/lib/adn-inventory-queries";
+import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { allocateReceipts, type Receipt } from "@/utils/order-arrivals";
-import { orderedUnits } from "@/utils/orders.utils";
-import type { OrderLine } from "@/validations/purchase-order.validations";
+import { arrivedQty, expectedUnits } from "@/utils/orders.utils";
+import type { OrderLine, OrderStatus, PurchaseOrder } from "@/validations/purchase-order.validations";
 
 export type LineArrival = {
   branch: BusinessBranch;
   code: string;
   name: string;
-  /** Pieces ordered, or null when the unit doesn't say how many pieces it holds. */
+  /** Pieces expected in ADN (what arrived, once the goods are in; else what was ordered), or null when the unit doesn't say how many pieces it holds. */
   ordered: number | null;
   qty: number;
   unit: string;
@@ -19,7 +21,19 @@ export type LineArrival = {
   last_date: string | null;
 };
 
-type SentOrder = { id: string; sent_at: string | null; lines: OrderLine[] };
+type SentOrder = { id: string; status: OrderStatus; sent_at: string | null; lines: OrderLine[] };
+
+const RECTIFIED_WATCH_DAYS = 45;
+
+/** Orders whose goods ADN may still have to register: sent, received, and rectified ones from the last weeks. */
+export async function trackedOrders(): Promise<PurchaseOrder[]> {
+  if (!adminDb) return [];
+  const snap = await adminDb.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "RECEIVED", "RECTIFIED"]).get();
+  const cutoff = Date.now() - RECTIFIED_WATCH_DAYS * 864e5;
+  return snap.docs
+    .filter((d) => !d.data().is_deleted && (d.data().status !== "RECTIFIED" || Date.parse(d.data().rectified_at ?? "") >= cutoff))
+    .map((d) => ({ id: d.id, ...d.data() }) as PurchaseOrder);
+}
 
 /**
  * What ADN's reception notes (NRC) registered for each sent order's products, from the day the order
@@ -54,7 +68,7 @@ export async function arrivalsOfOrders(orders: SentOrder[]): Promise<Map<string,
       }
       for (const [code, wants] of byCode) {
         const alloc = allocateReceipts(
-          wants.map((w) => ({ sentDay: w.sentDay, ordered: orderedUnits(w.line, branch) })),
+          wants.map((w) => ({ sentDay: w.sentDay, ordered: expectedUnits(w.line, branch, w.order.status !== "SENT") })),
           receipts.get(code) ?? [],
         );
         wants.forEach((w, i) =>
@@ -62,8 +76,8 @@ export async function arrivalsOfOrders(orders: SentOrder[]): Promise<Map<string,
             branch,
             code,
             name: w.line.description || w.line.links[branch]!.name,
-            ordered: orderedUnits(w.line, branch),
-            qty: w.line.qty[branch]!,
+            ordered: expectedUnits(w.line, branch, w.order.status !== "SENT"),
+            qty: w.order.status !== "SENT" ? arrivedQty(w.line, branch) : w.line.qty[branch]!,
             unit: w.line.unit,
             received: alloc[i].received,
             last_date: alloc[i].last,
