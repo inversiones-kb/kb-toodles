@@ -4,7 +4,7 @@ import PushToggle from "@/components/general/PushToggle";
 import CardTitle from "@/components/home/CardTitle";
 import { authFetch } from "@/lib/auth-fetch";
 import { BusinessBranch } from "@/types/businessBranch.types";
-import { signedCop, type TodayItem } from "@/utils/today";
+import { signedBs, signedCop, type TodayItem } from "@/utils/today";
 import { Button, Spinner } from "@heroui/react";
 import { IconCashRegister, IconChevronDown, IconChevronRight, IconInvoice, IconListCheck, IconSunHigh } from "@tabler/icons-react";
 import clsx from "clsx";
@@ -129,7 +129,7 @@ function CashCard({ item }: { item: TodayItem }) {
                   />
                 )}
                 {s.bank.map((x) => (
-                  <Mismatch key={x.label} label={x.label} diff={`${x.diff > 0 ? "+" : "-"}${bs(Math.abs(x.diff))}`} detail={`registrado ${bs(x.own)} · sistema ${bs(x.adn)}`} />
+                  <Mismatch key={x.label} label={x.label} diff={signedBs(x.diff)} detail={`registrado ${bs(x.own)} · sistema ${bs(x.adn)}`} />
                 ))}
               </span>
               <IconChevronRight size={18} className="shrink-0 text-soft-light" />

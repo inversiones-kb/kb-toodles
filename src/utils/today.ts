@@ -54,6 +54,7 @@ export type OrderSummaryForToday = {
 };
 
 export const signedCop = (n: number) => `${n < 0 ? "-" : "+"}$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
+export const signedBs = (n: number) => `${n < 0 ? "-" : "+"}Bs ${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(Math.abs(n))}`;
 const daysSince = (iso: string | null | undefined, now: number) => (iso ? Math.floor((now - Date.parse(iso)) / 864e5) : 0);
 const label = (o: OrderSummaryForToday) => (o.ref ? `#${o.ref}` : o.supplier || "sin proveedor");
 const names = (orders: OrderSummaryForToday[]) => orders.slice(0, 3).map(label).join(", ") + (orders.length > 3 ? "…" : "");
@@ -78,7 +79,10 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
         title: `${title}: ${plural(off.length, "caja descuadrada", "cajas descuadradas")} ayer`,
         detail: off
           .map((s) => {
-            const what = [...(s.balanced === false ? [signedCop(s.diff ?? 0)] : []), ...s.bank.map((x) => x.label.toLowerCase())];
+            const what = [
+              ...(s.balanced === false ? [`efectivo ${signedCop(s.diff ?? 0)}`] : []),
+              ...s.bank.map((x) => `${x.label.toLowerCase()} ${signedBs(x.diff)}`),
+            ];
             return `Caja ${s.checkout_number} (${s.cashier.split(" ")[0]}): ${what.join(", ")}`;
           })
           .join(" · "),
@@ -118,14 +122,14 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
   return items.sort((a, b) => weight[a.tone] - weight[b.tone]);
 }
 
-/** The morning notification: how many things are urgent and the first few, one per line. */
-export function noticeOf(items: TodayItem[], max = 4): { title: string; body: string } {
-  const urgent = items.filter((i) => i.tone !== "default");
-  // A mismatch line reads better with the registers and amounts than with the long title.
-  const lines = urgent.map((i) => (i.id.startsWith("diff:") ? `${i.title.split(":")[0]}: ${i.detail.replace(/: (?=[-+]\$)/g, " ")}` : i.title));
+/** The morning notification: one line per mismatched register or other urgent thing. */
+export function noticeOf(items: TodayItem[], max = 5): { title: string; body: string } {
+  const lines = items
+    .filter((i) => i.tone !== "default")
+    .flatMap((i) => (i.id.startsWith("diff:") ? i.detail.split(" · ").map((l) => `${i.title.split(":")[0]}: ${l.replace("):", ")")}`) : [i.title]));
   const extra = lines.length - max;
   return {
-    title: `Toodles: ${urgent.length} ${urgent.length === 1 ? "pendiente" : "pendientes"}`,
+    title: `Toodles: ${lines.length} ${lines.length === 1 ? "pendiente" : "pendientes"}`,
     body: [...lines.slice(0, max), ...(extra > 0 ? [`y ${extra} más`] : [])].join("\n"),
   };
 }

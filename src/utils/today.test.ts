@@ -26,7 +26,7 @@ test("mismatched and unchecked registers, by branch, mismatches first", () => {
     now,
   );
   assert.deepEqual(items.map((i) => i.id), ["diff:la-fria", "open:colon"]);
-  assert.match(items[0].detail, /Caja 3 \(Ana\): -\$12\.000/);
+  assert.match(items[0].detail, /Caja 3 \(Ana\): efectivo -\$12\.000/);
   assert.equal(items[0].shifts?.length, 1);
   assert.equal(items[1].href, "/colon/dashboard/cuadre-de-cajas/diario?date=2026-12-06");
 });
@@ -56,7 +56,7 @@ test("the notification says what is urgent, with the mismatched registers", asyn
     "la-fria",
     now,
   );
-  assert.deepEqual(noticeOf(items), { title: "Toodles: 2 pendientes", body: "La Fría: Caja 4 (Ana) -$22.000\n1 pedido por rectificar" });
+  assert.deepEqual(noticeOf(items), { title: "Toodles: 2 pendientes", body: "La Fría: Caja 4 (Ana) efectivo -$22.000\n1 pedido por rectificar" });
   assert.match(noticeOf(items, 1).body, /y 1 más$/);
 });
 
@@ -68,5 +68,5 @@ test("card terminal and mobile payments must match to the cent", async () => {
   assert.deepEqual(found.map((x) => x.label), ["Pago móvil"]);
   // A register whose cash is fine is still flagged for it.
   const [item] = todayItems([shift({ bank: found })], [], "la-fria", now);
-  assert.equal(item.detail, "Caja 1 (Ana): pago móvil");
+  assert.equal(item.detail, "Caja 1 (Ana): pago móvil +Bs 0,99");
 });
