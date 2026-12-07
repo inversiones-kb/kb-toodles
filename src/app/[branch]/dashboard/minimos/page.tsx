@@ -15,7 +15,7 @@ import useSales from "@/hooks/useSales";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
 import { categoryLabel, filterInventory } from "@/utils/inventory.utils";
-import { belowMinimum } from "@/utils/stock-minimums";
+import { belowMinimum, COVER_WEEKS, weeklyPace } from "@/utils/stock-minimums";
 import { Button, Checkbox, Pagination, Select, SelectItem, Spinner } from "@heroui/react";
 import { IconAlertTriangle, IconCopy, IconRefresh } from "@tabler/icons-react";
 import clsx from "clsx";
@@ -29,6 +29,7 @@ const SALES_STEPS = [1, 3, 6, 12, 24]; // sale lines in those months that make a
 const SORTS = { code: "Código", sales: "Más vendidos", stock: "Menor existencia" } as const;
 type Sort = keyof typeof SORTS;
 const formatStock = (n: number) => moneyFormatter.format(n).replace(/,00$/, "");
+const formatPace = (n: number) => (n >= 10 ? Math.round(n) : n.toFixed(1).replace(".", ","));
 const formatDate = (iso: string) => iso.split("-").reverse().join("/");
 
 /** Manual report: what is below its minimum, from products a reception note brought in recently. */
@@ -39,6 +40,7 @@ export default function MinimumsPage() {
   const pairing = usePairing(branch, snapshot?.products);
   const { sales, error: salesError } = useSales(branch);
   const { overrides, save, remove } = useOverrides(branch);
+  const pace = (code: string) => formatPace(weeklyPace(sales?.[code]?.u ?? 0, MONTHS));
   const wide = useIsWide();
 
   const [dep, setDep] = useState("");
@@ -49,12 +51,13 @@ export default function MinimumsPage() {
   const [onlyOut, setOnlyOut] = useState(false);
   const [inactive, setInactive] = useState(false);
   const [showExcluded, setShowExcluded] = useState(false);
+  const [bySales, setBySales] = useState(true);
   const [page, setPage] = useState(1);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const all = useMemo(
-    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales, overrides, showExcluded }) : []),
-    [snapshot, rules, inactive, sales, minSales, overrides, showExcluded],
+    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales, bySales, overrides, showExcluded }) : []),
+    [snapshot, rules, inactive, sales, minSales, bySales, overrides, showExcluded],
   );
   const base = useMemo(() => (onlyOut ? all.filter((r) => r.product.stock <= 0) : all), [all, onlyOut]);
   const depCounts = useMemo(() => {
@@ -73,7 +76,7 @@ export default function MinimumsPage() {
     const hits = search.trim() ? new Set(filterInventory(scoped.map((r) => r.product), { search, category: "", maxStock: null })) : null;
     const found = hits ? scoped.filter((r) => hits.has(r.product)) : scoped;
     // The base order (department, group, code) is already what "code" shows.
-    if (sort === "sales") return [...found].sort((a, b) => (sales?.[b.product.code] ?? 0) - (sales?.[a.product.code] ?? 0));
+    if (sort === "sales") return [...found].sort((a, b) => (sales?.[b.product.code]?.u ?? 0) - (sales?.[a.product.code]?.u ?? 0));
     if (sort === "stock") return [...found].sort((a, b) => a.product.stock - b.product.stock);
     return found;
   }, [base, dep, group, search, sort, sales]);
@@ -186,6 +189,9 @@ export default function MinimumsPage() {
                   Ver excluidos ({Object.values(overrides).filter((o) => o.exclude).length})
                 </Checkbox>
               )}
+              <Checkbox size="sm" isSelected={bySales} onValueChange={(v) => pick(() => setBySales(v))} title={`Mínimo = ${COVER_WEEKS} semanas de lo que vende el producto (si tiene ventas suficientes); si no, el de la regla`}>
+                Mínimo por ventas
+              </Checkbox>
               <Select
                 aria-label="Ordenar"
                 size="sm"
@@ -228,7 +234,7 @@ export default function MinimumsPage() {
 
           {!wide && (
             <ul aria-label="Productos bajo el mínimo">
-              {rows.map(({ product: p, min, rule }) => {
+              {rows.map(({ product: p, min, rule, source, ruleMin }) => {
                 const twin = pairing.twinFor(p);
                 return (
                   <li key={p.code} className="flex gap-3 rounded-lg px-2 py-2.5 even:bg-light/5">
@@ -239,7 +245,7 @@ export default function MinimumsPage() {
                       </p>
                       <p className="text-xs text-soft-light">
                         {p.entry_date ? `Entrada ${formatDate(p.entry_date)} (${numberFormatter.format(p.entry_qty!)})` : "Sin entradas"}
-                        {sales && ` · ${sales[p.code] ?? 0} ventas`}
+                        {sales && ` · vende ${pace(p.code)}/sem`}
                         {twin && ` · ${BUSINESS_BRANCH_MAP[pairing.other].title}: ${formatStock(twin.stock)}`}
                       </p>
                     </div>
@@ -248,7 +254,7 @@ export default function MinimumsPage() {
                         <p className={clsx("text-lg leading-tight", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>
                           {formatStock(p.stock)}
                         </p>
-                        <p className="text-[10px] text-soft-light">de {min}</p>
+                        <p className="text-[10px] text-soft-light">de {min}{source === "ventas" ? ` (regla ${ruleMin})` : ""}</p>
                       </div>
                       <div className="flex items-center gap-1">
                         <OverrideButton code={p.code} name={p.name} current={overrides[p.code]} onSave={save} onRemove={remove} />
@@ -270,14 +276,14 @@ export default function MinimumsPage() {
                   <th className="px-2 py-2 text-right font-normal">Mínimo</th>
                   <th className="px-2 py-2 text-right font-normal">Faltan</th>
                   <th className="px-2 py-2 font-normal">Última entrada</th>
-                  <th className="px-2 py-2 text-right font-normal">Ventas {MONTHS}m</th>
+                  <th className="px-2 py-2 text-right font-normal">Vende/sem</th>
                   <th className="px-2 py-2 text-right font-normal">{BUSINESS_BRANCH_MAP[pairing.other].title}</th>
                   <th className="px-2 py-2 text-right font-normal">Pedir</th>
                   <th className="w-10 px-1 py-2" aria-label="Excepción" />
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ product: p, min, rule, missing }) => {
+                {rows.map(({ product: p, min, rule, missing, source, ruleMin }) => {
                   const twin = pairing.twinFor(p);
                   return (
                     <tr key={p.code} className="even:bg-light/5 hover:bg-primary/15">
@@ -288,12 +294,15 @@ export default function MinimumsPage() {
                         </p>
                       </td>
                       <td className={clsx("px-2 py-2 text-right", p.stock <= 0 ? "font-semibold text-danger" : "text-warning")}>{formatStock(p.stock)}</td>
-                      <td className="px-2 py-2 text-right">{min}</td>
+                      <td className="px-2 py-2 text-right" title={source === "regla" ? "Mínimo de la regla del grupo" : source === "ventas" ? `${COVER_WEEKS} semanas de venta (la regla dice ${ruleMin})` : "Mínimo propio"}>
+                        {min}
+                        {source !== "regla" && <span className="block text-[10px] text-soft-light">{source === "ventas" ? `regla ${ruleMin}` : "propio"}</span>}
+                      </td>
                       <td className="px-2 py-2 text-right">{formatStock(missing)}</td>
                       <td className="whitespace-nowrap px-2 py-2">
                         {p.entry_date ? `${formatDate(p.entry_date)} (${numberFormatter.format(p.entry_qty!)})` : "--"}
                       </td>
-                      <td className="px-2 py-2 text-right">{sales?.[p.code] ?? (sales ? 0 : "--")}</td>
+                      <td className="px-2 py-2 text-right" title={`${sales?.[p.code]?.n ?? 0} ventas, ${sales?.[p.code]?.u ?? 0} unidades en ${MONTHS} meses`}>{sales ? pace(p.code) : "--"}</td>
                       <td className="px-2 py-2 text-right">{twin ? formatStock(twin.stock) : "--"}</td>
                       <td className="px-2 py-2 text-right">
                         <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />

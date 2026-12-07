@@ -57,7 +57,7 @@ test("below the minimum, only products a reception note brought in recently", as
   );
   assert.deepEqual(rows.map((r) => [r.product.code, r.min, r.missing]), [["010531", 20, 15], ["020001", 12, 9]]);
   // A product that sells but was never reordered is active too.
-  const sold = belowMinimum([p("010534", "FOAMI ESCAR CARTA VERDE P1", 2, null), p("010535", "FOAMI ESCAR CARTA GRIS P1", 2, null)], rules, { now, sales: { "010534": 3, "010535": 2 } });
+  const sold = belowMinimum([p("010534", "FOAMI ESCAR CARTA VERDE P1", 2, null), p("010535", "FOAMI ESCAR CARTA GRIS P1", 2, null)], rules, { now, bySales: false, sales: { "010534": { n: 3, u: 3 }, "010535": { n: 2, u: 2 } } });
   assert.deepEqual(sold.map((r) => r.product.code), ["010534"]);
   const all = belowMinimum([p("010533", "FOAMI ESCAR CARTA ROJO P1", 0, "2026-05-01")], rules, { now, includeInactive: true });
   assert.equal(all.length, 1);
@@ -72,4 +72,21 @@ test("an exception wins over the rules: excluded products leave, own minimums re
   const rows = belowMinimum(items, rules, { now, overrides });
   assert.deepEqual(rows.map((r) => [r.product.code, r.min]), [["010002", 100], ["010003", 60]]);
   assert.equal(belowMinimum(items, rules, { now, overrides, showExcluded: true }).length, 3);
+});
+
+test("minimum from sales: three weeks of the weekly pace, never below 2, only with enough sales", async () => {
+  const { belowMinimum, salesMinimum } = await import("./stock-minimums");
+  assert.equal(salesMinimum(26, 6), 3); // 26 units in ~26 weeks = 1/week -> 3
+  assert.equal(salesMinimum(1, 6), 2); // floor
+  assert.equal(salesMinimum(8600, 6), 991); // papel bond sold by the sheet
+  const now = new Date("2026-12-06T12:00:00Z").getTime();
+  const p = (code: string, name: string, stock: number) => ({ code, name, price: 3000, stock, entry_date: "2026-11-01" });
+  const rows = belowMinimum(
+    [p("020001", "BALDE P4", 2), p("020002", "VASO P2", 2), p("020003", "PLATO P1", 2)],
+    rules,
+    { now, sales: { "020001": { n: 40, u: 26 }, "020002": { n: 2, u: 2 }, "020003": { n: 40, u: 260 } } },
+  );
+  // 020001 sells 1/week -> min 3 (2 < 3, listed, rule would say 12); 020002 too few sales -> the rule's 12; 020003 sells 10/week -> 30
+  assert.deepEqual(rows.map((r) => [r.product.code, r.min, r.source]), [["020001", 3, "ventas"], ["020002", 12, "regla"], ["020003", 30, "ventas"]]);
+  assert.equal(belowMinimum([p("020001", "BALDE P4", 2)], rules, { now, bySales: false, sales: { "020001": { n: 40, u: 26 } } })[0].min, 12);
 });

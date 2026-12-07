@@ -59,22 +59,43 @@ export function resolveMinimum(p: RuleProduct, rules: StockRule[]): { min: numbe
 }
 
 export type MinimumOverride = { exclude?: boolean; min?: number };
-export type MinimumRow<T> = { product: T; min: number; rule: StockRule; ruleIndex: number; missing: number; override?: MinimumOverride };
+/** Sale lines (`n`) and units (`u`) of a product over the sales window. */
+export type SalesInfo = { n: number; u: number };
+/** Where a row's minimum came from: the product's own exception, its sales, or its group's rule. */
+export type MinimumSource = "propio" | "ventas" | "regla";
+export type MinimumRow<T> = {
+  product: T; min: number; rule: StockRule; ruleIndex: number; missing: number; override?: MinimumOverride;
+  source: MinimumSource; ruleMin: number;
+};
+
+const WEEKS_PER_MONTH = 30.4 / 7;
+export const COVER_WEEKS = 3; // weeks of sales to keep on hand: supplier lead time plus a margin
+export const MIN_SALE_LINES = 3; // fewer sales than this say too little about a product's pace
+
+/** Minimum from sales: `coverWeeks` of the weekly pace over the window, rounded up, never below 2. */
+export function salesMinimum(units: number, months: number, coverWeeks = COVER_WEEKS): number {
+  return Math.max(2, Math.ceil((units / (months * WEEKS_PER_MONTH)) * coverWeeks));
+}
+
+/** Units per week over the window. */
+export const weeklyPace = (units: number, months: number) => units / (months * WEEKS_PER_MONTH);
 
 type Stocked = RuleProduct & { stock: number; entry_date: string | null };
 
 /**
  * Products below their minimum. A product is "active" when a reception note brought it in during
  * the last `months` months (entry_date) or it sold at least `minSales` times in that window
- * (`sales`: sale lines per code): a product that sells but is never reordered still needs restocking.
+ * (`sales`: lines and units per code): a product that sells but is never reordered still needs restocking.
+ * The minimum is, first match wins: the product's own exception, `coverWeeks` of its sales when it has
+ * at least MIN_SALE_LINES sales (`bySales`), else its group's rule.
  * Inactive ones are left out unless asked for.
  * Sorted by department, then the group's place in the rule list, then code (as in the inventory, so sizes of one product stay together in order).
  */
 export function belowMinimum<T extends Stocked>(
   products: T[],
   rules: StockRule[],
-  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3, overrides, showExcluded = false }: {
-    months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, number>; minSales?: number;
+  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3, bySales = true, coverWeeks = COVER_WEEKS, overrides, showExcluded = false }: {
+    months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, SalesInfo>; minSales?: number; bySales?: boolean; coverWeeks?: number;
     /** Exceptions by product code: they win over any rule. Excluded products are hidden unless `showExcluded`. */
     overrides?: Record<string, MinimumOverride>; showExcluded?: boolean;
   } = {},
@@ -87,13 +108,16 @@ export function belowMinimum<T extends Stocked>(
     const override = overrides?.[product.code];
     if (override?.exclude && !showExcluded) continue;
     const natural = matchingRules(product, rules)[0];
-    // Own minimum: still sorted where the rules would have put the product.
-    const best = override?.min !== undefined
-      ? { rule: { label: "Mínimo propio", department: product.code.slice(0, 2), min: override.min } as StockRule, index: natural?.index ?? 0 }
-      : natural;
-    if (!best || !(product.stock < best.rule.min)) continue;
-    if (!includeInactive && !(product.entry_date && product.entry_date >= cutoff) && !((sales?.[product.code] ?? 0) >= minSales)) continue;
-    out.push({ product, min: best.rule.min, rule: best.rule, ruleIndex: best.index, missing: best.rule.min - product.stock, override });
+    const sold = sales?.[product.code];
+    // A product with no rule still gets a minimum from its sales; the group is its department's.
+    const rule = natural?.rule ?? ({ label: "Por ventas", department: product.code.slice(0, 2), min: 0 } as StockRule);
+    let min = rule.min;
+    let source: MinimumSource = "regla";
+    if (override?.min !== undefined) [min, source] = [override.min, "propio"];
+    else if (bySales && sold && sold.n >= MIN_SALE_LINES && sold.u > 0) [min, source] = [salesMinimum(sold.u, months, coverWeeks), "ventas"];
+    if (!(min > 0) || !(product.stock < min)) continue;
+    if (!includeInactive && !(product.entry_date && product.entry_date >= cutoff) && !((sold?.n ?? 0) >= minSales)) continue;
+    out.push({ product, min, rule, ruleIndex: natural?.index ?? 0, missing: min - product.stock, override, source, ruleMin: rule.min });
   }
   return out.sort(
     (a, b) =>

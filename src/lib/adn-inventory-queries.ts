@@ -27,9 +27,10 @@ LEFT JOIN ADN_PROVEEDORES v ON v.PVD_CODIGO = d.DPV_PVD_CODIGO
 WHERE m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0 AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D'
 GROUP BY code, date, supplier`;
 
-// Sale lines per product in the last 6 months (what makes a product "active" with no recent entry).
+// Sale lines and units per product in the last 6 months: makes a product "active" with no recent
+// entry, and gives the sales-based minimum.
 export const SALES_6M_SQL = `
-SELECT MCL_UPP_PDT_CODIGO AS code, COUNT(*) AS n
+SELECT MCL_UPP_PDT_CODIGO AS code, COUNT(*) AS n, CAST(SUM(MCL_CANTIDAD) AS DOUBLE) AS units
 FROM ADN_MOVCLI
 WHERE MCL_ACTIVO = 1 AND MCL_FECHAHORA >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
 GROUP BY MCL_UPP_PDT_CODIGO`;

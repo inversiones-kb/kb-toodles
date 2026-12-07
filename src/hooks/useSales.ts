@@ -1,12 +1,13 @@
 import { auth } from "@/firebaseConfig";
 import { BusinessBranch } from "@/types/businessBranch.types";
+import type { SalesInfo } from "@/utils/stock-minimums";
 import { useEffect, useState } from "react";
 
-type Sales = Record<string, number>;
+type Sales = Record<string, SalesInfo>;
 const cache = new Map<BusinessBranch, { sales: Sales; at: number }>();
 const MAX_AGE_MS = 30 * 60 * 1000;
 
-/** Sale lines per product code over the last 6 months; undefined while loading or if it failed. */
+/** Sale lines and units per product code over the last 6 months; undefined while loading or if it failed. */
 export default function useSales(branch: BusinessBranch, reloadKey?: unknown) {
   const [state, setState] = useState<{ branch: BusinessBranch; sales?: Sales; error?: string }>({ branch, sales: cache.get(branch)?.sales });
   useEffect(() => {
