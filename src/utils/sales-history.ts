@@ -56,13 +56,51 @@ export function replaceOut(entry: HistEntry | undefined, from: number, rows: num
   return h.length || o.length ? { h, ...(o.length ? { o } : {}) } : null;
 }
 
+/**
+ * Weeks in which the whole branch registered (almost) nothing: the store or the sales system was down,
+ * or the data is missing. They must not count as weeks in which each product simply did not sell.
+ * The current week is partial, so it is never marked.
+ */
+export function deadWeeks(history: History, nowWeek: number): Set<number> {
+  const lines = new Map<number, number>();
+  for (const { h } of Object.values(history)) {
+    for (let i = 0; i < h.length; i += 3) lines.set(h[i], (lines.get(h[i]) ?? 0) + h[i + 2]);
+  }
+  const dead = new Set<number>();
+  if (!lines.size) return dead;
+  const sorted = [...lines.values()].sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length / 2)] * 0.1;
+  for (let w = Math.min(...lines.keys()); w < nowWeek; w++) if ((lines.get(w) ?? 0) < floor) dead.add(w);
+  return dead;
+}
+
 /** What the minimums use: the last 26 weeks (about 6 months, this week included) plus last year's season. */
-export function deriveSales(entry: HistEntry, nowWeek: number): SalesInfo | null {
-  const [u, n] = sum(entry.h, 2, nowWeek - 25, nowWeek);
+export function deriveSales(entry: HistEntry, nowWeek: number, dead: Set<number> = new Set()): SalesInfo | null {
+  const from = nowWeek - 25;
+  const [units, n] = sum(entry.h, 2, from, nowWeek);
   if (n <= 0) return null;
-  const [o] = sum(entry.o, 1, nowWeek - 25, nowWeek);
-  // The 6 weeks starting today's week a year ago, and the 26 weeks before them.
-  const f = sum(entry.h, 2, nowWeek - 52, nowWeek - 47)[0];
-  const b = sum(entry.h, 2, nowWeek - 78, nowWeek - 53)[0];
+  const deadIn = (a: number, z: number) => [...dead].filter((w) => w >= a && w <= z).length;
+  // Weeks the store was closed leave the pace entirely: neither their time nor the few sales they may
+  // hold (a reopening week) count.
+  let u = units;
+  for (const w of dead) if (w >= from && w <= nowWeek) u -= sum(entry.h, 2, w, w)[0];
+  // Days out of stock, without the ones that fall in closed weeks (counted once, as closed). An entry is
+  // [week it started, days], so it is taken to start that Monday.
+  let o = 7 * deadIn(from, nowWeek);
+  for (let i = 0; entry.o && i < entry.o.length; i += 2) {
+    const [week, days] = [entry.o[i], entry.o[i + 1]];
+    if (week < from || week > nowWeek) continue;
+    let closed = 0;
+    for (const w of dead) closed += Math.max(0, Math.min(week * 7 + days, w * 7 + 7) - Math.max(week * 7, w * 7));
+    o += Math.max(0, days - closed);
+  }
+  // Each window is scaled up to its full length when it has dead weeks.
+  const scaled = (from: number, to: number) => {
+    const length = to - from + 1;
+    const live = length - deadIn(from, to);
+    return live > 0 ? (sum(entry.h, 2, from, to)[0] * length) / live : 0;
+  };
+  const f = scaled(nowWeek - 52, nowWeek - 47);
+  const b = scaled(nowWeek - 78, nowWeek - 53);
   return { n, u, o, ...(f + b > 0 ? { f, b } : {}) };
 }

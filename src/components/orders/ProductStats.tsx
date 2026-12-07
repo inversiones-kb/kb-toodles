@@ -4,6 +4,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import type { ProductStats as Stats } from "@/app/api/inventory/product/route";
 import { BusinessBranch } from "@/types/businessBranch.types";
 import { numberFormatter } from "@/utils/formatters";
+import useSales from "@/hooks/useSales";
 import { salesMinimum, weeklyPace } from "@/utils/stock-minimums";
 import { Modal, ModalBody, ModalContent, ModalHeader, Spinner } from "@heroui/react";
 import { useEffect, useState } from "react";
@@ -48,7 +49,13 @@ export default function ProductStats({
   const mine = state && state.code === code ? state : null;
   const stats = mine?.stats;
   const error = mine?.error;
-  const pace = stats ? weeklyPace(stats.units6, 6, stats.out_days) : 0;
+  // The pace and minimum use the same figures as the minimums list (our history, closed weeks left out);
+  // ADN's live numbers only fill in while that loads or for a product with no sales there.
+  const { sales } = useSales(branch);
+  const info = code ? sales?.[code] : undefined;
+  const units = info?.u ?? stats?.units6 ?? 0;
+  const idle = info ? (info.o ?? 0) : (stats?.out_days ?? 0);
+  const pace = stats ? weeklyPace(units, 6, idle) : 0;
   const byMonth = new Map(stats?.months.map((m) => [m.month, m]));
   const months = lastMonths().map((m) => ({ m, units: byMonth.get(m)?.units ?? 0 }));
   const top = Math.max(1, ...months.map((x) => x.units));
@@ -77,9 +84,9 @@ export default function ProductStats({
               </dl>
               {stats.lines6 >= 3 && (
                 <p className="text-xs text-soft-light">
-                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(stats.units6, 6, stats.out_days, undefined, season)}.
+                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(units, 6, idle, undefined, season)}.
                   {Math.abs(season - 1) >= 0.1 && ` Temporada: sus semanas próximas suelen vender ×${season.toFixed(1).replace(".", ",")} lo normal.`}
-                  {stats.out_days > 0 && ` Estuvo agotado ${stats.out_days} ${stats.out_days === 1 ? "día" : "días"} en 6 meses; ese tiempo no cuenta para el ritmo.`}
+                  {idle > 0 && ` En 6 meses hubo ${Math.round(idle)} días agotado o con la tienda cerrada; no cuentan para el ritmo.`}
                 </p>
               )}
 

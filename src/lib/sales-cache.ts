@@ -3,7 +3,7 @@ import { adnQuery } from "@/lib/adn";
 import { OUT_DAYS_SQL, OUT_DAYS_WEEKLY_SQL, SALES_6M_SQL, SEASON_SQL, WEEKLY_SALES_SQL } from "@/lib/adn-inventory-queries";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { dayOfWeek, decodeEntry, deriveSales, encodeEntry, type History, KEEP_WEEKS, replaceOut, replaceSales, weekOfDay } from "@/utils/sales-history";
+import { dayOfWeek, deadWeeks, decodeEntry, deriveSales, encodeEntry, type History, KEEP_WEEKS, replaceOut, replaceSales, weekOfDay } from "@/utils/sales-history";
 import type { SalesInfo } from "@/utils/stock-minimums";
 
 export type Sales = Record<string, SalesInfo>;
@@ -117,8 +117,9 @@ async function fetchOutDays(branch: BusinessBranch) {
 
 const deriveAll = (history: History, nowWeek: number): Sales => {
   const sales: Sales = {};
+  const dead = deadWeeks(history, nowWeek);
   for (const [code, entry] of Object.entries(history)) {
-    const info = deriveSales(entry, nowWeek);
+    const info = deriveSales(entry, nowWeek, dead);
     if (info) sales[code] = info;
   }
   return sales;

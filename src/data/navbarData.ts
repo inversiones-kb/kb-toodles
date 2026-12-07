@@ -1,4 +1,5 @@
 import {
+  IconListCheck,
   Icon,
   IconCash,
   IconCashRegister,
@@ -138,6 +139,11 @@ export const NAVBAR_DATA: NavbarSection[] = [
     name: "Pedidos",
     Icon: IconInvoice,
     items: [
+      {
+        name: "Por pedir",
+        href: "/dashboard/por-pedir",
+        Icon: IconListCheck,
+      },
       {
         name: "Ver pedidos",
         href: "/dashboard/pedidos",

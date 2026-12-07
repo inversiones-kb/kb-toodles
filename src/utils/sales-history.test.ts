@@ -40,3 +40,26 @@ test("an entry survives being stored as one string", async () => {
   assert.deepEqual(decodeEntry(encodeEntry({ h: [10, 1, 1] })), { h: [10, 1, 1] });
   assert.deepEqual(decodeEntry(encodeEntry({ h: [] as number[], o: [5, 2] })), { h: [], o: [5, 2] });
 });
+
+test("weeks with no sales in the whole branch do not water down the pace", async () => {
+  const { deadWeeks, deriveSales: derive } = await import("./sales-history");
+  const now = 200;
+  // Two products selling every week of the last 26, except weeks 180-183, when nothing at all was registered.
+  const h: number[] = [];
+  for (let w = now - 25; w <= now; w++) if (w < 180 || w > 183) h.push(w, 10, 10);
+  const history = { a: { h }, b: { h: [...h] } };
+  const dead = deadWeeks(history, now);
+  assert.deepEqual([...dead].sort(), [180, 181, 182, 183]);
+  assert.equal(derive(history.a, now, dead)!.o, 28); // those 4 weeks count as days without sales
+  assert.equal(derive(history.a, now)!.o, 0);
+});
+
+test("closed weeks are not counted twice with out-of-stock days, nor are their sales", async () => {
+  const { deriveSales: derive } = await import("./sales-history");
+  const now = 200;
+  const dead = new Set([180, 181]);
+  // Out of stock for 21 days from week 179: 14 of them fall in the closed weeks.
+  const s = derive({ h: [178, 10, 1, 180, 3, 1, 190, 10, 1], o: [179, 21] }, now, dead)!;
+  assert.equal(s.o, 14 + 7); // 2 closed weeks + the 7 days out while open
+  assert.equal(s.u, 20); // the 3 units of a closed week are left out
+});
