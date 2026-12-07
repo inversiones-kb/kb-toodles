@@ -72,6 +72,8 @@ remediation re-run). A shift where ADN returns no rows is skipped, never posted 
 a daily n8n schedule per branch. New ADN-derived features follow the same shape: SQL in `src/lib/`, call
 `adnQuery`, no agent change.
 
+**Sales for minimum stock (nightly):** `POST /api/jobs/sales-cache {branch}` (same `x-ingest-key`; n8n workflow `sales-cache-nightly.json`, 03:30 Caracas) runs three heavy read-only queries per branch (6-month sales, days out of stock rebuilt from the `mov_productos_fechadec` ledger, last year's season, see `src/lib/sales-cache.ts`) and stores the result in Firestore `sales_cache`. The minimums page (`/[branch]/dashboard/minimos`) only reads that copy through `/api/inventory/sales`, so it is at most a day old; stock itself stays live. Never run those queries per page visit: they scan hundreds of thousands of movement rows on the live ADN server.
+
 Validate any change to the summary against a rendered ADN checkout PDF: totals must match to the cent.
 (The original FastReport exports and a sample PDF live in git history under `agent/master-machine/`.)
 

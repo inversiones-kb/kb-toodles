@@ -40,7 +40,7 @@ export default function MinimumsPage() {
   const rules = STOCK_RULES[branch];
   const { snapshot, isLoading, error, refresh } = useInventory(branch);
   const pairing = usePairing(branch, snapshot?.products);
-  const { sales, error: salesError, loading: salesLoading, refresh: refreshSales } = useSales(branch);
+  const { sales, at: salesAt, error: salesError } = useSales(branch);
   const { overrides, save, remove } = useOverrides(branch);
   const pace = (code: string) => formatPace(weeklyPace(sales?.[code]?.u ?? 0, MONTHS, sales?.[code]?.o ?? 0));
   const wide = useIsWide();
@@ -140,7 +140,7 @@ export default function MinimumsPage() {
               <Button size="sm" variant="flat" onPress={copyList} isDisabled={!filtered.length} startContent={<IconCopy size={16} />}>
                 Copiar lista
               </Button>
-              <Button size="sm" variant="flat" onPress={() => { refresh(); refreshSales(); }} isLoading={isLoading || salesLoading} startContent={!(isLoading || salesLoading) && <IconRefresh size={16} />}>
+              <Button size="sm" variant="flat" onPress={refresh} isLoading={isLoading} startContent={!isLoading && <IconRefresh size={16} />}>
                 Actualizar
               </Button>
             </div>
@@ -248,7 +248,7 @@ export default function MinimumsPage() {
                 {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
               </Select>
               <span className="ml-auto max-lg:hidden">
-                {numberFormatter.format(filtered.length)} productos · {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
+                {numberFormatter.format(filtered.length)} productos · existencias {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}{salesAt ? ` · ventas del ${new Date(salesAt).toLocaleDateString("es-VE", { day: "2-digit", month: "2-digit" })}` : ""}
               </span>
               {filtered.length > 0 && (
                 <Button size="sm" variant="flat" color="primary" onPress={() => setBulkOpen(true)}>
