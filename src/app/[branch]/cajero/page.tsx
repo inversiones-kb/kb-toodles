@@ -31,6 +31,7 @@ import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { RegisterBalance } from "@/validations/registerBalance.validations";
 import { where } from "firebase/firestore";
 import { useEffect, useState } from "react";
+import { auth } from "@/firebaseConfig";
 import {
   getCheckoutOccupant,
   getUnclaimedSalesStart,
@@ -157,10 +158,10 @@ export default function CashierPage() {
     let stale = false;
     setHint(null);
     setUseSalesStart(true);
-    Promise.all([
-      getCheckoutOccupant(branch, checkoutNumber),
-      getUnclaimedSalesStart(branch, checkoutNumber),
-    ])
+    auth.currentUser?.getIdToken().then((token) => Promise.all([
+      getCheckoutOccupant(branch, checkoutNumber, token),
+      getUnclaimedSalesStart(branch, checkoutNumber, token),
+    ]))
       .then(([occupant, salesSince]) => {
         if (!stale) setHint({ caja: checkoutNumber, occupant, salesSince });
       })
@@ -187,7 +188,7 @@ export default function CashierPage() {
     }
 
     setIsLoading(true);
-    const occupant = await getCheckoutOccupant(branch, checkoutNumber).catch(
+    const occupant = await getCheckoutOccupant(branch, checkoutNumber, await auth.currentUser?.getIdToken()).catch(
       () => null,
     );
     if (occupant) {

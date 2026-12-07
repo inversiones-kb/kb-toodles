@@ -56,6 +56,7 @@ import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
 import { MobilePayment } from "@/validations/mobile_payment.validations";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
 import { getClosingTime } from "@/actions/checkout.actions";
+import { auth } from "@/firebaseConfig";
 import { caracasDay, closingTime } from "@/utils/checkout.utils";
 import { useDoc } from "@/hooks/useDoc";
 import { useFocusNextFieldOnEnter } from "@/utils/formKeyNav";
@@ -187,7 +188,7 @@ export default function CashierRegisterBalancePage() {
 
     if (!user) return toast.error("No estás autenticado");
 
-    const stamped = await getClosingTime(shift.id).catch(() => null);
+    const stamped = await getClosingTime(shift.id, await auth.currentUser?.getIdToken()).catch(() => null);
 
     const res = await updateRegisterBalance(shift.id, {
       // Fallback keeps the close on the opening day even if the lookup fails.

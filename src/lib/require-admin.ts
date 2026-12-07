@@ -23,7 +23,17 @@ export async function isAdminToken(token: string | undefined): Promise<boolean> 
   return (await adminUidFromToken(token)) !== null;
 }
 
+/** True for the ID token of any signed-in, active user (cashiers included). */
+export async function isUserToken(token: string | undefined): Promise<boolean> {
+  return (await userFromToken(token)) !== null;
+}
+
 async function adminUidFromToken(token: string | undefined): Promise<string | null> {
+  const user = await userFromToken(token);
+  return user?.role === "ADMIN" ? user.uid : null;
+}
+
+async function userFromToken(token: string | undefined): Promise<{ uid: string; role: string } | null> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   if (!token || !projectId || !adminDb) return null;
   let uid: string | undefined;
@@ -39,5 +49,5 @@ async function adminUidFromToken(token: string | undefined): Promise<string | nu
   }
   if (!uid) return null;
   const user = (await adminDb.collection("users").doc(uid).get()).data();
-  return user?.role === "ADMIN" && user.is_active === true && !user.is_deleted ? uid : null;
+  return user && user.is_active === true && !user.is_deleted ? { uid, role: String(user.role) } : null;
 }

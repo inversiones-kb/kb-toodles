@@ -77,8 +77,10 @@ export async function createUserAction(
   }
 }
 
-export async function adminResetPassword(uid: string, newPassword: string) {
+// Server actions are public endpoints: every one here checks the caller's ID token itself.
+export async function adminResetPassword(uid: string, newPassword: string, idToken: string | undefined) {
   try {
+    if (!(await isAdminToken(idToken))) return { success: false, error: "No autorizado" };
     if (!adminAuth) {
       return { success: false, error: "Firebase Admin no está disponible." };
     }
@@ -103,40 +105,9 @@ export async function adminResetPassword(uid: string, newPassword: string) {
   }
 }
 
-export type BasicUser = Pick<User, "name" | "last_name" | "email">;
-
-export async function getBasicUsersList(): Promise<BasicUser[]> {
+export async function migrateCashierPasswords(idToken: string | undefined) {
   try {
-    if (!adminDb) {
-      throw new Error("Firebase Admin no está disponible.");
-    }
-
-    const snapshot = await adminDb
-      .collection("users")
-      .select("name", "last_name", "email") // 🔥 La proyección de Firestore
-      .get();
-
-    // Mapeamos a objetos planos obligatorios para Server Actions
-    const users: BasicUser[] = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        name: data.name || "Sin nombre",
-        last_name: data.last_name || "",
-        email: data.email || "Sin correo",
-      };
-    });
-
-    return users;
-  } catch (error) {
-    console.error("Error obteniendo usuarios:", error);
-    // Lanzar el error permite que el frontend lo capture
-    throw new Error("No se pudo cargar la lista de usuarios.");
-  }
-}
-
-export async function migrateCashierPasswords() {
-  try {
+    if (!(await isAdminToken(idToken))) return { success: false, message: "No autorizado" };
     if (!adminDb || !adminAuth) {
       return {
         success: false,
@@ -182,7 +153,6 @@ export async function migrateCashierPasswords() {
       // 🔥 REGLA DE FIREBASE: Las contraseñas deben ser strings de mínimo 6 caracteres.
       // Si guardas la cédula como número, hay que convertirla a string.
 
-      console.log(`Password for ${employee.data()?.email}: ${docNumber}`);
       const newPassword = String(docNumber).trim();
 
       if (newPassword.length < 6) {

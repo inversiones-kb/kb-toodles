@@ -2,6 +2,7 @@
 
 import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
+import { isUserToken } from "@/lib/require-admin";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { BRANCH_CHECKOUT_COUNT, type BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
@@ -24,8 +25,10 @@ const shiftsOf = (branch: BusinessBranch, caja: number) =>
 export async function getCheckoutOccupant(
   branch: BusinessBranch,
   caja: number,
+  idToken: string | undefined,
 ): Promise<string | null> {
-  if (!valid(branch, caja)) return null;
+  // Server actions are public endpoints: only signed-in users may read the registers' state.
+  if (!valid(branch, caja) || !(await isUserToken(idToken))) return null;
   try {
     const open = await shiftsOf(branch, caja).where("status", "==", "OPEN").get();
     const today = dayStart(caracasDay(new Date()));
@@ -45,8 +48,9 @@ export async function getCheckoutOccupant(
 export async function getUnclaimedSalesStart(
   branch: BusinessBranch,
   caja: number,
+  idToken: string | undefined,
 ): Promise<string | null> {
-  if (!valid(branch, caja)) return null;
+  if (!valid(branch, caja) || !(await isUserToken(idToken))) return null;
   try {
     const date = caracasDay(new Date());
     const time = new Intl.DateTimeFormat("en-GB", {
@@ -75,7 +79,8 @@ export async function getUnclaimedSalesStart(
 
 // Closing time to store for a shift (ISO). Differs from "now" only when the
 // shift is being closed on a later day. Null if it cannot be worked out.
-export async function getClosingTime(shiftId: string): Promise<string | null> {
+export async function getClosingTime(shiftId: string, idToken: string | undefined): Promise<string | null> {
+  if (!(await isUserToken(idToken))) return null;
   try {
     const shift = (await adminDb!.collection("register_balances").doc(shiftId).get()).data();
     const openAt: Date | undefined = shift?.open_at?.toDate();

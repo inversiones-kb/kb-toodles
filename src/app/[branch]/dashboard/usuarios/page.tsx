@@ -40,6 +40,7 @@ import BranchLink from "@/components/general/BranchLink";
 import { useParams } from "next/navigation";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { migrateCashierPasswords } from "@/actions/user.actions";
+import { auth } from "@/firebaseConfig";
 
 export default function UsersPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
@@ -180,7 +181,7 @@ export default function UsersPage() {
       return;
 
     try {
-      const result = await migrateCashierPasswords();
+      const result = await migrateCashierPasswords(await auth.currentUser?.getIdToken());
       console.log("Reporte de migración:", result);
       alert(result.message);
     } catch (error) {
