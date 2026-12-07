@@ -94,3 +94,26 @@ test("minimum from sales: three weeks of the weekly pace, never below 2, only wi
   assert.deepEqual(rows.map((r) => [r.product.code, r.min, r.source]), [["020001", 3, "ventas"], ["020002", 12, "regla"], ["020003", 30, "ventas"]]);
   assert.equal(belowMinimum([p("020001", "BALDE P4", 2)], rules, { now, bySales: false, sales: { "020001": { n: 40, u: 26 } } })[0].min, 12);
 });
+
+test("season: a group that sold 2x more in the coming weeks last year doubles the pace; little history changes nothing", async () => {
+  const { belowMinimum, seasonIndexes, salesMinimum } = await import("./stock-minimums");
+  assert.equal(salesMinimum(26, 6, 0, 3, 2), 6); // 1/week x2 x3 weeks
+  const now = new Date("2026-12-06T12:00:00Z").getTime();
+  const p = (code: string, name: string, stock: number) => ({ code, name, price: 3000, stock, entry_date: "2026-11-01" });
+  // Hogar (02): base 260 units in 26 weeks = 10/week; the 6 coming weeks sold 120 = 20/week -> x2. Juguetería (03): base too small -> x1.
+  const items = [p("020001", "BALDE P4", 1), p("020002", "VASO P2", 1), p("030001", "CARRO P3", 1)];
+  const sales = {
+    "020001": { n: 40, u: 26, f: 120, b: 260 },
+    "020002": { n: 40, u: 26 },
+    "030001": { n: 40, u: 26, f: 50, b: 20 },
+  };
+  const { index, keyOf } = seasonIndexes(items, sales, rules);
+  assert.equal(index.get(keyOf(items[0])), 2);
+  assert.equal(index.get(keyOf(items[2])), 1);
+  const rows = belowMinimum(items, rules, { now, sales });
+  const by = Object.fromEntries(rows.map((r) => [r.product.code, r]));
+  assert.equal(by["020001"].min, 6); // 1/week x2 x3
+  assert.equal(by["030001"].min, 3); // no season
+  assert.equal(by["020001"].desired, 12); // 6 weeks x 1/week x 2
+  assert.equal(belowMinimum(items, rules, { now, sales, seasonal: false }).find((r) => r.product.code === "020001")!.min, 3);
+});

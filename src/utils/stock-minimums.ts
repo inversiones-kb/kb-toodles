@@ -59,13 +59,20 @@ export function resolveMinimum(p: RuleProduct, rules: StockRule[]): { min: numbe
 }
 
 export type MinimumOverride = { exclude?: boolean; min?: number };
-/** Sale lines (`n`), units (`u`) and days out of stock (`o`) of a product over the sales window. */
-export type SalesInfo = { n: number; u: number; o?: number };
+/**
+ * Sale lines (`n`), units (`u`) and days out of stock (`o`) of a product over the sales window, plus
+ * what it sold a year ago: in the 6 weeks ahead (`f`) and in the 26 weeks before that (`b`).
+ */
+export type SalesInfo = { n: number; u: number; o?: number; f?: number; b?: number };
 /** Where a row's minimum came from: the product's own exception, its sales, or its group's rule. */
 export type MinimumSource = "propio" | "ventas" | "regla";
 export type MinimumRow<T> = {
   product: T; min: number; rule: StockRule; ruleIndex: number; missing: number; override?: MinimumOverride;
   source: MinimumSource; ruleMin: number;
+  /** Season factor applied to the pace (1 = none). */
+  season: number;
+  /** Stock to aim for when ordering: `orderWeeks` of the seasonal pace, never below the minimum. */
+  desired: number;
 };
 
 const WEEKS_PER_MONTH = 30.4 / 7;
@@ -83,9 +90,44 @@ export function weeklyPace(units: number, months: number, outDays = 0): number {
   return units / weeks;
 }
 
-/** Minimum from sales: `coverWeeks` of the weekly pace, rounded up, never below 2. */
-export function salesMinimum(units: number, months: number, outDays = 0, coverWeeks = COVER_WEEKS): number {
-  return Math.max(2, Math.ceil(weeklyPace(units, months, outDays) * coverWeeks));
+/** Minimum from sales: `coverWeeks` of the weekly pace (times the season's factor), rounded up, never below 2. */
+export function salesMinimum(units: number, months: number, outDays = 0, coverWeeks = COVER_WEEKS, season = 1): number {
+  return Math.max(2, Math.ceil(weeklyPace(units, months, outDays) * season * coverWeeks));
+}
+
+// Season: how the next 6 weeks sold last year compared with the 26 before them, per group (a single
+// product is too noisy). Groups with little history stay at 1 (no adjustment).
+const SEASON_FWD_WEEKS = 6;
+const SEASON_BASE_WEEKS = 26;
+const SEASON_MIN_BASE_UNITS = 200;
+const SEASON_RANGE = [0.5, 3] as const;
+export const ORDER_WEEKS = 6; // weeks of sales an order should leave on hand ("deseado")
+
+const groupKeyOf = (p: RuleProduct, rules: StockRule[]) => {
+  const m = matchingRules(p, rules)[0];
+  return m ? `${m.rule.department}|${m.rule.label}` : p.code.slice(0, 2);
+};
+
+/** Season factor per group key (see groupKeyOf): above 1 means the coming weeks usually sell more. */
+export function seasonIndexes(products: RuleProduct[], sales: Record<string, SalesInfo> | undefined, rules: StockRule[]) {
+  const sums = new Map<string, { f: number; b: number }>();
+  const keys = new Map<string, string>();
+  for (const p of products) {
+    const s = sales?.[p.code];
+    if (!s || s.f === undefined || s.b === undefined) continue;
+    const key = groupKeyOf(p, rules);
+    keys.set(p.code, key);
+    const acc = sums.get(key) ?? { f: 0, b: 0 };
+    acc.f += s.f;
+    acc.b += s.b;
+    sums.set(key, acc);
+  }
+  const index = new Map<string, number>();
+  for (const [key, { f, b }] of sums) {
+    const raw = b >= SEASON_MIN_BASE_UNITS ? f / SEASON_FWD_WEEKS / (b / SEASON_BASE_WEEKS) : 1;
+    index.set(key, Math.min(SEASON_RANGE[1], Math.max(SEASON_RANGE[0], raw)));
+  }
+  return { index, keyOf: (p: RuleProduct) => keys.get(p.code) ?? groupKeyOf(p, rules) };
 }
 
 type Stocked = RuleProduct & { stock: number; entry_date: string | null };
@@ -102,8 +144,8 @@ type Stocked = RuleProduct & { stock: number; entry_date: string | null };
 export function belowMinimum<T extends Stocked>(
   products: T[],
   rules: StockRule[],
-  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3, bySales = true, coverWeeks = COVER_WEEKS, overrides, showExcluded = false }: {
-    months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, SalesInfo>; minSales?: number; bySales?: boolean; coverWeeks?: number;
+  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3, bySales = true, coverWeeks = COVER_WEEKS, seasonal = true, orderWeeks = ORDER_WEEKS, overrides, showExcluded = false }: {
+    months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, SalesInfo>; minSales?: number; bySales?: boolean; coverWeeks?: number; seasonal?: boolean; orderWeeks?: number;
     /** Exceptions by product code: they win over any rule. Excluded products are hidden unless `showExcluded`. */
     overrides?: Record<string, MinimumOverride>; showExcluded?: boolean;
   } = {},
@@ -112,6 +154,7 @@ export function belowMinimum<T extends Stocked>(
   since.setMonth(since.getMonth() - months);
   const cutoff = since.toISOString().slice(0, 10);
   const out: MinimumRow<T>[] = [];
+  const season = seasonal ? seasonIndexes(products, sales, rules) : null;
   for (const product of products) {
     const override = overrides?.[product.code];
     if (override?.exclude && !showExcluded) continue;
@@ -121,11 +164,14 @@ export function belowMinimum<T extends Stocked>(
     const rule = natural?.rule ?? ({ label: "Por ventas", department: product.code.slice(0, 2), min: 0 } as StockRule);
     let min = rule.min;
     let source: MinimumSource = "regla";
+    const factor = season?.index.get(season.keyOf(product)) ?? 1;
+    const hasPace = !!sold && sold.n >= MIN_SALE_LINES && sold.u > 0;
     if (override?.min !== undefined) [min, source] = [override.min, "propio"];
-    else if (bySales && sold && sold.n >= MIN_SALE_LINES && sold.u > 0) [min, source] = [salesMinimum(sold.u, months, sold.o ?? 0, coverWeeks), "ventas"];
+    else if (bySales && hasPace) [min, source] = [salesMinimum(sold.u, months, sold.o ?? 0, coverWeeks, factor), "ventas"];
     if (!(min > 0) || !(product.stock < min)) continue;
+    const desired = hasPace ? Math.max(min, Math.ceil(weeklyPace(sold.u, months, sold.o ?? 0) * factor * orderWeeks)) : min;
     if (!includeInactive && !(product.entry_date && product.entry_date >= cutoff) && !((sold?.n ?? 0) >= minSales)) continue;
-    out.push({ product, min, rule, ruleIndex: natural?.index ?? 0, missing: min - product.stock, override, source, ruleMin: rule.min });
+    out.push({ product, min, rule, ruleIndex: natural?.index ?? 0, missing: min - product.stock, override, source, ruleMin: rule.min, season: factor, desired });
   }
   return out.sort(
     (a, b) =>

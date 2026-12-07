@@ -79,3 +79,16 @@ bal AS (
 SELECT c AS code, CAST(SUM(IF(b <= 0, DATEDIFF(nd, d), 0)) AS SIGNED) AS out_days FROM bal GROUP BY c`;
 export const OUT_DAYS_SQL = outDaysSql(false);
 export const PRODUCT_OUT_DAYS_SQL = outDaysSql(true);
+
+// What a product sold one year ago: in the 6 weeks starting today's date a year back (`f`) and in the
+// 26 weeks before that (`b`). Their ratio, by group, says how the coming weeks compare with the recent
+// ones (back to school, Christmas...).
+export const SEASON_SQL = `
+SELECT MCL_UPP_PDT_CODIGO AS code,
+  CAST(SUM(IF(MCL_FECHAHORA >= DATE_SUB(CURDATE(), INTERVAL 1 YEAR), MCL_CANTIDAD, 0)) AS DOUBLE) AS f,
+  CAST(SUM(IF(MCL_FECHAHORA < DATE_SUB(CURDATE(), INTERVAL 1 YEAR), MCL_CANTIDAD, 0)) AS DOUBLE) AS b
+FROM ADN_MOVCLI
+WHERE MCL_ACTIVO = 1
+  AND MCL_FECHAHORA >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL 1 YEAR), INTERVAL 182 DAY)
+  AND MCL_FECHAHORA < DATE_ADD(DATE_SUB(CURDATE(), INTERVAL 1 YEAR), INTERVAL 42 DAY)
+GROUP BY MCL_UPP_PDT_CODIGO`;

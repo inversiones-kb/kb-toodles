@@ -22,9 +22,11 @@ type Row = { on: boolean; here: string; there: string };
 
 /** Orders everything the current search/filter shows, after she reviews the list. */
 export default function BulkOrder({
-  isOpen, onClose, branch, items, pairing,
+  isOpen, onClose, branch, items, pairing, suggest,
 }: {
   isOpen: boolean; onClose: () => void; branch: BusinessBranch; items: InventoryProduct[]; pairing: Pairing;
+  /** Units still missing to reach the desired stock, by product code (only the ones that need some). */
+  suggest?: Record<string, number>;
 }) {
   const { other } = pairing;
   const lines = useOrderStore((s) => s.order?.lines);
@@ -53,6 +55,18 @@ export default function BulkOrder({
     setUnit(localStorage.getItem("orderLastUnit") ?? DEFAULT_UNIT);
     setCost("");
   }
+
+  // The suggestion is in single units; the order's unit may hold many (a dozen, a bundle).
+  const perUnit = (code: string) => pairing.memoryOf(branch, code)?.pieces_per_unit ?? (unit.trim() === "doc" ? 12 : 1);
+  const suggested = (code: string) => {
+    const need = suggest?.[code];
+    return need ? Math.ceil(need / perUnit(code)) : null;
+  };
+  const fillSuggested = () =>
+    setRows((r) => r.map((x, i) => {
+      const q = shown[i] ? suggested(shown[i].code) : null;
+      return q ? { ...x, here: String(q), on: true } : x;
+    }));
 
   const patch = (i: number, p: Partial<Row>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const fillAll = (which: "here" | "there", v: string) => {
@@ -122,6 +136,16 @@ export default function BulkOrder({
             <div className="basis-full">
               <UnitChips value={unit} onPick={setUnit} />
             </div>
+            {suggest && (
+              <div className="basis-full flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="flat" color="primary" onPress={fillSuggested}>
+                  Completar hasta el deseado
+                </Button>
+                <span className="text-xs text-soft-light">
+                  Llena la cantidad de {BUSINESS_BRANCH_MAP[branch].title} con lo que falta (en {unit.trim() || "unidades"}); la puedes cambiar fila por fila.
+                </span>
+              </div>
+            )}
           </div>
 
           <ul className="flex flex-col">
@@ -145,6 +169,7 @@ export default function BulkOrder({
                       {p.code} · existencia {p.stock}
                       {twin ? ` · ${BUSINESS_BRANCH_MAP[other].title}: ${twin.stock}` : ""}
                       {already ? ` · ya en el pedido (${already.qty[branch] ?? 0})` : ""}
+                      {suggest?.[p.code] ? ` · faltan ${suggest[p.code]} und para el deseado` : ""}
                     </p>
                   </div>
                   <input

@@ -23,7 +23,13 @@ function lastMonths(now = new Date()) {
 export type StatsTarget = { code: string; name: string; stock: number; price: number };
 
 /** One product's sales (by month), pace, how long its stock lasts, and its latest entries. */
-export default function ProductStats({ branch, product, onClose }: { branch: BusinessBranch; product: StatsTarget | null; onClose: () => void }) {
+export default function ProductStats({
+  branch, product, season = 1, onClose,
+}: {
+  branch: BusinessBranch; product: StatsTarget | null;
+  /** The group's season factor (see seasonIndexes), when the page has it. */
+  season?: number; onClose: () => void;
+}) {
   const [state, setState] = useState<{ code: string; stats?: Stats; error?: string } | null>(null);
   const code = product?.code;
 
@@ -71,7 +77,8 @@ export default function ProductStats({ branch, product, onClose }: { branch: Bus
               </dl>
               {stats.lines6 >= 3 && (
                 <p className="text-xs text-soft-light">
-                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(stats.units6, 6, stats.out_days)}.
+                  Con 3 semanas de cobertura, el mínimo por ventas sería {salesMinimum(stats.units6, 6, stats.out_days, undefined, season)}.
+                  {Math.abs(season - 1) >= 0.1 && ` Temporada: sus semanas próximas suelen vender ×${season.toFixed(1).replace(".", ",")} lo normal.`}
                   {stats.out_days > 0 && ` Estuvo agotado ${stats.out_days} ${stats.out_days === 1 ? "día" : "días"} en 6 meses; ese tiempo no cuenta para el ritmo.`}
                 </p>
               )}
