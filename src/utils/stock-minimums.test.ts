@@ -62,3 +62,14 @@ test("below the minimum, only products a reception note brought in recently", as
   const all = belowMinimum([p("010533", "FOAMI ESCAR CARTA ROJO P1", 0, "2026-05-01")], rules, { now, includeInactive: true });
   assert.equal(all.length, 1);
 });
+
+test("an exception wins over the rules: excluded products leave, own minimums replace the rule's", async () => {
+  const { belowMinimum } = await import("./stock-minimums");
+  const now = new Date("2026-12-06T12:00:00Z").getTime();
+  const p = (code: string, name: string, stock: number) => ({ code, name, price: 3000, stock, entry_date: "2026-11-01" });
+  const items = [p("010001", "PORTA LAPIZ OSO P3", 5), p("010002", "LAPIZ GRAFITO P1", 5), p("010003", "LAPIZ COLOR P2", 40)];
+  const overrides = { "010001": { exclude: true }, "010003": { min: 60 } };
+  const rows = belowMinimum(items, rules, { now, overrides });
+  assert.deepEqual(rows.map((r) => [r.product.code, r.min]), [["010002", 100], ["010003", 60]]);
+  assert.equal(belowMinimum(items, rules, { now, overrides, showExcluded: true }).length, 3);
+});

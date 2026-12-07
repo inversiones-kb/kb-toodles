@@ -58,7 +58,8 @@ export function resolveMinimum(p: RuleProduct, rules: StockRule[]): { min: numbe
   return best ? { min: best.rule.min, rule: best.rule } : null;
 }
 
-export type MinimumRow<T> = { product: T; min: number; rule: StockRule; ruleIndex: number; missing: number };
+export type MinimumOverride = { exclude?: boolean; min?: number };
+export type MinimumRow<T> = { product: T; min: number; rule: StockRule; ruleIndex: number; missing: number; override?: MinimumOverride };
 
 type Stocked = RuleProduct & { stock: number; entry_date: string | null };
 
@@ -72,17 +73,27 @@ type Stocked = RuleProduct & { stock: number; entry_date: string | null };
 export function belowMinimum<T extends Stocked>(
   products: T[],
   rules: StockRule[],
-  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3 }: { months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, number>; minSales?: number } = {},
+  { months = 6, includeInactive = false, now = Date.now(), sales, minSales = 3, overrides, showExcluded = false }: {
+    months?: number; includeInactive?: boolean; now?: number; sales?: Record<string, number>; minSales?: number;
+    /** Exceptions by product code: they win over any rule. Excluded products are hidden unless `showExcluded`. */
+    overrides?: Record<string, MinimumOverride>; showExcluded?: boolean;
+  } = {},
 ): MinimumRow<T>[] {
   const since = new Date(now);
   since.setMonth(since.getMonth() - months);
   const cutoff = since.toISOString().slice(0, 10);
   const out: MinimumRow<T>[] = [];
   for (const product of products) {
-    const best = matchingRules(product, rules)[0];
+    const override = overrides?.[product.code];
+    if (override?.exclude && !showExcluded) continue;
+    const natural = matchingRules(product, rules)[0];
+    // Own minimum: still sorted where the rules would have put the product.
+    const best = override?.min !== undefined
+      ? { rule: { label: "Mínimo propio", department: product.code.slice(0, 2), min: override.min } as StockRule, index: natural?.index ?? 0 }
+      : natural;
     if (!best || !(product.stock < best.rule.min)) continue;
     if (!includeInactive && !(product.entry_date && product.entry_date >= cutoff) && !((sales?.[product.code] ?? 0) >= minSales)) continue;
-    out.push({ product, min: best.rule.min, rule: best.rule, ruleIndex: best.index, missing: best.rule.min - product.stock });
+    out.push({ product, min: best.rule.min, rule: best.rule, ruleIndex: best.index, missing: best.rule.min - product.stock, override });
   }
   return out.sort(
     (a, b) =>

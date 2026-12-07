@@ -4,9 +4,11 @@ import CardTitle from "@/components/home/CardTitle";
 import BulkOrder from "@/components/orders/BulkOrder";
 import OrderBar from "@/components/orders/OrderBar";
 import SearchBox from "@/components/orders/SearchBox";
+import OverrideButton from "@/components/orders/OverrideButton";
 import QtyInput from "@/components/orders/QtyInput";
 import { STOCK_RULES } from "@/data/stockRules";
 import useInventory from "@/hooks/useInventory";
+import useOverrides from "@/hooks/useOverrides";
 import useIsWide from "@/hooks/useIsWide";
 import usePairing from "@/hooks/usePairing";
 import useSales from "@/hooks/useSales";
@@ -36,6 +38,7 @@ export default function MinimumsPage() {
   const { snapshot, isLoading, error, refresh } = useInventory(branch);
   const pairing = usePairing(branch, snapshot?.products);
   const { sales, error: salesError } = useSales(branch);
+  const { overrides, save, remove } = useOverrides(branch);
   const wide = useIsWide();
 
   const [dep, setDep] = useState("");
@@ -45,12 +48,13 @@ export default function MinimumsPage() {
   const [minSales, setMinSales] = useState(3);
   const [onlyOut, setOnlyOut] = useState(false);
   const [inactive, setInactive] = useState(false);
+  const [showExcluded, setShowExcluded] = useState(false);
   const [page, setPage] = useState(1);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const all = useMemo(
-    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales }) : []),
-    [snapshot, rules, inactive, sales, minSales],
+    () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales, overrides, showExcluded }) : []),
+    [snapshot, rules, inactive, sales, minSales, overrides, showExcluded],
   );
   const base = useMemo(() => (onlyOut ? all.filter((r) => r.product.stock <= 0) : all), [all, onlyOut]);
   const depCounts = useMemo(() => {
@@ -140,76 +144,78 @@ export default function MinimumsPage() {
 
         {snapshot && (
           <>
-            <SearchBox onSearch={(v) => pick(() => setSearch(v))} />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-24 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-soft-light">Departamento</span>
-              <Button size="sm" radius="full" variant={dep ? "flat" : "solid"} color={dep ? "default" : "primary"} onPress={() => pick(() => { setDep(""); setGroup(""); })}>
-                Todos {numberFormatter.format(base.length)}
-              </Button>
-              {depCounts.map(([d, n]) => (
-                <Button key={d} size="sm" radius="full" variant={dep === d ? "solid" : "flat"} color={dep === d ? "primary" : "default"} onPress={() => pick(() => { setDep(d); setGroup(""); })}>
-                  {categoryLabel(branch, d).slice(5)} {numberFormatter.format(n)}
-                </Button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-48 flex-1">
+                <SearchBox onSearch={(v) => pick(() => setSearch(v))} />
+              </div>
+              <Select
+                aria-label="Departamento"
+                placeholder="Todos los departamentos"
+                size="sm"
+                className="w-full sm:w-64"
+                selectedKeys={dep ? [dep] : []}
+                onSelectionChange={(keys) => pick(() => { setDep(String(Array.from(keys)[0] ?? "")); setGroup(""); })}
+                items={depCounts.map(([d, n]) => ({ key: d, label: `${categoryLabel(branch, d).slice(5)} (${numberFormatter.format(n)})` }))}
+              >
+                {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+              </Select>
+              {groupCounts.length > 0 && (
+                <Select
+                  aria-label="Grupo"
+                  placeholder="Todos los grupos"
+                  size="sm"
+                  className="w-full sm:w-56"
+                  selectedKeys={group ? [group] : []}
+                  onSelectionChange={(keys) => pick(() => setGroup(String(Array.from(keys)[0] ?? "")))}
+                  items={groupCounts.map(([g, n]) => ({ key: g, label: `${g} (${numberFormatter.format(n)})` }))}
+                >
+                  {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+                </Select>
+              )}
             </div>
-            {groupCounts.length > 0 && (
-              <div className="ml-6 flex flex-wrap items-center gap-1.5 border-l-2 border-secondary/50 pl-3">
-                <span className="w-14 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-soft-light">Grupo</span>
-                <Button size="sm" radius="sm" className="h-6 min-w-0 px-2 text-[11px]" variant={group ? "light" : "flat"} color={group ? "default" : "secondary"} onPress={() => pick(() => setGroup(""))}>
-                  Todos los grupos
-                </Button>
-                {groupCounts.map(([g, n]) => (
-                  <Button key={g} size="sm" radius="sm" className="h-6 min-w-0 px-2 text-[11px]" variant={group === g ? "flat" : "light"} color={group === g ? "secondary" : "default"} onPress={() => pick(() => setGroup(g))}>
-                    {g} {numberFormatter.format(n)}
-                  </Button>
-                ))}
-              </div>
-            )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-4 text-xs text-soft-light">
-                <Checkbox size="sm" isSelected={onlyOut} onValueChange={(v) => pick(() => setOnlyOut(v))}>
-                  Solo agotados
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-soft-light">
+              <Checkbox size="sm" isSelected={onlyOut} onValueChange={(v) => pick(() => setOnlyOut(v))}>
+                Solo agotados
+              </Checkbox>
+              <Checkbox size="sm" isSelected={inactive} onValueChange={(v) => pick(() => setInactive(v))} title={`Sin entrada ni ventas suficientes en ${MONTHS} meses`}>
+                Incluir inactivos
+              </Checkbox>
+              {Object.values(overrides).some((o) => o.exclude) && (
+                <Checkbox size="sm" isSelected={showExcluded} onValueChange={(v) => pick(() => setShowExcluded(v))}>
+                  Ver excluidos ({Object.values(overrides).filter((o) => o.exclude).length})
                 </Checkbox>
-                <Checkbox size="sm" isSelected={inactive} onValueChange={(v) => pick(() => setInactive(v))}>
-                  Incluir sin entrada ni ventas en {MONTHS} meses
-                </Checkbox>
-                <Select
-                  aria-label="Ordenar"
-                  label="Ordenar"
-                  labelPlacement="outside-left"
-                  size="sm"
-                  className="w-52"
-                  classNames={{ label: "text-xs text-soft-light" }}
-                  selectedKeys={[sort]}
-                  disallowEmptySelection
-                  onSelectionChange={(keys) => pick(() => setSort(String(Array.from(keys)[0]) as Sort))}
-                  items={Object.entries(SORTS).map(([key, label]) => ({ key, label }))}
-                >
-                  {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
-                </Select>
-                <Select
-                  aria-label="Activo si vendió"
-                  label="Activo si vendió"
-                  labelPlacement="outside-left"
-                  size="sm"
-                  className="w-56"
-                  classNames={{ label: "text-xs text-soft-light" }}
-                  selectedKeys={[String(minSales)]}
-                  disallowEmptySelection
-                  onSelectionChange={(keys) => pick(() => setMinSales(Number(Array.from(keys)[0])))}
-                  items={SALES_STEPS.map((n) => ({ key: String(n), label: `${n}+ veces` }))}
-                >
-                  {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
-                </Select>
-                <span>
-                  {numberFormatter.format(filtered.length)} productos · datos de las{" "}
-                  {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
-                </span>
-              </div>
+              )}
+              <Select
+                aria-label="Ordenar"
+                size="sm"
+                className="w-40"
+                startContent={<span className="text-xs text-soft-light">Orden:</span>}
+                selectedKeys={[sort]}
+                disallowEmptySelection
+                onSelectionChange={(keys) => pick(() => setSort(String(Array.from(keys)[0]) as Sort))}
+                items={Object.entries(SORTS).map(([key, label]) => ({ key, label }))}
+              >
+                {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+              </Select>
+              <Select
+                aria-label="Activo si vendió"
+                size="sm"
+                className="w-52"
+                startContent={<span className="whitespace-nowrap text-xs text-soft-light">Activo si vendió:</span>}
+                selectedKeys={[String(minSales)]}
+                disallowEmptySelection
+                onSelectionChange={(keys) => pick(() => setMinSales(Number(Array.from(keys)[0])))}
+                items={SALES_STEPS.map((n) => ({ key: String(n), label: `${n}+` }))}
+              >
+                {(o) => <SelectItem key={o.key}>{o.label}</SelectItem>}
+              </Select>
+              <span className="ml-auto max-lg:hidden">
+                {numberFormatter.format(filtered.length)} productos · {new Date(snapshot.at).toLocaleTimeString("es-VE", { hour: "2-digit", minute: "2-digit" })}
+              </span>
               {filtered.length > 0 && (
                 <Button size="sm" variant="flat" color="primary" onPress={() => setBulkOpen(true)}>
-                  Pedir estos {numberFormatter.format(filtered.length)} productos
+                  Pedir estos {numberFormatter.format(filtered.length)}
                 </Button>
               )}
             </div>
@@ -244,7 +250,10 @@ export default function MinimumsPage() {
                         </p>
                         <p className="text-[10px] text-soft-light">de {min}</p>
                       </div>
-                      <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />
+                      <div className="flex items-center gap-1">
+                        <OverrideButton code={p.code} name={p.name} current={overrides[p.code]} onSave={save} onRemove={remove} />
+                        <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />
+                      </div>
                     </div>
                   </li>
                 );
@@ -264,6 +273,7 @@ export default function MinimumsPage() {
                   <th className="px-2 py-2 text-right font-normal">Ventas {MONTHS}m</th>
                   <th className="px-2 py-2 text-right font-normal">{BUSINESS_BRANCH_MAP[pairing.other].title}</th>
                   <th className="px-2 py-2 text-right font-normal">Pedir</th>
+                  <th className="w-10 px-1 py-2" aria-label="Excepción" />
                 </tr>
               </thead>
               <tbody>
@@ -285,8 +295,11 @@ export default function MinimumsPage() {
                       </td>
                       <td className="px-2 py-2 text-right">{sales?.[p.code] ?? (sales ? 0 : "--")}</td>
                       <td className="px-2 py-2 text-right">{twin ? formatStock(twin.stock) : "--"}</td>
-                      <td className="rounded-r-lg px-2 py-2 text-right">
+                      <td className="px-2 py-2 text-right">
                         <QtyInput branch={branch} code={p.code} name={p.name} price={p.price} stock={p.stock} pairing={pairing} />
+                      </td>
+                      <td className="rounded-r-lg px-1 py-2">
+                        <OverrideButton code={p.code} name={p.name} current={overrides[p.code]} onSave={save} onRemove={remove} />
                       </td>
                     </tr>
                   );

@@ -74,3 +74,11 @@ input:-webkit-autofill:active {
   -webkit-background-clip: text !important;
   -webkit-text-fill-color: #f7f7f7 !important;
 }
+
+/* HeroUI's Select, Checkbox and listbox options don't set a pointer cursor themselves. */
+[data-slot="trigger"]:not([data-disabled="true"]),
+[role="option"]:not([data-disabled="true"]),
+[role="combobox"]:not([data-disabled="true"]),
+label[data-slot="base"]:not([data-disabled="true"]) {
+  cursor: pointer;
+}
