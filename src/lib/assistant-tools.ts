@@ -5,6 +5,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
 import { CATALOG_SQL, ENTRIES_SQL, salesRangeSql } from "@/lib/adn-inventory-queries";
 import { moneyTools } from "@/lib/assistant-money";
+import { orderTools } from "@/lib/assistant-orders";
 import { inTransit } from "@/lib/in-transit";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { readSalesCache } from "@/lib/sales-cache";
@@ -20,7 +21,7 @@ import { groupName, suggestGroups } from "@/utils/suggestions";
 import { signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 
-// What the assistant can look up. Read-only on purpose: nothing here writes. Each tool returns a short
+// What the assistant can look up. Nothing here writes (a draft order is only proposed, see assistant-orders.ts). Each tool returns a short
 // answer for the model and pushes a card with the full figures for the screen.
 
 const CARD_ROWS = 60;
@@ -31,16 +32,24 @@ const branchName = (b: BusinessBranch) => BUSINESS_BRANCH_MAP[b].title;
 const sucursal = z.enum(BUSINESS_BRANCHES).optional().describe("Sucursal. Omitir para la que corresponda.");
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-const catalogs = new Map<BusinessBranch, { at: number; products: Promise<InventoryProduct[]> }>();
-/** The branch's live catalog, reused for a few minutes within one server instance. */
-function catalog(branch: BusinessBranch) {
-  const hit = catalogs.get(branch);
+const cache = new Map<string, { at: number; products: Promise<InventoryProduct[]> }>();
+/** Reused for a few minutes within one server instance. */
+function cached(key: string, load: () => Promise<InventoryProduct[]>) {
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 3 * 60_000) return hit.products;
-  const products = Promise.all([adnQuery(branch, CATALOG_SQL), adnQuery(branch, ENTRIES_SQL)]).then(([c, e]) => buildInventory(c, e));
-  catalogs.set(branch, { at: Date.now(), products });
-  products.catch(() => catalogs.delete(branch));
+  const products = load();
+  cache.set(key, { at: Date.now(), products });
+  products.catch(() => cache.delete(key));
   return products;
 }
+/** The branch's live catalog: names, prices, stock. */
+const catalog = (branch: BusinessBranch) => cached(branch, async () => buildInventory(await adnQuery(branch, CATALOG_SQL), []));
+/** Same, with each product's last purchase: much slower, only for the stock tools. */
+const catalogWithEntries = (branch: BusinessBranch) =>
+  cached(`${branch}:entries`, async () => {
+    const [c, e] = await Promise.all([adnQuery(branch, CATALOG_SQL), adnQuery(branch, ENTRIES_SQL)]);
+    return buildInventory(c, e);
+  });
 
 /** Runs `work` for each branch; a store whose server is off is reported, not fatal. */
 async function perBranch<T>(branches: readonly BusinessBranch[], work: (branch: BusinessBranch) => Promise<T>) {
@@ -76,7 +85,7 @@ function inNamed(branch: BusinessBranch, products: InventoryProduct[], named: st
 async function stockPicture(branch: BusinessBranch) {
   if (!adminDb) throw new Error("Firestore unavailable");
   const [products, cache, overridesSnap] = await Promise.all([
-    catalog(branch),
+    catalogWithEntries(branch),
     readSalesCache(branch),
     adminDb.collection("stock_overrides").where("branch", "==", branch).get(),
   ]);
@@ -101,6 +110,7 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
 
   return {
     ...moneyTools(cards),
+    ...orderTools(current, cards, catalog),
 
     cajas: tool({
       description: "No sirve para saber cuánto dinero ha entrado o llevan las cajas (para eso, entradas). Turnos de caja de las dos tiendas: quién la tuvo, horas y si cuadra. Sin fecha trae lo último conciliado (ayer, y hoy si ya hay algo). Los turnos de hoy se concilian en la madrugada siguiente y no se listan.",
@@ -164,14 +174,15 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
     }),
 
     productos: tool({
-      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Sin sucursal consulta las dos.",
-      inputSchema: z.object({ texto: z.string().min(2).max(60), sucursal }),
-      execute: async ({ texto, sucursal: only }) => {
-        const { ok, failed } = await perBranch(both(only), async (b) => matchProducts(await catalog(b), texto));
+      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Siempre trae las dos tiendas, una al lado de la otra; si ella nombró una sola, habla solo de esa.",
+      inputSchema: z.object({ texto: z.string().min(2).max(60) }),
+      execute: async ({ texto }) => {
+        const { ok, failed } = await perBranch(BUSINESS_BRANCHES, async (b) => matchProducts(await catalog(b), texto));
         const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))));
         if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: items.slice(0, CARD_ROWS) });
         return {
-          encontrados: items.length,
+          filas_juntando_las_dos_tiendas: items.length,
+          productos_por_tienda: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.length])),
           existencias_totales: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.reduce((s, p) => s + p.stock, 0)])),
           muestra: items.slice(0, MODEL_ROWS),
           ...note(failed),

@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Poppins } from "next/font/google";
 import { Providers } from "../../providers";
 import CustomNavbar from "@/components/general/Navbar";
-import { Toaster } from "sonner";
 import RoleGuard from "@/components/auth/RoleGuard";
 
 const poppins = Poppins({

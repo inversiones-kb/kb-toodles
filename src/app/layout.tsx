@@ -26,13 +26,19 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <body className="">
         <Providers>
+          {/* "!" because the library's own styles are more specific. Only the icon carries the color. */}
           <Toaster
             position="bottom-right"
-            richColors
-            theme="light"
+            theme="dark"
             toastOptions={{
               classNames: {
-                default: "rounded-2xl",
+                toast: "!font-sans !gap-2.5 !rounded-2xl !border-light/10 !bg-layer-3 !text-light !shadow-xl !shadow-black/40",
+                description: "!text-soft-light",
+                actionButton: "!h-8 !rounded-full !bg-primary !px-3.5 !text-xs !font-medium !text-light",
+                cancelButton: "!h-8 !rounded-full !bg-light/10 !px-3.5 !text-xs !text-light",
+                success: "[&_[data-icon]]:text-success",
+                error: "[&_[data-icon]]:text-error",
+                warning: "[&_[data-icon]]:text-warning",
               },
             }}
           />

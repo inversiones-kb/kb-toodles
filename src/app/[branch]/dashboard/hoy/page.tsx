@@ -11,7 +11,7 @@ import { useNavbarStore } from "@/store/navbarStore";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import { chips, loadAsked, loadChat, type Message, rememberQuestion, saveChat } from "@/utils/chat-storage";
 import { caracasDay } from "@/utils/checkout.utils";
-import type { AssistantEvent } from "@/utils/assistant";
+import { type AssistantEvent, type ProposalState, proposalNote, replacedBy } from "@/utils/assistant";
 import type { TodayItem } from "@/utils/today";
 import LogoImage from "@public/logo.svg";
 import { Button, Textarea } from "@heroui/react";
@@ -27,6 +27,10 @@ const greeting = () => {
   return hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches";
 };
 const today = () => caracasDay(new Date());
+
+/** Records what happened to proposed changes in today's chat. */
+const settle = (messages: Message[], ids: string[], state: ProposalState): Message[] =>
+  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => (c.type === "propuesta" && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
 
 // The answer being written lives here, so it survives going to another screen and back.
 let live: Message | null = null;
@@ -130,7 +134,7 @@ export default function HomeChatPage() {
       const res = await authFetch("/api/assistant", {
         method: "POST",
         // Only the last turns: enough for "¿y en Colón?" without paying for the whole chat.
-        body: JSON.stringify({ branch, messages: next.slice(-7).map((m) => ({ role: m.role, text: m.text.slice(0, 2000) })) }),
+        body: JSON.stringify({ branch, messages: next.slice(-7).map((m) => ({ role: m.role, text: m.text.slice(0, 1400) + proposalNote(m.cards).slice(0, 600) })) }),
       });
       if (!res.ok || !res.body) reply.text = (await res.json().catch(() => null))?.message ?? reply.text;
       else {
@@ -153,7 +157,14 @@ export default function HomeChatPage() {
       reply = { role: "assistant", text: "Error de red. Revisa la conexión.", failed: true };
     }
     live = null;
-    saveChat(localStorage, today(), [...loadChat(localStorage, today()), reply]);
+    const before = loadChat(localStorage, today());
+    const replaced = replacedBy(before.flatMap((m) => m.cards ?? []), reply.cards);
+    saveChat(localStorage, today(), [...settle(before, replaced, { status: "replaced" }), reply]);
+    publish();
+  };
+
+  const onProposal = (id: string, state: ProposalState) => {
+    saveChat(localStorage, today(), settle(loadChat(localStorage, today()), [id], state));
     publish();
   };
 
@@ -221,7 +232,7 @@ export default function HomeChatPage() {
                 {m.text}
               </div>
             ) : (
-              <Answer key={i} message={m} minHeight={i === messages.length - 1 ? room : undefined} />
+              <Answer key={i} message={m} minHeight={i === messages.length - 1 ? room : undefined} onProposal={onProposal} />
             ),
           )}
         </div>
@@ -288,7 +299,7 @@ const Status = ({ label }: { label: string }) => (
 );
 
 /** The same block while it is written and once done, so nothing is swapped under her eyes. */
-function Answer({ message: m, minHeight }: { message: Message; minHeight?: number }) {
+function Answer({ message: m, minHeight, onProposal }: { message: Message; minHeight?: number; onProposal: (id: string, state: ProposalState) => void }) {
   const writing = m.step !== undefined;
   return (
     <div className="flex flex-col gap-3" style={{ minHeight }}>
@@ -308,7 +319,7 @@ function Answer({ message: m, minHeight }: { message: Message; minHeight?: numbe
       </div>
       {m.cards?.map((card, i) => (
         <div key={i} className="fadeIn">
-          <AssistantCard card={card} />
+          <AssistantCard card={card} onProposal={writing ? undefined : onProposal} />
         </div>
       ))}
       {!writing && !m.failed && (

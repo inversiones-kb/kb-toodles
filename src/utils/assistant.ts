@@ -1,5 +1,7 @@
+import { cleanName } from "./orders.utils";
 import type { CashByMethod, Currency, Dollars } from "./cash-methods";
 import type { CashierMismatches } from "./mismatches";
+import type { OrderChange } from "./order-changes";
 import type { BusinessBranch } from "../types/businessBranch.types";
 import type { DayShiftSummary } from "./today";
 
@@ -15,6 +17,20 @@ export type SalesItem = { code: string; name: string; units: PerBranch; total: n
 export type LowItem = { code: string; name: string; stock: number; min: number; weekly: number };
 export type OrderItem = { id: string; ref: string; supplier: string; status: string; lines: number; date: string; differences: number };
 
+export type ProposalRow = {
+  name: string;
+  branch: BusinessBranch;
+  removed?: boolean;
+  qty?: number;
+  unit?: string;
+  pieces?: number | null;
+  cost?: number | null;
+  lastCost?: number;
+  before?: { qty: number; unit: string; cost: number | null };
+};
+/** What became of a proposed change; none while it waits. */
+export type ProposalState = { status: "saved" | "dismissed" | "replaced"; savedId?: string };
+
 export type Card =
   | { type: "cajas"; day: string; shifts: DayShiftSummary[] }
   | { type: "productos"; title: string; total: number; items: ProductItem[] }
@@ -24,15 +40,20 @@ export type Card =
   | { type: "entradas"; from: string; to: string; open: boolean; only?: Currency; openToday: number; leftOpen: number; rows: MoneyRow[] }
   | { type: "descuadres"; from: string; to: string; people: CashierMismatches[] }
   | { type: "gastos"; from: string; to: string; rows: ExpenseRow[]; total: number }
-  | { type: "pedidos"; title: string; orders: OrderItem[] };
+  | { type: "pedidos"; title: string; orders: OrderItem[] }
+  | ({ type: "propuesta"; id: string; orderId: string | null; title: string; supplier?: string; changes: OrderChange[]; rows: ProposalRow[]; total: number } & Partial<ProposalState>);
 
 export const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 const FILLER = new Set(["de", "del", "la", "las", "el", "los", "y", "para"]);
 
-/** The word and its other number: "lapices" also means "lapiz" (and the reverse), "foamis" means "foami". */
+// How the catalog shortens or misspells words people write in full.
+const CATALOG_WORDS: Record<string, string> = { escarchado: "escar", escarchada: "escar", escarchados: "escar", escarchadas: "escar", lectura: "lect", fucsia: "fuscia" };
+
+/** The word and its other forms: "lapices" also means "lapiz" (and the reverse), "foamis" means "foami". */
 export function variants(word: string): string[] {
   const out = [word];
+  if (CATALOG_WORDS[word]) out.push(CATALOG_WORDS[word]);
   if (word.length > 3 && word.endsWith("s")) out.push(word.slice(0, -1));
   if (word.length > 4 && word.endsWith("ces")) out.push(`${word.slice(0, -3)}z`);
   else if (word.length > 4 && /[^aeiou]es$/.test(word)) out.push(word.slice(0, -2));
@@ -40,35 +61,95 @@ export function variants(word: string): string[] {
   return out;
 }
 
-/** Products whose code or name has every word of `text` (singular or plural, no accents). */
-export function matchProducts<T extends { code: string; name: string }>(products: T[], text: string): T[] {
+/**
+ * Products whose code or name has every word of `text` (singular or plural, no accents). If none, a number
+ * is taken as the price: she says "de 1000" and the name says "P1".
+ */
+export function matchProducts<T extends { code: string; name: string; price?: number }>(products: T[], text: string): T[] {
   const words = normalize(text)
+    // Said prices: "mil", "3 mil".
+    .replace(/\b(\d+)\s+mil\b/g, "$1000")
+    .replace(/\bmil\b/g, "1000")
+    // Sizes are written "T-S", "T-28" in the catalog.
+    .replace(/\btallas?\s+(?=(x*[sl]|m|\d)\b)/g, "t-")
     .split(/\s+/)
-    .filter((w) => w && !FILLER.has(w))
-    .map(variants);
+    .filter((w) => w && !FILLER.has(w));
+  const named = (list: T[], wanted: string[]) => {
+    const forms = wanted.map(variants);
+    // A bare number has to be a whole measure in the name ("4", "x10", "125ml", "70x90"), or "4" would
+    // find every product with a 4 somewhere in its code. Only a long one is looked up in the code.
+    const hasNumber = (p: T, n: string) =>
+      (n.length >= 5 && p.code.includes(n)) ||
+      normalize(p.name)
+        .split(/[^a-z0-9.]+/)
+        .some((t) => new RegExp(`^(\\d+x|x)?${n}(x\\d+|[a-z]+)?$`).test(t));
+    return list.filter((p) => {
+      const hay = normalize(`${p.code} ${p.name}`);
+      const tokens = hay.split(/[^a-z0-9]+/);
+      // What she typed matches anywhere; the other forms only a whole word, or "lapices" would find "lapicero".
+      return forms.every(([typed, ...others]) => (/^\d+$/.test(typed) ? hasNumber(p, typed) : hay.includes(typed)) || others.some((f) => tokens.some((t) => t === f || t === `${f}s` || t === `${f}es`)));
+    });
+  };
   if (!words.length) return [];
-  return products.filter((p) => {
-    const hay = normalize(`${p.code} ${p.name}`);
-    const tokens = hay.split(/[^a-z0-9]+/);
-    // What she typed matches anywhere; the other forms only a whole word, or "lapices" would find "lapicero".
-    return words.every(([typed, ...others]) => hay.includes(typed) || others.some((f) => tokens.some((t) => t === f || t === `${f}s` || t === `${f}es`)));
+  const found = named(products, words);
+  if (found.length) return found;
+  const asPrice = (w: string) => (/^\$?(\d{3,}|\d{1,3}(\.\d{3})+)$/.test(w) ? Number(w.replace(/[$.]/g, "")) : null);
+  const price = words.map(asPrice).find((n) => n !== null);
+  const rest = words.filter((w) => asPrice(w) === null && w !== "a" && w !== "pesos");
+  return price && rest.length ? named(products.filter((p) => p.price === price), rest) : [];
+}
+
+// Until both catalogs are cleaned up, the same product is written a bit differently in each store.
+const EXTRA_WORDS = new Set(["imp"]);
+const SPELLINGS: Record<string, string> = { lect: "lectura", fuscia: "fucsia" };
+
+/** The name without what differs between stores: "IMP", the price code, word order, known misspellings. */
+export const pairKey = (name: string) =>
+  normalize(cleanName(name))
+    // "-" stays inside a word: tint "7-3" is not "3-7".
+    .split(/[^a-z0-9.-]+/)
+    .filter((w) => w && !EXTRA_WORDS.has(w))
+    .map((w) => SPELLINGS[w] ?? w)
+    .sort()
+    .join(" ");
+
+type Found = { branch: BusinessBranch; code: string; name: string; stock: number; price: number };
+
+/**
+ * One row per product, with both stores side by side. Paired when the names match (see pairKey) and the
+ * price does; or when there is a single one on each side, so a price that differs shows as such. When in
+ * doubt (two candidates) they stay apart. Only for showing: nothing is written with this.
+ */
+export function mergeByBranch(found: Found[]): ProductItem[] {
+  const groups = new Map<string, Found[]>();
+  for (const p of found) groups.set(pairKey(p.name), [...(groups.get(pairKey(p.name)) ?? []), p]);
+
+  const row = (items: Found[]): ProductItem => ({
+    code: items[0].code,
+    name: items.length > 1 ? items[0].name.replace(/\bIMP\s+/i, "") : items[0].name,
+    stock: Object.fromEntries(items.map((p) => [p.branch, p.stock])),
+    price: Object.fromEntries(items.map((p) => [p.branch, p.price])),
   });
-}
-
-/** One row per product: the two branches share a row only when code AND name agree. */
-export function mergeByBranch(found: { branch: BusinessBranch; code: string; name: string; stock: number; price: number }[]): ProductItem[] {
-  const rows = new Map<string, ProductItem>();
-  for (const p of found) {
-    const key = `${p.code}|${normalize(p.name)}`;
-    const row = rows.get(key) ?? { code: p.code, name: p.name, stock: {}, price: {} };
-    row.stock[p.branch] = p.stock;
-    row.price[p.branch] = p.price;
-    rows.set(key, row);
+  const rows: ProductItem[] = [];
+  for (const [, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    let left = group.filter((p) => p.branch === "la-fria");
+    let right = group.filter((p) => p.branch === "colon");
+    const take = (a: Found, b: Found) => {
+      rows.push(row([a, b]));
+      left = left.filter((p) => p !== a);
+      right = right.filter((p) => p !== b);
+    };
+    for (const a of [...left]) {
+      const samePrice = right.filter((p) => p.price === a.price);
+      if (samePrice.length === 1 && left.filter((p) => p.price === a.price).length === 1) take(a, samePrice[0]);
+    }
+    if (left.length === 1 && right.length === 1) take(left[0], right[0]);
+    rows.push(...[...left, ...right].map((p) => row([p])));
   }
-  return [...rows.values()].sort((a, b) => a.code.localeCompare(b.code));
+  return rows;
 }
 
-const OFFER = /\bsi (me )?(dices|das|indicas|quieres|buscas|necesitas|prefieres)\b|\bd[ií]melo\b|\bdime (cu[aá]l|qu[eé])\b|^¿(quieres|necesitas|te (gustar[ií]a|reviso|muestro))/i;
+const OFFER = /\bsi (me |lo |la )?(dices|das|indicas|quieres|buscas|necesitas|prefieres|nombras|escribes)\b|\bd[ií]melo\b|\bdime (cu[aá]l|qu[eé])\b|^¿(quieres|necesitas|te (gustar[ií]a|reviso|muestro))/i;
 
 /** The model likes to end by offering more; the instruction alone doesn't stop it. */
 export function withoutOffer(text: string): string {
@@ -95,9 +176,33 @@ const STEP_LABELS: Record<string, string> = {
   entradas: "Sumando lo que entró…",
   descuadres: "Comparando los descuadres…",
   gastos: "Revisando los gastos…",
+  como_se_pide: "Viendo cómo se pide…",
+  preparar_pedido: "Preparando el pedido…",
 };
 export const stepLabel = (tool: string) => STEP_LABELS[tool] ?? "Consultando…";
 
 /** Only whole sentences are shown while writing, so an offer never flashes and disappears. */
 export const sentencesSoFar = (text: string) => withoutOffer(text.match(/^[\s\S]*[.!?](?=\s)/)?.[0] ?? "");
 
+
+const proposalsIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "propuesta" ? [c] : []));
+
+/** What the model is told about the changes it proposed earlier: it only sees its own words otherwise. */
+export function proposalNote(cards: Card[] | undefined): string {
+  return proposalsIn(cards)
+    .map((p) => {
+      const state = p.status === "saved" ? "ya guardada" : p.status ? "descartada" : "SIN guardar todavía";
+      const rows = p.rows.map((r) => `${r.name} (${r.branch}): ${r.removed ? "quitar" : `${r.qty} ${r.unit}${r.cost != null ? ` a ${r.cost}` : ""}`}`);
+      return `\n[Nota de la app. Propuesta ${state}, ${p.orderId ? `borrador ${p.title}` : "pedido nuevo"}: ${rows.join("; ")}]`;
+    })
+    .join("");
+}
+
+/** Waiting proposals that the new ones cover entirely, so she can't save both. */
+export function replacedBy(waiting: Card[] | undefined, fresh: Card[] | undefined): string[] {
+  const next = proposalsIn(fresh);
+  const key = (r: ProposalRow) => `${r.branch}|${r.name}`;
+  return proposalsIn(waiting)
+    .filter((old) => !old.status && next.some((n) => n.orderId === old.orderId && old.rows.every((r) => n.rows.some((x) => key(x) === key(r)))))
+    .map((p) => p.id);
+}

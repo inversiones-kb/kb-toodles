@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
-import { ORDERS_COLLECTION as COLLECTION } from "@/lib/orders-db";
+import { newDraft, ORDERS_COLLECTION as COLLECTION } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
 import { PurchaseOrderSummary } from "@/validations/purchase-order.validations";
 
@@ -27,24 +27,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const uid = await adminUidOf(request);
   if (!uid || !adminDb) return unauthorized();
-  const now = new Date().toISOString();
-  const doc = {
-    ref: "",
-    supplier: "",
-    status: "DRAFT",
-    lines: [],
-    branches: [],
-    line_count: 0,
-    product_keys: [],
-    created_at: now,
-    updated_at: now,
-    sent_at: null,
-    received_at: null,
-    rectified_at: null,
-    diff_count: 0,
-    created_by: uid,
-    is_deleted: false,
-  };
+  const doc = newDraft(uid);
   const ref = await adminDb.collection(COLLECTION).add(doc);
   const { is_deleted, created_by, branches, line_count, product_keys, diff_count, ...order } = doc;
   return NextResponse.json({ success: true, order: { id: ref.id, ...order } });

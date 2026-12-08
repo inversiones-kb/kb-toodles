@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
-import { ORDERS_COLLECTION as COLLECTION, rememberOrder } from "@/lib/orders-db";
+import { ORDERS_COLLECTION as COLLECTION, rememberOrder, saveOrder } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
-import { branchesOf, diffCount, productKeys } from "@/utils/orders.utils";
 import { orderBodySchema } from "@/validations/purchase-order.validations";
 
 
@@ -35,21 +34,7 @@ export async function PUT(request: Request, ctx: Ctx) {
   const parsed = orderBodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("Datos del pedido inválidos", 400);
   const body = parsed.data;
-  const now = new Date().toISOString();
-  const arrived = body.status === "RECEIVED" || body.status === "RECTIFIED";
-  await r.ref.update({
-    ...body,
-    received_by: body.received_by ?? "",
-    rectified_by: body.rectified_by ?? "",
-    diff_count: arrived ? diffCount(body.lines) : 0,
-    branches: branchesOf(body.lines),
-    line_count: body.lines.length,
-    product_keys: productKeys(body.lines),
-    updated_at: now,
-    sent_at: body.status === "DRAFT" ? null : (r.data.sent_at ?? now),
-    received_at: arrived ? (r.data.received_at ?? now) : null,
-    rectified_at: body.status === "RECTIFIED" ? (r.data.rectified_at ?? now) : null,
-  });
+  await saveOrder(r.ref, r.data, body);
   // Sending is the moment the order's details become worth remembering. A failure here must not
   // lose the save above: the order is already stored, the memory is only a convenience.
   if (body.status === "SENT" && r.data.status === "DRAFT" && adminDb) {

@@ -44,7 +44,9 @@ async function userFromToken(token: string | undefined): Promise<{ uid: string; 
       issuer: `https://securetoken.google.com/${projectId}`,
     });
     uid = payload.sub;
-  } catch {
+  } catch (error) {
+    // Says whether the token was bad or Google's keys could not be fetched.
+    console.error("Sesión rechazada:", error instanceof Error ? `${error.name}: ${error.message}` : error);
     return null;
   }
   if (!uid) return null;

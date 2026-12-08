@@ -1,6 +1,6 @@
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { type DocumentData, type DocumentReference, FieldValue, type Firestore } from "firebase-admin/firestore";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
-import { supplierKey } from "@/utils/orders.utils";
+import { branchesOf, diffCount, productKeys, supplierKey } from "@/utils/orders.utils";
 import type { OrderBody } from "@/validations/purchase-order.validations";
 
 export const ORDERS_COLLECTION = "purchase_orders";
@@ -42,4 +42,55 @@ export async function rememberOrder(db: Firestore, order: Pick<OrderBody, "suppl
     }
   }
   await batch.commit();
+}
+
+/** An empty draft as it is stored. */
+export function newDraft(uid: string) {
+  const now = new Date().toISOString();
+  return {
+    ref: "",
+    supplier: "",
+    status: "DRAFT" as const,
+    lines: [] as OrderBody["lines"],
+    branches: [],
+    line_count: 0,
+    product_keys: [],
+    created_at: now,
+    updated_at: now,
+    sent_at: null,
+    received_at: null,
+    rectified_at: null,
+    diff_count: 0,
+    created_by: uid,
+    is_deleted: false,
+  };
+}
+
+/** An order with everything derived from it (counts, branches, dates). */
+function orderFields(previous: DocumentData, body: OrderBody) {
+  const now = new Date().toISOString();
+  const arrived = body.status === "RECEIVED" || body.status === "RECTIFIED";
+  return {
+    ...body,
+    received_by: body.received_by ?? "",
+    rectified_by: body.rectified_by ?? "",
+    diff_count: arrived ? diffCount(body.lines) : 0,
+    branches: branchesOf(body.lines),
+    line_count: body.lines.length,
+    product_keys: productKeys(body.lines),
+    updated_at: now,
+    sent_at: body.status === "DRAFT" ? null : (previous.sent_at ?? now),
+    received_at: arrived ? (previous.received_at ?? now) : null,
+    rectified_at: body.status === "RECTIFIED" ? (previous.rectified_at ?? now) : null,
+  };
+}
+
+export async function saveOrder(ref: DocumentReference, previous: DocumentData, body: OrderBody) {
+  await ref.update(orderFields(previous, body));
+}
+
+/** A new order already filled in, in one write: a failure leaves no empty draft behind. */
+export async function createOrder(ref: DocumentReference, uid: string, body: OrderBody) {
+  const draft = newDraft(uid);
+  await ref.set({ ...draft, ...orderFields(draft, body) });
 }

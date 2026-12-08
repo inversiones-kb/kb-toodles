@@ -1,7 +1,8 @@
 "use client";
 
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
-import type { Card } from "@/utils/assistant";
+import type { Card, ProposalState } from "@/utils/assistant";
+import Proposal from "@/components/assistant/Proposal";
 import { METHODS_OF } from "@/utils/cash-methods";
 import { type DayShiftSummary, signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
@@ -62,34 +63,46 @@ const Box = ({ title, aside, children }: { title: React.ReactNode; aside?: React
 
 const Row = ({ children }: { children: React.ReactNode }) => <div className="border-t border-light/[0.06] py-2.5">{children}</div>;
 
-export default function AssistantCard({ card }: { card: Card }) {
+export default function AssistantCard({ card, onProposal }: { card: Card; onProposal?: (id: string, state: ProposalState) => void }) {
+  if (card.type === "propuesta") return <Proposal card={card} onChange={onProposal} />;
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;
 
   if (card.type === "productos") {
+    const stores = BUSINESS_BRANCHES.filter((b) => card.items.some((p) => p.stock[b] !== undefined));
+    const columns = { gridTemplateColumns: `minmax(0,1fr) repeat(${stores.length}, 3.75rem)` };
     return (
       <Box title={card.title} aside={`${card.total} productos`}>
+        <div className="grid gap-2 pb-1 text-right text-xs text-soft-light" style={columns}>
+          <span />
+          {stores.map((b) => (
+            <span key={b}>{BUSINESS_BRANCH_MAP[b].title}</span>
+          ))}
+        </div>
         <Rows
           items={card.items}
           total={card.total}
-          render={(p) => (
-            <Row key={`${p.code}|${p.name}`}>
-              <div className="flex justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm">{p.name}</p>
-                  <p className="text-xs text-soft-light">
-                    {BUSINESS_BRANCHES.filter((b) => p.stock[b] !== undefined).map((b, i) => (
-                      <span key={b}>
-                        {i > 0 && " · "}
-                        {BUSINESS_BRANCH_MAP[b].title} <span className={clsx("font-medium", stockTone(p.stock[b]!))}>{p.stock[b]! <= 0 ? "agotado" : num(p.stock[b]!)}</span>
-                      </span>
-                    ))}
-                  </p>
+          render={(p) => {
+            const prices = [...new Set(BUSINESS_BRANCHES.flatMap((b) => (p.price[b] === undefined ? [] : [p.price[b]!])))];
+            return (
+              <Row key={`${p.code}|${p.name}`}>
+                <div className="grid items-center gap-2" style={columns}>
+                  <div className="min-w-0">
+                    <p className="text-sm">{p.name}</p>
+                    <p className={clsx("text-xs tabular-nums", prices.length > 1 ? "text-warning" : "text-soft-light")}>
+                      {prices.length > 1 ? `Precio distinto: ${stores.map((b) => `${BUSINESS_BRANCH_MAP[b].title} ${cop(p.price[b]!)}`).join(", ")}` : cop(prices[0])}
+                    </p>
+                  </div>
+                  {stores.map((b) => (
+                    <p key={b} className={clsx("text-right text-base font-semibold tabular-nums", p.stock[b] === undefined ? "text-soft-light" : stockTone(p.stock[b]!))}>
+                      {p.stock[b] === undefined ? "—" : p.stock[b]! <= 0 ? <span className="text-xs font-medium">agotado</span> : num(p.stock[b]!)}
+                    </p>
+                  ))}
                 </div>
-                <p className="shrink-0 text-right text-sm tabular-nums">{[...new Set(BUSINESS_BRANCHES.flatMap((b) => (p.price[b] === undefined ? [] : [cop(p.price[b]!)])))].join(" / ")}</p>
-              </div>
-            </Row>
-          )}
+              </Row>
+            );
+          }}
         />
+        {stores.length > 1 && <p className="border-t border-light/[0.06] pt-2 text-xs text-soft-light">Las dos tiendas se unen por nombre y precio parecidos. “—” es que no encontré su pareja.</p>}
       </Box>
     );
   }
