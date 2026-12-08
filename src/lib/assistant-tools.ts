@@ -1,0 +1,324 @@
+import { tool } from "ai";
+import { z } from "zod";
+import { STOCK_RULES } from "@/data/stockRules";
+import { adminDb } from "@/config/firebase-admin";
+import { adnQuery } from "@/lib/adn";
+import { CATALOG_SQL, ENTRIES_SQL, salesRangeSql } from "@/lib/adn-inventory-queries";
+import { moneyTools } from "@/lib/assistant-money";
+import { inTransit } from "@/lib/in-transit";
+import { ORDERS_COLLECTION } from "@/lib/orders-db";
+import { readSalesCache } from "@/lib/sales-cache";
+import { readDayShifts } from "@/lib/today";
+import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
+import type { StockOverride } from "@/types/stockOverride.types";
+import { type Card, matchProducts, mergeByBranch, normalize, type SalesItem, variants } from "@/utils/assistant";
+import { caracasDay } from "@/utils/checkout.utils";
+import { inOrderingSeason } from "@/utils/events";
+import { buildInventory, categoryName, type InventoryProduct } from "@/utils/inventory.utils";
+import { belowMinimum, weeklyPace } from "@/utils/stock-minimums";
+import { groupName, suggestGroups } from "@/utils/suggestions";
+import { signedBs, signedCop } from "@/utils/today";
+import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
+
+// What the assistant can look up. Read-only on purpose: nothing here writes. Each tool returns a short
+// answer for the model and pushes a card with the full figures for the screen.
+
+const CARD_ROWS = 60;
+const MODEL_ROWS = 15;
+const MAX_SALES_CODES = 300;
+
+const branchName = (b: BusinessBranch) => BUSINESS_BRANCH_MAP[b].title;
+const sucursal = z.enum(BUSINESS_BRANCHES).optional().describe("Sucursal. Omitir para la que corresponda.");
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const catalogs = new Map<BusinessBranch, { at: number; products: Promise<InventoryProduct[]> }>();
+/** The branch's live catalog, reused for a few minutes within one server instance. */
+function catalog(branch: BusinessBranch) {
+  const hit = catalogs.get(branch);
+  if (hit && Date.now() - hit.at < 3 * 60_000) return hit.products;
+  const products = Promise.all([adnQuery(branch, CATALOG_SQL), adnQuery(branch, ENTRIES_SQL)]).then(([c, e]) => buildInventory(c, e));
+  catalogs.set(branch, { at: Date.now(), products });
+  products.catch(() => catalogs.delete(branch));
+  return products;
+}
+
+/** Runs `work` for each branch; a store whose server is off is reported, not fatal. */
+async function perBranch<T>(branches: readonly BusinessBranch[], work: (branch: BusinessBranch) => Promise<T>) {
+  const results = await Promise.allSettled(branches.map(work));
+  const ok: { branch: BusinessBranch; value: T }[] = [];
+  const failed: string[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") ok.push({ branch: branches[i], value: r.value });
+    else {
+      console.error("Assistant lookup failed", branches[i], r.reason);
+      failed.push(branchName(branches[i]));
+    }
+  });
+  return { ok, failed };
+}
+const note = (failed: string[]) => (failed.length ? { aviso: `No respondió el servidor de ${failed.join(" y ")}` } : {});
+
+const departmentOf = (branch: BusinessBranch) => (prefix: string) => categoryName(branch, prefix);
+
+/** A product belongs to what she named: by its own name, its group or its department. */
+function inNamed(branch: BusinessBranch, products: InventoryProduct[], named: string) {
+  const byName = new Set(matchProducts(products, named).map((p) => p.code));
+  const wanted = variants(normalize(named.trim()));
+  const rules = STOCK_RULES[branch] ?? [];
+  return (p: InventoryProduct) => {
+    if (byName.has(p.code)) return true;
+    const names = [groupName(p, rules, departmentOf(branch)), categoryName(branch, p.code.slice(0, 2))].map(normalize);
+    return names.some((n) => wanted.some((w) => n.startsWith(w)));
+  };
+}
+
+/** Minimums, sales and orders on the way: what the "Por pedir" page combines. */
+async function stockPicture(branch: BusinessBranch) {
+  if (!adminDb) throw new Error("Firestore unavailable");
+  const [products, cache, overridesSnap] = await Promise.all([
+    catalog(branch),
+    readSalesCache(branch),
+    adminDb.collection("stock_overrides").where("branch", "==", branch).get(),
+  ]);
+  if (!cache) throw new Error("No sales cache yet");
+  const overrides = Object.fromEntries(overridesSnap.docs.map((d) => [d.data().code, d.data() as StockOverride]));
+  const rows = belowMinimum(products, STOCK_RULES[branch] ?? [], { sales: cache.sales, overrides });
+  return { products, rows, sales: cache.sales };
+}
+
+async function readOrders() {
+  if (!adminDb) throw new Error("Firestore unavailable");
+  const snap = await adminDb
+    .collection(ORDERS_COLLECTION)
+    .where("is_deleted", "==", false)
+    .select("ref", "supplier", "status", "line_count", "diff_count", "product_keys", "created_at", "updated_at", "sent_at", "received_at")
+    .get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown> & { id: string; status: OrderStatus; updated_at: string });
+}
+
+export function assistantTools(current: BusinessBranch, cards: Card[]) {
+  const both = (b?: BusinessBranch) => (b ? [b] : BUSINESS_BRANCHES);
+
+  return {
+    ...moneyTools(cards),
+
+    cajas: tool({
+      description: "No sirve para saber cuánto dinero ha entrado o llevan las cajas (para eso, entradas). Turnos de caja de las dos tiendas: quién la tuvo, horas y si cuadra. Sin fecha trae lo último conciliado (ayer, y hoy si ya hay algo). Los turnos de hoy se concilian en la madrugada siguiente y no se listan.",
+      inputSchema: z.object({
+        fecha: day.optional(),
+        incluir_abiertas: z.boolean().optional().describe("Solo si pregunta quién está en caja ahora."),
+      }),
+      execute: async ({ fecha, incluir_abiertas }) => {
+        const days = fecha ? [fecha] : [caracasDay(new Date()), caracasDay(new Date(Date.now() - 864e5))];
+        const result = [];
+        for (const d of days) {
+          const isToday = d === caracasDay(new Date());
+          const shifts = (await readDayShifts(d))
+            // Today's unreconciled registers are only noise; from past days they mean something was left undone.
+            .filter((s) => incluir_abiertas || !isToday || s.status === "CHECKED")
+            .sort((a, b) => a.branch.localeCompare(b.branch) || a.checkout_number - b.checkout_number);
+          if (!shifts.length && !fecha) continue;
+          if (shifts.length) cards.push({ type: "cajas", day: d, shifts });
+          const off = (s: (typeof shifts)[number]) => s.balanced === false || s.bank.length > 0;
+          result.push({
+            fecha: d,
+            // Written out here: the model guesses weekdays wrong.
+            dia: new Date(`${d}T12:00:00Z`).toLocaleDateString("es-VE", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }),
+            resumen: BUSINESS_BRANCHES.map((b) => {
+              const mine = shifts.filter((s) => s.branch === b);
+              const checked = mine.filter((s) => s.status === "CHECKED");
+              // Picked here so the model doesn't have to compare amounts.
+              const cash = checked.filter((s) => s.balanced === false).sort((x, y) => (x.diff ?? 0) - (y.diff ?? 0));
+              const worst = (s: (typeof cash)[number] | undefined) => s && `${s.short}, caja ${s.checkout_number}: ${signedCop(s.diff ?? 0)}`;
+              return {
+                sucursal: branchName(b),
+                turnos: mine.length,
+                abiertas: mine.filter((s) => s.status !== "CHECKED" && !s.closed).length,
+                cerradas_sin_revisar: mine.filter((s) => s.status !== "CHECKED" && s.closed).length,
+                cuadran: checked.filter((s) => !off(s)).length,
+                descuadrados: checked.filter(off).length,
+                mayor_faltante_efectivo: worst(cash.find((s) => (s.diff ?? 0) < 0)),
+                mayor_sobrante_efectivo: worst(cash.findLast((s) => (s.diff ?? 0) > 0)),
+                punto_y_pago_movil: checked.flatMap((s) => s.bank.map((x) => `${s.short}, caja ${s.checkout_number}: ${x.label} ${signedBs(x.diff)}`)),
+              };
+            }),
+            turnos: shifts.map((s) => ({
+              sucursal: branchName(s.branch),
+              caja: s.checkout_number,
+              cajero: s.short,
+              abrio: s.opened,
+              cerro: s.closed,
+              estado:
+                s.status !== "CHECKED"
+                  ? s.closed ? "cerrada, sin revisar todavía" : "abierta"
+                  : off(s) ? "descuadrada" : "cuadra",
+              diferencias: [
+                ...(s.balanced === false ? [`efectivo ${signedCop(s.diff ?? 0)}`] : []),
+                ...s.bank.map((x) => `${x.label} ${signedBs(x.diff)}`),
+              ],
+            })),
+          });
+        }
+        return result;
+      },
+    }),
+
+    productos: tool({
+      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Sin sucursal consulta las dos.",
+      inputSchema: z.object({ texto: z.string().min(2).max(60), sucursal }),
+      execute: async ({ texto, sucursal: only }) => {
+        const { ok, failed } = await perBranch(both(only), async (b) => matchProducts(await catalog(b), texto));
+        const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))));
+        if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: items.slice(0, CARD_ROWS) });
+        return {
+          encontrados: items.length,
+          existencias_totales: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.reduce((s, p) => s + p.stock, 0)])),
+          muestra: items.slice(0, MODEL_ROWS),
+          ...note(failed),
+        };
+      },
+    }),
+
+    ventas: tool({
+      description: "Unidades vendidas de un producto o grupo entre dos fechas (ambas incluidas), por sucursal y por mes.",
+      inputSchema: z.object({ texto: z.string().min(2).max(60), desde: day, hasta: day, sucursal }),
+      execute: async ({ texto, desde, hasta, sucursal: only }) => {
+        const { ok, failed } = await perBranch(both(only), async (b) => {
+          const found = matchProducts(await catalog(b), texto);
+          if (!found.length || found.length > MAX_SALES_CODES) return { found, rows: [] };
+          return { found, rows: await adnQuery(b, salesRangeSql(found.length), [...found.map((p) => p.code), desde, hasta]) };
+        });
+        const broad = ok.find((r) => r.value.found.length > MAX_SALES_CODES);
+        if (broad) return { error: `'${texto}' coincide con ${broad.value.found.length} productos: pide un nombre más específico.` };
+        const items = new Map<string, SalesItem>();
+        const months = new Map<string, number>();
+        const units: Partial<Record<BusinessBranch, number>> = {};
+        for (const { branch, value } of ok) {
+          const names = new Map(value.found.map((p) => [p.code, p.name]));
+          units[branch] = 0;
+          for (const r of value.rows) {
+            const code = String(r.code);
+            const n = Number(r.units);
+            const name = names.get(code) ?? code;
+            const key = `${code}|${normalize(name)}`;
+            const item = items.get(key) ?? { code, name, units: {}, total: 0 };
+            item.units[branch] = (item.units[branch] ?? 0) + n;
+            item.total += n;
+            items.set(key, item);
+            units[branch]! += n;
+            months.set(String(r.month), (months.get(String(r.month)) ?? 0) + n);
+          }
+        }
+        const sorted = [...items.values()].sort((a, b) => b.total - a.total);
+        const byMonth = [...months].sort(([a], [b]) => a.localeCompare(b)).map(([month, u]) => ({ month, units: u }));
+        if (sorted.length) cards.push({ type: "ventas", title: texto, from: desde, to: hasta, units, items: sorted.slice(0, CARD_ROWS), months: byMonth });
+        return {
+          productos_que_coinciden: Math.max(0, ...ok.map((r) => r.value.found.length)),
+          unidades_por_sucursal: Object.fromEntries(ok.map(({ branch }) => [branchName(branch), units[branch]])),
+          por_mes: byMonth,
+          mas_vendidos: sorted.slice(0, MODEL_ROWS),
+          ...note(failed),
+        };
+      },
+    }),
+
+    stock_bajo: tool({
+      description: "Productos de una sucursal que están por debajo de su mínimo, primero los agotados y los que más venden. Se puede limitar a un grupo o departamento (p. ej. 'papeleria').",
+      inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
+      execute: async ({ sucursal: asked, grupo }) => {
+        const branch = asked ?? current;
+        const { products, rows, sales } = await stockPicture(branch);
+        const keep = grupo ? inNamed(branch, products, grupo) : () => true;
+        const items = rows
+          .filter((r) => keep(r.product))
+          .map((r) => ({
+            code: r.product.code,
+            name: r.product.name,
+            stock: r.product.stock,
+            min: r.min,
+            weekly: weeklyPace(sales[r.product.code]?.u ?? 0, 6, sales[r.product.code]?.o ?? 0),
+            value: r.product.price,
+          }))
+          .sort((a, b) => Number(a.stock > 0) - Number(b.stock > 0) || b.weekly * b.value - a.weekly * a.value)
+          .map(({ value: _value, ...item }) => item);
+        const title = grupo ? `Stock bajo · ${grupo}` : "Stock bajo";
+        if (items.length) cards.push({ type: "faltantes", title, branch, total: items.length, items: items.slice(0, CARD_ROWS) });
+        return {
+          sucursal: branchName(branch),
+          total: items.length,
+          agotados: items.filter((i) => i.stock <= 0).length,
+          los_mas_urgentes: items.slice(0, MODEL_ROWS).map((i) => ({ ...i, weekly: Math.round(i.weekly * 10) / 10 })),
+        };
+      },
+    }),
+
+    que_pedir: tool({
+      description: "Sugerencia de qué conviene pedir en una sucursal (y cuántas piezas), descontando lo que ya viene en camino o está en borradores. Se puede limitar a un grupo o departamento.",
+      inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
+      execute: async ({ sucursal: asked, grupo }) => {
+        const branch = asked ?? current;
+        const rules = STOCK_RULES[branch] ?? [];
+        const [{ products, rows, sales }, pending, orders, snooze] = await Promise.all([
+          stockPicture(branch),
+          inTransit(branch).catch(() => null),
+          readOrders(),
+          adminDb!.collection("order_snooze").doc(branch).get(),
+        ]);
+        const inDrafts = orders
+          .filter((o) => o.status === "DRAFT")
+          .flatMap((o) => (o.product_keys as string[] | undefined) ?? [])
+          .filter((k) => k.startsWith(`${branch}:`))
+          .map((k) => k.slice(branch.length + 1));
+        const snoozed = Object.entries((snooze.data()?.items ?? {}) as Record<string, number>)
+          .filter(([, until]) => until > Date.now())
+          .map(([code]) => code);
+        const today = caracasDay(new Date());
+        const group = (p: InventoryProduct) => groupName(p, rules, departmentOf(branch));
+        const keep = grupo ? inNamed(branch, products, grupo) : (p: InventoryProduct) => inOrderingSeason(group(p), today);
+        const { groups } = suggestGroups(rows.filter((r) => keep(r.product)), {
+          sales,
+          pending: pending ?? {},
+          skip: new Set([...snoozed, ...inDrafts]),
+          groupOf: (r) => group(r.product),
+        });
+        const shaped = groups.map((g) => ({
+          name: g.key,
+          total: g.items.length + g.rest.length,
+          items: g.items.map((i) => ({ code: i.product.code, name: i.product.name, stock: i.product.stock, need: i.need })),
+        }));
+        if (shaped.length) cards.push({ type: "pedir", branch, groups: shaped });
+        return {
+          sucursal: branchName(branch),
+          grupos: shaped.map((g) => ({
+            grupo: g.name,
+            productos_por_pedir: g.total,
+            primeros: g.items.slice(0, 5).map((i) => ({ nombre: i.name, quedan: i.stock <= 0 ? "agotado" : i.stock, pedir: i.need })),
+          })),
+          ...(pending === null ? { aviso: "No se pudo revisar lo que ya está pedido: podría repetirse algo." } : {}),
+        };
+      },
+    }),
+
+    pedidos: tool({
+      description: "Pedidos a proveedores. 'abiertos' = borradores, enviados (en camino) y recibidos sin rectificar. 'recientes' incluye los ya rectificados.",
+      inputSchema: z.object({ cuales: z.enum(["abiertos", "borradores", "recientes"]) }),
+      execute: async ({ cuales }) => {
+        const orders = (await readOrders())
+          .filter((o) => (cuales === "borradores" ? o.status === "DRAFT" : cuales === "abiertos" ? o.status !== "RECTIFIED" : true))
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+          .slice(0, 20)
+          .map((o) => ({
+            id: o.id,
+            ref: String(o.ref ?? ""),
+            supplier: String(o.supplier ?? ""),
+            status: o.status,
+            lines: Number(o.line_count ?? 0),
+            date: caracasDay(new Date(String(o.received_at ?? o.sent_at ?? o.updated_at))),
+            differences: Number(o.diff_count ?? 0),
+          }));
+        if (orders.length) cards.push({ type: "pedidos", title: `Pedidos ${cuales}`, orders });
+        return orders.map(({ id: _id, status, ...o }) => ({ ...o, estado: ORDER_STATUS_MAP[status].title }));
+      },
+    }),
+  };
+}

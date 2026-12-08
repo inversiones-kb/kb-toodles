@@ -55,8 +55,8 @@ export default function PushToggle() {
 
   if (state === "hidden") return null;
   return (
-    <Button size="sm" variant="flat" isLoading={state === "busy"} onPress={toggle} startContent={state === "on" ? <IconBellOff size={16} /> : <IconBell size={16} />}>
-      {state === "on" ? "Quitar avisos" : "Activar avisos"}
+    <Button isIconOnly variant="light" radius="full" isLoading={state === "busy"} onPress={toggle} aria-label={state === "on" ? "Quitar avisos" : "Activar avisos"} title={state === "on" ? "Quitar avisos" : "Activar avisos"}>
+      {state === "on" ? <IconBell size={20} className="text-primary" /> : <IconBellOff size={20} />}
     </Button>
   );
 }

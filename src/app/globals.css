@@ -55,6 +55,61 @@ body {
   animation: fadeIn 0.3s ease-in-out forwards;
 }
 
+/* Things arriving in the chat: seen moving, never jumping. */
+.appear {
+  animation: appear 0.45s ease-out both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: bottom;
+  animation: bar 0.6s ease-in-out infinite alternate;
+}
+
+.bars i:nth-child(2) {
+  animation-delay: -0.4s;
+}
+
+.bars i:nth-child(3) {
+  animation-delay: -0.2s;
+}
+
+.bars-waiting i {
+  opacity: 0.6;
+  animation-duration: 1.1s;
+}
+
+@keyframes bar {
+  from {
+    transform: scaleY(0.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appear,
+  .fadeIn,
+  .bars i {
+    animation: none;
+    opacity: 1;
+  }
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

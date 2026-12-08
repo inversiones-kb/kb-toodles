@@ -23,6 +23,8 @@ export type TodayItem = {
 export type DayShiftSummary = {
   id: string;
   cashier: string;
+  /** First name and first last name, for one-line mentions. */
+  short?: string;
   /** "2:25 pm" in Caracas; null while the shift has no such time. */
   opened: string | null;
   closed: string | null;
@@ -83,7 +85,7 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
               ...(s.balanced === false ? [`efectivo ${signedCop(s.diff ?? 0)}`] : []),
               ...s.bank.map((x) => `${x.label.toLowerCase()} ${signedBs(x.diff)}`),
             ];
-            return `Caja ${s.checkout_number} (${s.cashier.split(" ")[0]}): ${what.join(", ")}`;
+            return `Caja ${s.checkout_number} (${s.short ?? s.cashier.split(" ")[0]}): ${what.join(", ")}`;
           })
           .join(" · "),
         href,
@@ -96,7 +98,7 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
         area: "cuadres",
         tone: "warning",
         title: `${title}: ${plural(open.length, "turno de ayer sin revisar", "turnos de ayer sin revisar")}`,
-        detail: open.map((s) => `Caja ${s.checkout_number} (${s.cashier.split(" ")[0]})`).join(" · "),
+        detail: open.map((s) => `Caja ${s.checkout_number} (${s.short ?? s.cashier.split(" ")[0]})`).join(" · "),
         href,
         shifts: open,
       });

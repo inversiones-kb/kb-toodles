@@ -7,13 +7,7 @@ import {
 } from "@/lib/adn-queries";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import type { IngestMoney } from "@/services/ingest.service";
-
-// Row names from ADN's "RESUMEN GENERAL DE CAJA" overview (see
-// agent/master-machine/reports_examples/checkout_report_example.pdf).
-const PUNTO_DE_VENTA = "PUNTO DE VENTA";
-const BANESCO = "BANESCO";
-const BANCO_EFECTIVO_PESOS = "BANCO EFECTIVO PESOS";
-const EFECTIVO_BOLIVARES = "EFECTIVO BOLIVARES";
+import { sumCashRows } from "@/utils/cash-methods";
 
 export interface CashSummary {
   money: IngestMoney;
@@ -41,31 +35,17 @@ export async function buildCashSummary(
     adnQuery(branch, RESUMEN_T2_SQL, bind(RESUMEN_T2_ORDER, v)),
   ]);
 
-  const money: IngestMoney = {
-    cop: { system: 0 },
-    bs: { pos_system: 0, mobile_system: 0, cash_system: 0, cash_cop_rate: 0 },
-  };
   const rows: AdnRow[] = [...t1, ...t2];
-  for (const r of rows) {
-    const monto = Number(r.MONTO);
-    switch (r.NOMBRE) {
-      case PUNTO_DE_VENTA:
-        money.bs.pos_system = monto;
-        break;
-      case BANESCO:
-        money.bs.mobile_system = monto;
-        break;
-      case BANCO_EFECTIVO_PESOS:
-        money.cop.system = monto;
-        // ADN prints MONTOOTRAMONEDA = monto / tasaCOP: that gives COP per Bs.
-        if (monto > 0) {
-          money.bs.cash_cop_rate = Math.round((Number(r.MONTOOTRAMONEDA) / monto) * 1e4) / 1e4;
-        }
-        break;
-      case EFECTIVO_BOLIVARES:
-        money.bs.cash_system = monto;
-        break;
-    }
-  }
+  const total = sumCashRows(rows);
+  const money: IngestMoney = {
+    cop: { system: total.pesos },
+    bs: {
+      pos_system: total.punto,
+      mobile_system: total.pago_movil,
+      cash_system: total.efectivo_bs,
+      // ADN prints MONTOOTRAMONEDA = monto / tasaCOP: that gives COP per Bs.
+      cash_cop_rate: total.pesos > 0 ? Math.round((total.pesos_en_otra_moneda / total.pesos) * 1e4) / 1e4 : 0,
+    },
+  };
   return { money, rowCount: rows.length };
 }

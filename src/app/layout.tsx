@@ -7,7 +7,7 @@ import { AuthProvider } from "./context/AuthProvider";
 
 const poppins = Poppins({
   variable: "--font-poppins",
-  weight: ["100", "200", "300", "500", "600", "700", "800", "900"],
+  weight: ["100", "200", "300", "400", "500", "600", "700", "800", "900"],
   subsets: ["latin"],
   display: "swap",
 });

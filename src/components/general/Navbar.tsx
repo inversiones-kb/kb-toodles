@@ -34,7 +34,7 @@ import {
   IconChevronsRight,
   IconChevronUp,
   IconDashboard,
-  IconSunHigh,
+  IconSparkles,
   IconMenu,
   IconSelector,
 } from "@tabler/icons-react";
@@ -44,6 +44,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useNavbarStore } from "@/store/navbarStore";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { logoutUser } from "@/services/auth.service";
+import { forgetChat } from "@/utils/chat-storage";
 import { toast } from "sonner";
 import BranchLink from "./BranchLink";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
@@ -84,6 +85,7 @@ const Content = () => {
     if (result.success) {
       // 2. Limpiamos la memoria del cliente (Zustand)
       clearAuth();
+      forgetChat(localStorage);
 
       // 3. Expulsamos al usuario a la pantalla de login
       nextRouter.push("/");
@@ -171,9 +173,9 @@ const Content = () => {
             ])}
             href={"/dashboard/hoy"}
           >
-            <IconSunHigh size={32} />
+            <IconSparkles size={32} />
             <span className="w-full text-ellipsis overflow-hidden whitespace-nowrap text-xs">
-              Hoy
+              Asistente
             </span>
           </BranchLink>
           <BranchLink
@@ -241,9 +243,9 @@ const Content = () => {
           ])}
         >
           <li>
-            <Tooltip content="Hoy" placement="right" color="secondary">
+            <Tooltip content="Asistente" placement="right" color="secondary">
               <Button isIconOnly as={BranchLink} href={"/dashboard/hoy"} color="secondary" className="text-soft-light" variant="light">
-                <IconSunHigh />
+                <IconSparkles />
               </Button>
             </Tooltip>
           </li>
@@ -432,13 +434,14 @@ const Content = () => {
 
 const CustomNavbar = () => {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
-  const { isOpen, onOpen, onOpenChange, onClose } = useDisclosure();
+  const { menuOpen: isOpen, setMenuOpen } = useNavbarStore();
   const pathname = usePathname();
   const branchlessPathname = pathname.replace(`/${branch}`, "");
+  const isChat = branchlessPathname === "/dashboard/hoy";
 
   useEffect(() => {
-    onClose();
-  }, [pathname, onClose]);
+    setMenuOpen(false);
+  }, [pathname, setMenuOpen]);
 
   return (
     <>
@@ -446,7 +449,8 @@ const CustomNavbar = () => {
         isDismissable={true}
         isKeyboardDismissDisabled={true}
         isOpen={isOpen}
-        onOpenChange={onOpenChange}
+        onOpenChange={setMenuOpen}
+        placement={isChat ? "left" : "right"}
         backdrop="opaque"
       >
         <DrawerContent className="bg-stone-900 flex flex-col gap-3 p-6">
@@ -463,16 +467,22 @@ const CustomNavbar = () => {
         <Content />
       </nav>
 
-      <nav className="print:hidden max-sm:flex hidden bg-layer-2 p-1.5 rounded-3xl items-center gap-2 justify-between">
+      <nav
+        className={clsx([
+          "print:hidden hidden bg-layer-2 p-1.5 rounded-3xl items-center gap-2 justify-between",
+          // The chat takes the whole phone screen; its header opens the menu.
+          { "max-sm:flex": !isChat },
+        ])}
+      >
         <Button
           as={BranchLink}
           href="/dashboard/hoy"
           isIconOnly
           variant="light"
-          aria-label="Hoy"
+          aria-label="Asistente"
           className={clsx(["flex-1 rounded-[1.2rem] py-6", { "bg-primary/10 text-primary": branchlessPathname === "/dashboard/hoy" }])}
         >
-          <IconSunHigh />
+          <IconSparkles />
         </Button>
         <Button
           as={BranchLink}
@@ -509,7 +519,7 @@ const CustomNavbar = () => {
         ))}
 
         <Button
-          onPress={() => onOpen()}
+          onPress={() => setMenuOpen(true)}
           className={clsx([
             "flex-1 rounded-[1.2rem] py-6",
             { "bg-primary/10 text-primary": isOpen },

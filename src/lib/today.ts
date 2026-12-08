@@ -12,14 +12,15 @@ const hour = (value: unknown) => {
   return date ? date.toLocaleTimeString("en-US", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).toLowerCase() : null;
 };
 
-/** What needs attention today: yesterday's registers of both branches and the orders. Firestore only. */
-export async function buildToday(branch: BusinessBranch) {
+/** The registers opened on one Caracas day (YYYY-MM-DD) in both branches. */
+export const readDayShifts = (day: string) => readShifts(day, day);
+
+/** Same, for a range of days (both included). */
+export async function readShifts(from: string, to: string): Promise<DayShiftSummary[]> {
   const db = adminDb;
   if (!db) throw new Error("Firestore unavailable");
-  const now = Date.now();
-  const yesterday = caracasDay(new Date(now - 864e5));
-  const start = new Date(`${yesterday}T00:00:00-04:00`);
-  const end = new Date(`${yesterday}T23:59:59.999-04:00`);
+  const start = new Date(`${from}T00:00:00-04:00`);
+  const end = new Date(`${to}T23:59:59.999-04:00`);
 
   const perBranch = await Promise.all(
     BUSINESS_BRANCHES.map(async (b) => {
@@ -40,12 +41,14 @@ export async function buildToday(branch: BusinessBranch) {
           branch: b,
           checkout_number: balance.checkout_number,
           cashier: [name, last_name].filter(Boolean).join(" ") || "sin cajero",
+          short: [name, last_name].map((part) => part?.trim().split(" ")[0]).filter(Boolean).join(" ") || "sin cajero",
           status: balance.status,
           opened: hour(balance.open_at),
           closed: hour(balance.closed_at),
           counted: result?.totalCop ?? null,
           system: result ? result.totalCop - result.diff : null,
-          bs_cop: (balance.money.bs.cash_system ?? 0) * (balance.money.bs.cash_cop_rate ?? 0),
+          // A shift still open has no money yet.
+          bs_cop: (balance.money?.bs?.cash_system ?? 0) * (balance.money?.bs?.cash_cop_rate ?? 0),
           bank: result ? computeBankDiffs(balance) : [],
           diff: result?.diff ?? null,
           balanced: result?.isBalanced ?? null,
@@ -53,6 +56,16 @@ export async function buildToday(branch: BusinessBranch) {
       });
     }),
   );
+  return perBranch.flat();
+}
+
+/** What needs attention today: yesterday's registers of both branches and the orders. Firestore only. */
+export async function buildToday(branch: BusinessBranch) {
+  const db = adminDb;
+  if (!db) throw new Error("Firestore unavailable");
+  const now = Date.now();
+  const yesterday = caracasDay(new Date(now - 864e5));
+  const shifts = await readDayShifts(yesterday);
 
   const orders = await db
     .collection(ORDERS_COLLECTION)
@@ -61,7 +74,7 @@ export async function buildToday(branch: BusinessBranch) {
     .get();
 
   const items = todayItems(
-    perBranch.flat(),
+    shifts,
     orders.docs.map((d) => ({ id: d.id, ...d.data() }) as OrderSummaryForToday),
     branch,
     now,

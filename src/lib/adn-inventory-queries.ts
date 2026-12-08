@@ -119,3 +119,11 @@ INNER JOIN ADN_DOCPRO d ON d.DPV_NUMERO = m.MPR_DPV_NUMERO AND d.DPV_TDT_CODIGO 
 WHERE m.MPR_UPP_PDT_CODIGO IN (${Array(count).fill("?").join(",")}) AND m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0
   AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D' AND d.DPV_FECHA >= ?
 GROUP BY code, date`;
+
+// Units per product and month between two dates, both included (params: the codes, from, to).
+export const salesRangeSql = (count: number) => `
+SELECT MCL_UPP_PDT_CODIGO AS code, DATE_FORMAT(MCL_FECHAHORA, '%Y-%m') AS month, CAST(SUM(MCL_CANTIDAD) AS DOUBLE) AS units
+FROM ADN_MOVCLI
+WHERE MCL_UPP_PDT_CODIGO IN (${Array(count).fill("?").join(",")}) AND MCL_ACTIVO = 1
+  AND MCL_FECHAHORA >= ? AND MCL_FECHAHORA < DATE_ADD(?, INTERVAL 1 DAY)
+GROUP BY code, month`;

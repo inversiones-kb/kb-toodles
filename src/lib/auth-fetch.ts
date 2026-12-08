@@ -8,7 +8,7 @@ export async function authFetch(url: string, init: RequestInit = {}) {
     headers: {
       ...init.headers,
       authorization: `Bearer ${token}`,
-      ...(init.body ? { "content-type": "application/json" } : {}),
+      ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}),
     },
   });
 }

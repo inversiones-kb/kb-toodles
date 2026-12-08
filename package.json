@@ -2,6 +2,9 @@
   "name": "kb-toodles",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
@@ -9,10 +12,13 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/openai": "^4.0.130",
     "@heroui/react": "^2.8.5",
     "@hookform/resolvers": "^3.10.0",
     "@tabler/icons-react": "^3.29.0",
     "@tailwindcss/postcss": "^4.1.17",
+    "ai": "^7.1.1",
     "clsx": "^2.1.1",
     "firebase": "^11.2.0",
     "firebase-admin": "^14.1.0",
