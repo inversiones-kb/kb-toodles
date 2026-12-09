@@ -68,11 +68,11 @@ const LoginForm = ({ users }: Props) => {
   return (
     <section
       className={clsx([
-        "w-full transition-[max-width] duration-500 p-8 rounded-3xl overflow-y-auto h-fit bg-layer-2 flex justify-center max-h-[90%]",
+        "w-full transition-[max-width] duration-500 px-8 pt-8 rounded-3xl overflow-y-auto h-fit bg-layer-2 max-h-[90%]",
         email ? "max-w-md" : "max-w-3xl",
       ])}
     >
-      <Form onSubmit={handleSubmit(onSubmit)} className="w-full">
+      <Form onSubmit={handleSubmit(onSubmit)} className="w-full pb-8">
         <h2 className="text-2xl text-center w-full font-semibold mb-4">
           {email ? (
             <>
