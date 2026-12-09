@@ -121,6 +121,9 @@ resync logic — deleting or editing either must keep `register_balances`' deriv
 `GET /api/reports/daily-conciliation` (the Telegram `/cuadre` command's data source), and nowhere
 else; don't reimplement it inline.
 
+## Browser access rules (Firestore)
+`firestore.rules` is the rule set for what the browser may touch directly (the server, via the Admin SDK, ignores them): a cashier reads and edits only their own open shift and its expenses and mobile payments, only an admin reads users, employees, providers and notes, and server-only collections (orders, sales history, assistant usage, push subscriptions) are closed. The login screen's user list comes from `GET /api/login-users`, not from Firestore. Storage is off (it needs the Blaze plan), so there are no Storage rules. Publish them by hand in the Firebase console (not from this repo). Test any change first with `scripts/rules-test.ts` against the local emulators.
+
 ## Env vars
 | Var | Where | Used by |
 |---|---|---|

@@ -1,21 +1,11 @@
 "use client";
 
-import { useCollectionQuery } from "@/hooks/useCollectionQuery";
-import { User } from "@/validations/user.validations";
-import { where } from "firebase/firestore";
+import { useLoginUsers } from "@/hooks/useLoginUsers";
 import LoginForm from "@/components/auth/LoginForm";
 import { Spinner } from "@heroui/react";
 
 export default function LoginPage() {
-  const { data: users, isLoading: usersIsLoading } = useCollectionQuery<User>(
-    "users",
-    [
-      where("is_active", "==", true),
-      where("is_deleted", "==", false),
-      /* where("employee_id", "!=", null), */
-    ],
-    [],
-  );
+  const { users, isLoading: usersIsLoading } = useLoginUsers();
 
   return (
     <main className="h-dvh max-h-full bg-background flex justify-center items-center px-8">

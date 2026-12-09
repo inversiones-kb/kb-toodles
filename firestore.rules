@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// Browser access to Firestore. The server (Admin SDK) ignores these rules, so everything only the
+// server touches (orders, sales history, assistant usage, push subscriptions, ...) has no rule here
+// and stays closed to browsers. Whatever is not listed below is denied.
+//
+// Roles live in users/{uid}.role (the document id is the Firebase Auth uid).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isAdmin() {
+      return signedIn() && me().role == 'ADMIN' && me().is_active == true && me().is_deleted == false;
+    }
+    function isCashier() {
+      return signedIn() && me().role == 'CASHIER' && me().is_active == true && me().is_deleted == false;
+    }
+    function shiftOf(id) {
+      return get(/databases/$(database)/documents/register_balances/$(id)).data;
+    }
+    // A shift of the signed-in cashier that is still open: the only one they may add to or edit.
+    function ownOpenShift(id) {
+      return isCashier() && shiftOf(id).user_id == request.auth.uid && shiftOf(id).status == 'OPEN';
+    }
+
+    // Each person reads only their own user; only an admin lists or changes users (nobody edits their own
+    // role). The names on the login screen come from the server, not from here.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // A cashier reads only the employee linked to their own user.
+    match /employees/{id} {
+      allow read: if isAdmin() || (isCashier() && me().employee_id == id);
+      allow write: if isAdmin();
+    }
+
+    match /providers/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /notes/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // Shifts: a cashier opens, edits and closes only their own, and only while it is OPEN (so after
+    // closing they cannot touch it; ADN's figures and the review are written by the server and the admin).
+    match /register_balances/{id} {
+      allow read: if isAdmin() || (isCashier() && resource.data.user_id == request.auth.uid);
+      allow create: if isAdmin()
+        || (isCashier() && request.resource.data.user_id == request.auth.uid && request.resource.data.status == 'OPEN');
+      allow update: if isAdmin()
+        || (isCashier()
+            && resource.data.user_id == request.auth.uid
+            && resource.data.status == 'OPEN'
+            && request.resource.data.user_id == request.auth.uid
+            && request.resource.data.status in ['OPEN', 'PENDING']);
+      // Only an admin deletes for good; a cashier never does.
+      allow delete: if isAdmin();
+    }
+
+    // Expenses and mobile payments hang from a shift (shift_id).
+    match /expenses/{id} {
+      allow read: if isAdmin() || (isCashier() && shiftOf(resource.data.shift_id).user_id == request.auth.uid);
+      allow create: if isAdmin()
+        || (ownOpenShift(request.resource.data.shift_id) && request.resource.data.user_id == request.auth.uid);
+      allow update: if isAdmin()
+        || (ownOpenShift(resource.data.shift_id) && request.resource.data.shift_id == resource.data.shift_id);
+      allow delete: if isAdmin();
+    }
+    match /mobile_payments/{id} {
+      allow read: if isAdmin() || (isCashier() && shiftOf(resource.data.shift_id).user_id == request.auth.uid);
+      allow create: if isAdmin()
+        || (ownOpenShift(request.resource.data.shift_id) && request.resource.data.user_id == request.auth.uid);
+      allow update: if isAdmin()
+        || (ownOpenShift(resource.data.shift_id) && request.resource.data.shift_id == resource.data.shift_id);
+      allow delete: if isAdmin();
+    }
+  }
+}
