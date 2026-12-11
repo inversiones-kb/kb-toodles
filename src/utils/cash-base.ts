@@ -1,7 +1,7 @@
-// Pesos every register keeps overnight for the next day, in small bills and coins.
+// Pesos every register keeps overnight for the next day, in bills and coins.
 export const BASE_COP = 500_000;
-export const BASE_BILLS = [2000, 5000, 10000, 20000] as const;
-export const EMPTY_BASE = { b2000: 0, b5000: 0, b10000: 0, b20000: 0, coins: 0 };
+export const BASE_BILLS = [2000, 5000, 10000, 20000, 50000] as const;
+export const EMPTY_BASE = { b2000: 0, b5000: 0, b10000: 0, b20000: 0, b50000: 0, coins: 0 };
 
 const pesos = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 
