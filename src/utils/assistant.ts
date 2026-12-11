@@ -106,6 +106,8 @@ const SPELLINGS: Record<string, string> = { lect: "lectura", fuscia: "fucsia" };
 /** The name without what differs between stores: "IMP", the price code, word order, known misspellings. */
 export const pairKey = (name: string) =>
   normalize(cleanName(name))
+    // "50 MT" and "50MT" are the same measure.
+    .replace(/(\d)\s+(mts?|cm|mm|gr|kg|ml|lts?)\b/g, "$1$2")
     // "-" stays inside a word: tint "7-3" is not "3-7".
     .split(/[^a-z0-9.-]+/)
     .filter((w) => w && !EXTRA_WORDS.has(w))

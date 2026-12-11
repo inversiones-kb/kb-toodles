@@ -1,18 +1,95 @@
-// Runs the owner's usual questions against one or more models and prints answer, tools, tokens and time.
-//   npx tsx --env-file=.env.local scripts/assistant-eval.ts anthropic:claude-haiku-5-5 openai:gpt-6-luna
+// Runs fixed scenarios (single questions, follow-ups, order drafts) against one or more models and checks each
+// answer against the data it came from: the figures in the text must be the ones on the card, a precise search
+// must not bring in other products, an order draft must be a card and say what it holds. Prints one line per
+// scenario and a summary per model (answers right, time, tokens). Use it before changing the prompt, the tools
+// or the model: it reads the real catalogs and sales, so it needs the same .env.local as the app.
+//   npx tsx --env-file=.env.local scripts/assistant-eval.ts [provider:model ...] [--verbose]
 // With --tools it skips the model and only calls each tool once, to check the data without an API key.
 import { askAssistant, DEFAULT_MODEL } from "../src/lib/assistant";
 import { assistantTools } from "../src/lib/assistant-tools";
 import type { Card } from "../src/utils/assistant";
 
-const QUESTIONS = [
-  "¿Cómo van las cajas?",
-  "¿Cuánto queda de foamis?",
-  "¿Cuánto se vendió de lápices en noviembre?",
-  "¿Qué precio tiene el lapicero pointer?",
-  "¿Qué productos tienen stock bajo?",
-  "¿Qué pedidos están en borrador o pendientes?",
-  "¿Qué conviene pedir de papelería?",
+type Result = { text: string; cards: Card[]; tools: string[] };
+const sum = (items: { stock: Record<string, number> }[], branch: string) => items.reduce((n, i) => n + (i.stock[branch] ?? 0), 0);
+// "1.066" in a text is 1066: drop the thousands dots before looking for a number.
+const says = (text: string, n: number) => new RegExp(`(?<![\\d.,])${Math.round(n)}(?![\\d])`).test(text.replace(/(\d)\.(?=\d{3}\b)/g, "$1"));
+const card = <T extends Card["type"]>(r: Result, type: T) => r.cards.find((c) => c.type === type) as Extract<Card, { type: T }> | undefined;
+
+type Scenario = { name: string; say: string[]; check: (r: Result) => string[] };
+const SCENARIOS: Scenario[] = [
+  {
+    name: "cajas: montos de hoy y cuadre de ayer, de las dos tiendas",
+    say: ["¿Cómo van las cajas?"],
+    check: (r) => [
+      ...(r.tools.includes("cajas") && r.tools.includes("entradas") ? [] : ["debía consultar cajas y entradas"]),
+      ...(/La Fría/.test(r.text) && /Colón/.test(r.text) ? [] : ["no habla de las dos tiendas"]),
+    ],
+  },
+  {
+    name: "foami carta p500: el total por tienda es el de la tarjeta",
+    say: ["cuanto hay de foami carta p500"],
+    check: (r) => {
+      const c = card(r, "productos");
+      if (!c) return ["sin tarjeta de productos"];
+      return ["la-fria", "colon"].filter((b) => !says(r.text, sum(c.items, b))).map((b) => `falta el total de ${b} (${sum(c.items, b)})`);
+    },
+  },
+  {
+    name: "seguimiento: 'foami escar 4 carta' no trae otros productos",
+    say: ["cuantos foami escarchado de 1000 pesos tengo", "y del foami escar 4 carta?"],
+    check: (r) => {
+      const c = card(r, "productos");
+      if (!c) return ["sin tarjeta de productos"];
+      const stray = c.items.filter((i) => !/ 4 CARTA /.test(` ${i.name} `));
+      return [...(stray.length ? [`${stray.length} productos que no son 4 carta`] : []), ...(says(r.text, sum(c.items, "la-fria")) ? [] : ["falta el total de La Fría"])];
+    },
+  },
+  {
+    name: "ventas de lápices en noviembre: unidades por tienda",
+    say: ["¿Cuánto se vendió de lápices en noviembre?"],
+    check: (r) => {
+      const c = card(r, "ventas");
+      if (!c) return ["sin tarjeta de ventas"];
+      return Object.entries(c.units).filter(([, n]) => !says(r.text, n as number)).map(([b, n]) => `falta ${b}: ${n}`);
+    },
+  },
+  {
+    name: "dólares desde la semana pasada: solo dólares, con tarjeta",
+    say: ["cuántos dólares entraron desde la semana pasada hasta hoy"],
+    check: (r) => [...(card(r, "entradas") ? [] : ["sin tarjeta de entradas"]), ...(/d[oó]lar|USD/i.test(r.text) ? [] : ["no habla de dólares"])],
+  },
+  {
+    name: "precio del lapicero pointer",
+    say: ["¿Qué precio tiene el lapicero pointer?"],
+    check: (r) => [...(card(r, "productos") ? [] : ["sin tarjeta de productos"]), ...(/\$\s?\d/.test(r.text) ? [] : ["no da ningún precio"])],
+  },
+  {
+    name: "cuánto pedir de boxer para dos meses: en piezas",
+    say: ["para tener stock suficiente para dos meses de boxer ck algodon talla s, cuántos tendría que pedir?"],
+    check: (r) => [...(/piezas/i.test(r.text) ? [] : ["no dice piezas"]), ...(r.cards.some((c) => c.type === "propuesta") ? ["no debía crear un borrador sin que se lo pidan"] : [])],
+  },
+  {
+    name: "borrador: 15 docenas a 45000 (propone, no guarda)",
+    say: ["crea un borrador de pedido de 15 docenas de boxer ck algodon talla s a 45000 pesos"],
+    check: (r) => {
+      const c = card(r, "propuesta");
+      if (!c) return ["sin tarjeta de propuesta"];
+      return [...(/docena/i.test(r.text) ? [] : ["no dice docenas"]), ...(c.total === 675000 ? [] : [`total ${c.total}, esperado 675000`]), ...(/guard(ado|é)/i.test(r.text) && !/para guardarlo|guárdalo|guardar/i.test(r.text) ? ["dice que ya guardó"] : [])];
+    },
+  },
+  {
+    name: "cambio sobre lo propuesto: 'mejor 15 docenas'",
+    say: ["crea un borrador de 20 docenas de boxer ck algodon talla s a 45000 pesos", "mejor 15 docenas"],
+    check: (r) => {
+      const c = card(r, "propuesta");
+      return !c ? ["sin tarjeta de propuesta"] : c.total === 675000 ? [] : [`total ${c.total}, esperado 675000`];
+    },
+  },
+  {
+    name: "pedidos en borrador",
+    say: ["¿Qué pedidos están en borrador o pendientes?"],
+    check: (r) => (r.tools.includes("pedidos") ? [] : ["no consultó pedidos"]),
+  },
 ];
 
 const TOOL_CALLS: Record<string, object> = {
@@ -38,17 +115,36 @@ async function main() {
     if (file) (await import("node:fs")).writeFileSync(file, JSON.stringify(cards));
     return;
   }
-  for (const spec of args.length ? args : [DEFAULT_MODEL]) {
+  const verbose = args.includes("--verbose");
+  for (const spec of args.filter((a) => !a.startsWith("--")).length ? args.filter((a) => !a.startsWith("--")) : [DEFAULT_MODEL]) {
     console.log(`\n# ${spec}`);
-    for (const question of QUESTIONS) {
+    let clean = 0;
+    const times: number[] = [];
+    let tokens = 0;
+    for (const scenario of SCENARIOS) {
       const started = Date.now();
+      const turns: { role: "user" | "assistant"; text: string }[] = [];
+      let last: Awaited<ReturnType<typeof askAssistant>> | null = null;
+      let problems: string[];
       try {
-        const a = await askAssistant("la-fria", [{ role: "user", text: question }], spec);
-        console.log(`\n> ${question}\n${a.text}\n[${a.tools.join(" ")}] ${a.usage.inputTokens}/${a.usage.outputTokens} tokens, ${Date.now() - started} ms`);
+        for (const say of scenario.say) {
+          turns.push({ role: "user", text: say });
+          last = await askAssistant("la-fria", turns, spec);
+          turns.push({ role: "assistant", text: last.text });
+          tokens += (last.usage.inputTokens ?? 0) + (last.usage.outputTokens ?? 0);
+        }
+        problems = scenario.check({ text: last!.text, cards: last!.cards, tools: last!.tools.map((t) => t.split("(")[0]) });
       } catch (error) {
-        console.log(`\n> ${question}\nERROR ${error instanceof Error ? error.message.slice(0, 300) : error}`);
+        problems = [`ERROR ${error instanceof Error ? error.message.slice(0, 200) : error}`];
       }
+      const ms = Date.now() - started;
+      times.push(ms);
+      if (!problems.length) clean++;
+      console.log(`${problems.length ? "FALLA" : "ok   "} ${(ms / 1000).toFixed(1).padStart(5)} s  ${scenario.name}${problems.length ? `\n         - ${problems.join("\n         - ")}` : ""}`);
+      if (verbose && last) console.log(`         ${last.text.replace(/\n+/g, " ").slice(0, 400)}`);
     }
+    times.sort((a, b) => a - b);
+    console.log(`=> ${clean}/${SCENARIOS.length} sin problemas, mediana ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} s, ${tokens} tokens`);
   }
 }
 

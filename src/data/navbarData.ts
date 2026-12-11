@@ -65,6 +65,11 @@ export const NAVBAR_DATA: NavbarSection[] = [
         href: "/dashboard/minimos",
         Icon: IconAlertTriangle,
       },
+      {
+        name: "Relaciones",
+        href: "/dashboard/relaciones",
+        Icon: IconListCheck,
+      },
     ],
     mobile: true,
   },

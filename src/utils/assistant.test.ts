@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchProducts, mergeByBranch, sentencesSoFar, withoutOffer } from "./assistant";
+import { matchProducts, mergeByBranch, pairKey, sentencesSoFar, withoutOffer } from "./assistant";
 
 const products = ["LAPIZ MONGOL HB", "LAPICERO POINTER AZUL", "FOAMI ESCARCHADO ROJO", "CAJA DE COLORES X12", "COLOR JUMBO"].map((name, i) => ({
   code: String(100000 + i),
@@ -91,4 +91,8 @@ test("a bare number is a measure in the name, not a digit of the code", () => {
   assert.deepEqual(codes("foami 90"), ["010945"]);
   assert.deepEqual(codes("foami 10 125"), ["010002"]);
   assert.deepEqual(codes("010944"), ["010944"]);
+});
+
+test("pairKey: '50 MT' and '50MT' are the same measure", () => {
+  assert.equal(pairKey("CINTA 50 MT P3"), pairKey("CINTA 50MT P3.5"));
 });
