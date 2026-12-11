@@ -132,6 +132,26 @@ function repeatedShortages(history: RegisterBalance[]): string[] {
     );
 }
 
+// Clean-shift rate of the last 7 days against the week before the new close screen
+// (3-10 Dec 2026, measured on the shifts as the cashiers left them).
+export const CLEAN_SINCE = "2026-12-11";
+const CLEAN_BEFORE: Record<string, number> = { "la-fria": 44, colon: 71 };
+
+function cleanRate(history: RegisterBalance[]): string[] {
+  const measured = history.filter((b) => {
+    if (!b.first_check || b.is_deleted || b.is_adjustment) return false;
+    const opened =
+      b.open_at instanceof Date ? b.open_at : (b.open_at as unknown as { toDate: () => Date }).toDate();
+    return caracasDay(opened) >= CLEAN_SINCE;
+  });
+  if (!measured.length) return [];
+  const clean = measured.filter((b) => b.first_check!.clean).length;
+  const rate = Math.round((clean / measured.length) * 100);
+  const before = CLEAN_BEFORE[measured[0].branch];
+  const trend = before === undefined ? "" : ` · antes ${before}% ${rate > before ? "▲" : rate < before ? "▼" : "="}`;
+  return [`📊 Turnos limpios, 7 días: ${rate}% (${clean} de ${measured.length})${trend}`];
+}
+
 export function buildDayReport(
   branchTitle: string,
   date: string,
@@ -213,5 +233,6 @@ export function buildDayReport(
     ...review.map((t) => `🟡 ${t}`),
     ...(minor ? [`⚪ ${minor} diferencia(s) menor(es)`] : []),
     ...(!urgent.length && !review.length && !minor ? ["✅ Todo en orden"] : []),
+    ...cleanRate(history),
   ].join("\n");
 }

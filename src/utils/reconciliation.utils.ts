@@ -29,6 +29,10 @@ export function computeRegisterBalanceDiff(balance: RegisterBalance) {
   };
 }
 
+/** Nothing to correct: cash within the grace interval, and punto and pago móvil match ADN. */
+export const isCleanShift = (balance: RegisterBalance) =>
+  computeRegisterBalanceDiff(balance).isBalanced && !computeBankDiffs(balance).length;
+
 export type BankDiff = { label: "Punto" | "Pago móvil"; own: number; adn: number; diff: number };
 
 /**

@@ -1,4 +1,6 @@
 import { adminDb } from "@/config/firebase-admin";
+import { computeRegisterBalanceDiff, isCleanShift } from "@/utils/reconciliation.utils";
+import type { RegisterBalance } from "@/validations/registerBalance.validations";
 
 // Shared by POST /api/ingest (legacy push from master-machine) and
 // POST /api/ingest/pull (app asks the agent). Only ever writes the "_system"
@@ -44,7 +46,25 @@ export async function applyIngest(
       ? { "money.bs.cash_cop_rate": rate }
       : {};
 
+  const before = doc.data() as RegisterBalance;
+  const firstCheck = before.first_check
+    ? {}
+    : {
+        first_check: {
+          clean: isCleanShift({
+            ...before,
+            money: {
+              ...before.money,
+              cop: { ...before.money.cop, system: money.cop.system },
+              bs: { ...before.money.bs, ...money.bs, cash_cop_rate: before.money.bs.cash_cop_rate || rate },
+            },
+          }),
+          at: new Date(),
+        },
+      };
+
   await docRef.update({
+    ...firstCheck,
     ...defaultRate,
     "money.cop.system": money.cop.system,
     "money.bs.pos_system": money.bs.pos_system,
@@ -80,4 +100,14 @@ export async function applyIngest(
     }
   }
   return { ok: true };
+}
+
+// A closed shift with money counted and no ADN sales in its window is a cashier
+// mistake too: record it before the admin fixes the window and it reconciles fine.
+export async function markNoAdnData(docId: string): Promise<void> {
+  const ref = adminDb!.collection("register_balances").doc(docId);
+  const balance = (await ref.get()).data() as RegisterBalance | undefined;
+  if (balance?.status !== "PENDING" || balance.first_check) return;
+  if (computeRegisterBalanceDiff(balance).totalCop <= 0) return;
+  await ref.update({ first_check: { clean: false, at: new Date() } });
 }

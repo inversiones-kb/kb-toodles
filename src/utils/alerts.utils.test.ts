@@ -79,3 +79,22 @@ test("late shifts reconciled by this run are listed", () => {
   assert.match(text, /🟡 Recuperado 01-12 · Caja 1 .*cuadra/);
   assert.match(text, /🔴 Recuperado 01-12 · Caja 2 .*faltan 50\.000/);
 });
+
+test("clean-shift rate uses the first check, from the new screen on", () => {
+  const measured = (day: string, clean: boolean, extra: object = {}) =>
+    shift(1, 0, {
+      branch: "colon",
+      open_at: new Date(`${day}T08:00:00-04:00`),
+      first_check: { clean },
+      ...extra,
+    }).balance;
+  const history = [
+    measured("2026-12-11", true),
+    measured("2026-12-12", false), // corrected later (diff 0 now), still counts as not clean
+    measured("2026-12-10", false), // before the new screen
+    measured("2026-12-12", false, { is_deleted: true }),
+  ];
+  const r = buildDayReport("Colón", "2026-12-12", [shift(1, 0)], { sales: [], history });
+  assert.match(r, /Turnos limpios, 7 días: 50% \(1 de 2\) · antes 71% ▼/);
+  assert.doesNotMatch(report(shift(1, 0)), /Turnos limpios/);
+});

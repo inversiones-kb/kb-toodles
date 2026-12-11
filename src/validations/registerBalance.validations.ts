@@ -94,4 +94,8 @@ export type RegisterBalance = RegisterBalanceInput & {
   // Catch-up period closed as-is: its differences are kept for reference but
   // excluded from the period net, the differences chart and future alerts.
   is_adjustment?: boolean;
+
+  // How the shift came out the first time it met ADN. Written once by the app, so
+  // later corrections by the admin do not make the clean-shift rate look better.
+  first_check?: { clean: boolean; at: Date };
 };

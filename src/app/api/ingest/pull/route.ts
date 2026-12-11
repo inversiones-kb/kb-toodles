@@ -3,7 +3,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { buildCashSummary } from "@/services/cash-summary.service";
-import { applyIngest, type IngestMoney } from "@/services/ingest.service";
+import { applyIngest, markNoAdnData, type IngestMoney } from "@/services/ingest.service";
 import { getShiftWindows, type ShiftWindow } from "@/services/shift-windows.service";
 import { buildDayReport, type AdnSale, type DayShift } from "@/utils/alerts.utils";
 import { caracasDay } from "@/utils/checkout.utils";
@@ -79,7 +79,10 @@ async function pullShift(
       return { ...base, status: "dry_run", window, rows: rowCount, money };
     }
     // Same guard master-machine had: never overwrite good values with zeros.
-    if (rowCount === 0) return { ...base, status: "skipped", message: NO_ROWS };
+    if (rowCount === 0) {
+      await markNoAdnData(shift.id);
+      return { ...base, status: "skipped", message: NO_ROWS };
+    }
     const r = await applyIngest(shift.id, money, includeChecked);
     return r.ok ? { ...base, status: "ingested" } : { ...base, status: "skipped", message: r.message };
   } catch (e) {
