@@ -8,6 +8,7 @@ import { moneyTools } from "@/lib/assistant-money";
 import { orderTools } from "@/lib/assistant-orders";
 import { inTransit } from "@/lib/in-transit";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
+import { cachedLinks } from "@/lib/product-links";
 import { readSalesCache } from "@/lib/sales-cache";
 import { readDayShifts } from "@/lib/today";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
@@ -16,6 +17,7 @@ import { type Card, matchProducts, mergeByBranch, normalize, type SalesItem, var
 import { caracasDay } from "@/utils/checkout.utils";
 import { inOrderingSeason } from "@/utils/events";
 import { buildInventory, categoryName, type InventoryProduct } from "@/utils/inventory.utils";
+import { linkedTo, withTwins } from "@/utils/link-index";
 import { belowMinimum, weeklyPace } from "@/utils/stock-minimums";
 import { groupName, suggestGroups } from "@/utils/suggestions";
 import { signedBs, signedCop } from "@/utils/today";
@@ -110,7 +112,7 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
 
   return {
     ...moneyTools(cards),
-    ...orderTools(current, cards, catalog),
+    ...orderTools(current, cards, catalog, cachedLinks),
 
     cajas: tool({
       description: "No sirve para saber cuánto dinero ha entrado o llevan las cajas (para eso, entradas). Turnos de caja de las dos tiendas: quién la tuvo, horas y si cuadra. Sin fecha trae lo último conciliado (ayer, y hoy si ya hay algo). Los turnos de hoy se concilian en la madrugada siguiente y no se listan.",
@@ -177,8 +179,18 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
       description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Siempre trae las dos tiendas, una al lado de la otra; si ella nombró una sola, habla solo de esa.",
       inputSchema: z.object({ texto: z.string().min(2).max(60) }),
       execute: async ({ texto }) => {
-        const { ok, failed } = await perBranch(BUSINESS_BRANCHES, async (b) => matchProducts(await catalog(b), texto));
-        const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))));
+        const [links, searched] = await Promise.all([cachedLinks(), perBranch(BUSINESS_BRANCHES, async (b) => {
+          const all = await catalog(b);
+          return { all, matched: matchProducts(all, texto) };
+        })]);
+        const { failed } = searched;
+        const full = withTwins<InventoryProduct>(
+          links,
+          Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.matched])),
+          Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.all])),
+        );
+        const ok = searched.ok.map(({ branch }) => ({ branch, value: full[branch]! }));
+        const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))), links);
         if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: items.slice(0, CARD_ROWS) });
         return {
           filas_juntando_las_dos_tiendas: items.length,
@@ -194,11 +206,17 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
       description: "Unidades vendidas de un producto o grupo entre dos fechas (ambas incluidas), por sucursal y por mes.",
       inputSchema: z.object({ texto: z.string().min(2).max(60), desde: day, hasta: day, sucursal }),
       execute: async ({ texto, desde, hasta, sucursal: only }) => {
-        const { ok, failed } = await perBranch(both(only), async (b) => {
-          const found = matchProducts(await catalog(b), texto);
+        // With both stores, a linked product counts in the two even if only one name matches.
+        const [links, catalogs] = await Promise.all([cachedLinks(), perBranch(both(only), catalog)]);
+        const everything = Object.fromEntries(catalogs.ok.map(({ branch, value }) => [branch, value]));
+        const matched = withTwins<InventoryProduct>(links, Object.fromEntries(catalogs.ok.map(({ branch, value }) => [branch, matchProducts(value, texto)])), everything);
+        const searched = await perBranch(catalogs.ok.map((c) => c.branch), async (b) => {
+          const found = matched[b]!;
           if (!found.length || found.length > MAX_SALES_CODES) return { found, rows: [] };
           return { found, rows: await adnQuery(b, salesRangeSql(found.length), [...found.map((p) => p.code), desde, hasta]) };
         });
+        const { ok } = searched;
+        const failed = [...catalogs.failed, ...searched.failed];
         const broad = ok.find((r) => r.value.found.length > MAX_SALES_CODES);
         if (broad) return { error: `'${texto}' coincide con ${broad.value.found.length} productos: pide un nombre más específico.` };
         const items = new Map<string, SalesItem>();
@@ -211,7 +229,9 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
             const code = String(r.code);
             const n = Number(r.units);
             const name = names.get(code) ?? code;
-            const key = `${code}|${normalize(name)}`;
+            // One row for a linked product: La Fría's code stands for both stores.
+            const twin = branch === "colon" ? linkedTo(links, "colon", code, "la-fria") : code;
+            const key = twin && linkedTo(links, "la-fria", twin, "colon") ? `link:${twin}` : `${code}|${normalize(name)}`;
             const item = items.get(key) ?? { code, name, units: {}, total: 0 };
             item.units[branch] = (item.units[branch] ?? 0) + n;
             item.total += n;

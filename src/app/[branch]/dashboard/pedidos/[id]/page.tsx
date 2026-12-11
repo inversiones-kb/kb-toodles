@@ -9,6 +9,9 @@ import OrderRectify from "@/components/orders/OrderRectify";
 import OrderSheet from "@/components/orders/OrderSheet";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
+import useProductLinks from "@/hooks/useProductLinks";
+import { isDecided, linkedTo } from "@/utils/link-index";
+import type { ProductMemory } from "@/types/productMemory.types";
 import { authFetch } from "@/lib/auth-fetch";
 import { useOrderStore } from "@/store/orderStore";
 import { useMemoryStore } from "@/store/memoryStore";
@@ -77,19 +80,30 @@ export default function OrderEditorPage() {
     return { "la-fria": map(laFria), colon: map(colon) };
   }, [laFria, colon]);
 
-  // Links remembered from sent orders come first; then products with identical names (about
-  // half of them) pair on their own, and the rest are linked by hand from the line.
+  // Confirmed links first. What nobody decided yet pairs as before: remembered from a sent order, else an
+  // identical name; the rest are linked by hand from the line.
+  const links = useProductLinks();
   const memory = useMemoryStore((s) => s.byBranch);
   useEffect(() => {
     useMemoryStore.getState().load();
   }, []);
   useEffect(() => {
-    if (!order || !laFria || !colon) return;
-    const remembered = applyMemoryLinks(order.lines, (b, code) => memory[b]?.[code]);
-    const paired =
-      autoPair(remembered ?? order.lines, { "la-fria": buildNameIndex(laFria), colon: buildNameIndex(colon) }) ?? remembered;
+    // Waits for the links: a name guess made before they arrive would stay saved on the order.
+    if (!order || !laFria || !colon || !links) return;
+    const remembered = applyMemoryLinks(order.lines, (b, code) => {
+      const other: BusinessBranch = b === "colon" ? "la-fria" : "colon";
+      const linked = linkedTo(links, b, code, other);
+      if (linked !== undefined) {
+        const twin = linked ? byCode[other].get(linked) : undefined;
+        return twin && ({ link: { code: twin.code, name: twin.name } } as ProductMemory);
+      }
+      const known = memory[b]?.[code];
+      return known?.link && isDecided(links, other, known.link.code) ? undefined : known;
+    });
+    const undecided = (b: BusinessBranch, list: NonNullable<typeof laFria>) => buildNameIndex(list.filter((p) => !isDecided(links, b, p.code)));
+    const paired = autoPair(remembered ?? order.lines, { "la-fria": undecided("la-fria", laFria), colon: undecided("colon", colon) }) ?? remembered;
     if (paired) useOrderStore.getState().setLines(paired);
-  }, [order?.lines, laFria, colon, memory]);
+  }, [order?.lines, laFria, colon, memory, links]);
 
   // A sent order opens on its reception tab; a draft on the editor (also when it changes between them).
   const isDraft = order?.status === "DRAFT";

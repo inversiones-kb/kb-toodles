@@ -1,3 +1,4 @@
+import { isDecided, linkedTo, type LinkIndex } from "./link-index";
 import { cleanName } from "./orders.utils";
 import type { CashByMethod, Currency, Dollars } from "./cash-methods";
 import type { CashierMismatches } from "./mismatches";
@@ -118,26 +119,41 @@ export const pairKey = (name: string) =>
 type Found = { branch: BusinessBranch; code: string; name: string; stock: number; price: number };
 
 /**
- * One row per product, with both stores side by side. Paired when the names match (see pairKey) and the
- * price does; or when there is a single one on each side, so a price that differs shows as such. When in
- * doubt (two candidates) they stay apart. Only for showing: nothing is written with this.
+ * One row per product, with both stores side by side. Confirmed links first. The rest pair when the names
+ * match (see pairKey) and the price does, or when there is a single one on each side, so a price that
+ * differs shows as such; when in doubt (two candidates) they stay apart. Only for showing: nothing is written.
  */
-export function mergeByBranch(found: Found[]): ProductItem[] {
-  const groups = new Map<string, Found[]>();
-  for (const p of found) groups.set(pairKey(p.name), [...(groups.get(pairKey(p.name)) ?? []), p]);
-
+export function mergeByBranch(found: Found[], links: LinkIndex = new Map()): ProductItem[] {
   const row = (items: Found[]): ProductItem => ({
     code: items[0].code,
     name: items.length > 1 ? items[0].name.replace(/\bIMP\s+/i, "") : items[0].name,
     stock: Object.fromEntries(items.map((p) => [p.branch, p.stock])),
     price: Object.fromEntries(items.map((p) => [p.branch, p.price])),
   });
-  const rows: ProductItem[] = [];
-  for (const [, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+  const rows: [string, ProductItem][] = [];
+  const add = (items: Found[]) => rows.push([pairKey(items[0].name), row(items)]);
+
+  const linked = new Set<Found>();
+  const colon = new Map(found.filter((p) => p.branch === "colon").map((p) => [p.code, p]));
+  for (const a of found.filter((p) => p.branch === "la-fria")) {
+    const b = colon.get(linkedTo(links, "la-fria", a.code, "colon") ?? "");
+    if (b) {
+      add([a, b]);
+      linked.add(a).add(b);
+    }
+  }
+
+  const groups = new Map<string, Found[]>();
+  for (const p of found) {
+    if (linked.has(p)) continue;
+    if (isDecided(links, p.branch, p.code)) add([p]);
+    else groups.set(pairKey(p.name), [...(groups.get(pairKey(p.name)) ?? []), p]);
+  }
+  for (const group of groups.values()) {
     let left = group.filter((p) => p.branch === "la-fria");
     let right = group.filter((p) => p.branch === "colon");
     const take = (a: Found, b: Found) => {
-      rows.push(row([a, b]));
+      add([a, b]);
       left = left.filter((p) => p !== a);
       right = right.filter((p) => p !== b);
     };
@@ -146,9 +162,9 @@ export function mergeByBranch(found: Found[]): ProductItem[] {
       if (samePrice.length === 1 && left.filter((p) => p.price === a.price).length === 1) take(a, samePrice[0]);
     }
     if (left.length === 1 && right.length === 1) take(left[0], right[0]);
-    rows.push(...[...left, ...right].map((p) => row([p])));
+    for (const p of [...left, ...right]) add([p]);
   }
-  return rows;
+  return rows.sort(([a], [b]) => a.localeCompare(b)).map(([, r]) => r);
 }
 
 const OFFER = /\bsi (me |lo |la )?(dices|das|indicas|quieres|buscas|necesitas|prefieres|nombras|escribes)\b|\bd[ií]melo\b|\bdime (cu[aá]l|qu[eé])\b|^¿(quieres|necesitas|te (gustar[ií]a|reviso|muestro))/i;

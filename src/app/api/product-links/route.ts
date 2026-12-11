@@ -14,7 +14,9 @@ export async function GET(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) {
     return NextResponse.json({ success: false, message: "No autorizado" }, { status: 401 });
   }
-  const [chunks, suggestions] = await Promise.all([readLinks(), readSuggestions()]);
+  // ?only=links skips the suggestions: the order screens only need the confirmed pairs.
+  const only = new URL(request.url).searchParams.get("only") === "links";
+  const [chunks, suggestions] = await Promise.all([readLinks(), only ? [] : readSuggestions()]);
   return NextResponse.json({ success: true, links: chunks.flat(), suggestions });
 }
 

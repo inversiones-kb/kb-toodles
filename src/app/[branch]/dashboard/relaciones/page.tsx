@@ -13,7 +13,7 @@ import { Button, Spinner } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-// TEMPORARY page: the administrator links each Colón product to its La Fría twin once. Delete it when done.
+// The administrator links each Colón product to its La Fría twin, and fixes wrong ones. Lives as long as the two catalogs differ.
 type Pair = { colon: string; fria: string | null };
 type Sales = Record<string, SalesInfo> | undefined;
 
@@ -126,11 +126,12 @@ export default function RelationsPage() {
   const queue = useRef<Pair[]>([]);
   const flushing = useRef(false);
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<"review" | "cheaper">("review");
+  const [tab, setTab] = useState<"review" | "cheaper" | "fix">("review");
   const [inactive, setInactive] = useState(false);
   const [otherBrand, setOtherBrand] = useState(false);
   const [important, setImportant] = useState(true);
   const [undoing, setUndoing] = useState(false);
+  const [fixText, setFixText] = useState("");
 
   const load = useCallback(async () => {
     const res = await authFetch("/api/product-links");
@@ -203,6 +204,8 @@ export default function RelationsPage() {
       }`,
     };
     return {
+      colonList,
+      linkOf: new Map(links.map((l) => [l.codes.colon, l.codes["la-fria"]])),
       last,
       key,
       covered: Math.round((100 * sold(colonList.filter((p) => done.has(p.code)))) / (sold(colonList) || 1)),
@@ -295,6 +298,12 @@ export default function RelationsPage() {
     }
   };
 
+  /** Replaces whatever was decided about a Colón product (the server never moves a link by itself). */
+  const relink = async (code: string, twin: string | null, decidedBefore: boolean) => {
+    if (decidedBefore) await undo(code);
+    save([{ colon: code, fria: twin }]);
+  };
+
   const error = colon.error || fria.error;
   if (error) return <p className="p-6 text-danger">{error}</p>;
   if (!view) return <div className="flex justify-center p-10"><Spinner label="Cargando inventarios, ventas y relaciones…" /></div>;
@@ -378,6 +387,9 @@ export default function RelationsPage() {
           <Button size="sm" variant={tab === "cheaper" ? "solid" : "flat"} onPress={() => setTab("cheaper")}>
             Colón más barato que La Fría
           </Button>
+          <Button size="sm" variant={tab === "fix" ? "solid" : "flat"} onPress={() => setTab("fix")}>
+            Buscar y corregir
+          </Button>
         </div>
 
         {tab === "cheaper" && (
@@ -395,6 +407,71 @@ export default function RelationsPage() {
               </article>
             ))}
             {view.cheaper.length === 0 && <p className="text-sm text-foreground-500">Ninguno por ahora.</p>}
+          </>
+        )}
+
+        {tab === "fix" && (
+          <>
+            <input
+              value={fixText}
+              onChange={(e) => setFixText(e.target.value)}
+              placeholder="Nombre o código de cualquiera de las dos tiendas"
+              className="rounded-xl bg-layer-2 px-3 py-2 text-sm outline-none"
+            />
+            {(() => {
+              const words = normalize(fixText).split(/\s+/).filter(Boolean);
+              if (!words.length) return <p className="text-sm text-foreground-500">Escribe el producto que quieres revisar, esté unido o no.</p>;
+              const found = view.colonList.filter((p) => {
+                const f = view.friaByCode.get(view.linkOf.get(p.code) ?? "");
+                const hay = normalize(`${p.code} ${p.name} ${f?.code ?? ""} ${f?.name ?? ""}`);
+                return words.every((w) => hay.includes(w));
+              });
+              if (!found.length) return <p className="text-sm text-foreground-500">Nada con esas palabras.</p>;
+              return (
+                <>
+                  {found.slice(0, SHOWN).map((p) => {
+                    const twinCode = view.linkOf.get(p.code);
+                    const f = view.friaByCode.get(twinCode ?? "");
+                    const decidedBefore = view.linkOf.has(p.code);
+                    return (
+                      <article key={p.code} className="flex flex-col gap-2 rounded-2xl bg-layer-2 p-3">
+                        <div>
+                          <p className="font-medium">{p.name}</p>
+                          <p className="text-xs text-foreground-500">
+                            Colón · {p.code} · {num(p.price)} $ · <Meta p={p} sales={salesColon} />
+                          </p>
+                        </div>
+                        <p className="text-sm">
+                          {f ? (
+                            <>
+                              Unido con <span className="font-medium">{f.name}</span> (La Fría {f.code} · {num(f.price)} $)
+                            </>
+                          ) : decidedBefore ? (
+                            twinCode ? `Unido con el código ${twinCode}, que ya no está en La Fría` : "Marcado: no existe en La Fría"
+                          ) : (
+                            <span className="text-foreground-500">Sin decidir</span>
+                          )}
+                        </p>
+                        <ManualSearch c={p} fria={view.friaList} salesFria={salesFria} owners={view.owners} onPick={(code) => relink(p.code, code, decidedBefore)} />
+                        <div className="flex flex-wrap gap-2">
+                          {decidedBefore && (
+                            <Button size="sm" variant="flat" color="danger" isDisabled={undoing || saving > 0} onPress={() => undo(p.code)}>
+                              {twinCode ? "Separar" : "Quitar la marca"}
+                            </Button>
+                          )}
+                          {twinCode !== null && (
+                            <Button size="sm" variant="flat" isDisabled={undoing || saving > 0} onPress={() => relink(p.code, null, decidedBefore)}>
+                              No existe en La Fría
+                            </Button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                  {found.length > SHOWN && <p className="text-center text-xs text-foreground-500">Hay {found.length}: escribe más para acotar.</p>}
+                </>
+              );
+            })()}
           </>
         )}
 

@@ -10,6 +10,7 @@ import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/t
 import type { ProductMemory } from "@/types/productMemory.types";
 import { type Card, matchProducts, normalize, type ProposalRow } from "@/utils/assistant";
 import { categoryName, type InventoryProduct } from "@/utils/inventory.utils";
+import { linkedTo, type LinkIndex } from "@/utils/link-index";
 import { applyChanges, type KnownUnit, type OrderChange, resolveQuantity, usualLot } from "@/utils/order-changes";
 import { canonicalUnit, draftLabel, orderTotal, piecesPerUnit } from "@/utils/orders.utils";
 import { groupName } from "@/utils/suggestions";
@@ -47,7 +48,7 @@ const linesNamed = (lines: OrderLine[], text: string) =>
     text,
   ).map((m) => m.line);
 
-export function orderTools(current: BusinessBranch, cards: Card[], catalog: Catalog) {
+export function orderTools(current: BusinessBranch, cards: Card[], catalog: Catalog, linksOf: () => Promise<LinkIndex>) {
   return {
     como_se_pide: tool({
       description: "En qué unidad se pide un producto (docena, bulto, paquete...) y en qué cantidades ha llegado antes. Úsalo cuando hables de cuánto pedir de un producto concreto.",
@@ -144,7 +145,12 @@ export function orderTools(current: BusinessBranch, cards: Card[], catalog: Cata
           let product: { code?: string; name: string; group: string };
           if (line?.links[branch]) product = { code: line.links[branch]!.code, name: line.links[branch]!.name, group: line.group };
           else {
-            const found = matchProducts(await catalog(branch), asked.producto);
+            // A line that already has the other store's product takes its confirmed twin.
+            const from = line && BUSINESS_BRANCHES.find((b) => b !== branch && line.links[b]);
+            const twin = from ? linkedTo(await linksOf(), from, line.links[from]!.code, branch) : undefined;
+            const all = await catalog(branch);
+            const confirmed = twin ? all.filter((p) => p.code === twin) : [];
+            const found = confirmed.length ? confirmed : matchProducts(all, asked.producto);
             if (found.length !== 1) {
               problems.push(
                 found.length

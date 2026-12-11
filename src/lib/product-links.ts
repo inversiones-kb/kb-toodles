@@ -1,4 +1,5 @@
 import { adminDb } from "@/config/firebase-admin";
+import { linkIndex, type LinkIndex } from "@/utils/link-index";
 
 /**
  * Which product is which in each branch. One entry per real product: its code in every branch that sells it
@@ -59,4 +60,18 @@ export async function removeLink(branch: string, code: string): Promise<boolean>
   if (i < 0) return false;
   await col().doc(`c${i}`).set({ items: JSON.stringify(chunks[i].filter((p) => p.codes[branch] !== code)) });
   return true;
+}
+
+let cached: { at: number; index: Promise<LinkIndex> } | null = null;
+/** For lookups: reused for a few minutes; if it can't be read, pairing falls back to names. */
+export function cachedLinks(): Promise<LinkIndex> {
+  if (!cached || Date.now() - cached.at > 3 * 60_000) {
+    const index = readLinks().then((chunks) => linkIndex(chunks.flat()));
+    cached = { at: Date.now(), index };
+    index.catch(() => (cached = null));
+  }
+  return cached.index.catch((error) => {
+    console.error("Product links unavailable", error);
+    return new Map() as LinkIndex;
+  });
 }
