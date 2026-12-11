@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /** A ceiling on cost: questions per day. */
-const DAILY_LIMIT = 80;
+const DAILY_LIMIT = 120;
 
 const body = z.object({
   branch: z.enum(BUSINESS_BRANCHES),

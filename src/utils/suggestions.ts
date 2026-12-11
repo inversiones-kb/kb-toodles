@@ -38,33 +38,41 @@ export const groupName = (product: { code: string; name: string; price: number }
   return rule?.words ? rule.label : department(product.code.slice(0, 2));
 };
 
-export function suggestGroups<T extends Product>(
-  rows: MinimumRow<T & { entry_date: string | null }>[],
-  { sales, pending, skip, groupOf, months = 6 }: {
-    sales: Record<string, SalesInfo>;
-    pending: Record<string, Pending>;
-    /** Codes not to suggest: snoozed, or already in a draft order. */
-    skip: Set<string>;
-    groupOf: (row: MinimumRow<T & { entry_date: string | null }>) => string;
-    months?: number;
-  },
-): { groups: SuggestionGroup<T>[]; otherGroups: number } {
-  const byGroup = new Map<string, Suggestion<T>[]>();
-  for (const row of rows) {
+type Options = {
+  sales: Record<string, SalesInfo>;
+  pending: Record<string, Pending>;
+  /** Codes not to suggest: snoozed, or already in a draft order. */
+  skip: Set<string>;
+  months?: number;
+};
+
+/** The products of one store worth ordering now, each with how much. */
+export function suggest<T extends Product>(rows: MinimumRow<T & { entry_date: string | null }>[], { sales, pending, skip, months = 6 }: Options) {
+  return rows.flatMap((row) => {
     const { product, desired, min } = row;
     const sold = sales[product.code];
-    if (skip.has(product.code) || !sold) continue;
+    if (skip.has(product.code) || !sold) return [];
     const pace = weeklyPace(sold.u, months, sold.o ?? 0);
     const weekly = pace * row.season; // what the coming weeks are expected to sell
-    if (weekly < MIN_WEEKLY_PACE) continue;
+    if (weekly < MIN_WEEKLY_PACE) return [];
     const p = pending[product.code];
     const coming = p ? p.way + p.deposit : 0;
-    if (p?.unknown || product.stock + coming >= min) continue;
+    if (p?.unknown || product.stock + coming >= min) return [];
     const need = Math.ceil(desired - Math.max(0, product.stock) - coming);
-    if (need <= 0) continue;
+    if (need <= 0) return [];
     const score = weekly * product.price * (product.stock <= 0 ? 2 : 1);
+    return [{ row, suggestion: { product, need, pace, season: row.season, score } as Suggestion<T> }];
+  });
+}
+
+export function suggestGroups<T extends Product>(
+  rows: MinimumRow<T & { entry_date: string | null }>[],
+  { groupOf, ...options }: Options & { groupOf: (row: MinimumRow<T & { entry_date: string | null }>) => string },
+): { groups: SuggestionGroup<T>[]; otherGroups: number } {
+  const byGroup = new Map<string, Suggestion<T>[]>();
+  for (const { row, suggestion } of suggest(rows, options)) {
     const key = groupOf(row);
-    byGroup.set(key, [...(byGroup.get(key) ?? []), { product, need, pace, season: row.season, score }]);
+    byGroup.set(key, [...(byGroup.get(key) ?? []), suggestion]);
   }
   const all = [...byGroup].map(([key, found]) => {
     const sorted = found.sort((a, b) => b.score - a.score);

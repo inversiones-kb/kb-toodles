@@ -34,7 +34,7 @@ interface OrderState {
   /** The same product for one or both branches in one go (null clears that branch). */
   setProductQtys: (entries: { p: ProductRef; qty: number | null }[], unit?: string) => Promise<void>;
   /** Many products at once (bulk order); returns the lines as they were, to undo. */
-  setManyQtys: (items: { p: ProductRef; qty: number }[][], unit: string, cost: number | null) => Promise<OrderLine[]>;
+  setManyQtys: (items: { p: ProductRef; qty: number | null }[][], unit: string, cost: number | null) => Promise<OrderLine[]>;
   clearProductQty: (branch: BusinessBranch, code: string) => void;
   addFreeLine: () => void;
   patchLine: (id: string, patch: Partial<OrderLine>) => void;
