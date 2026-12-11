@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Poppins } from "next/font/google";
 import "@/app/globals.css";
 import { Providers } from "./providers";
@@ -15,7 +15,12 @@ const poppins = Poppins({
 export const metadata: Metadata = {
   title: "Project Toodles",
   description: "Todas las herramientas que necesita un local comercial.",
+  manifest: "/manifest.webmanifest",
+  icons: { apple: "/icon-192.png" },
 };
+
+// The status bar takes the app's background so an installed app has no visible edge.
+export const viewport: Viewport = { themeColor: "#121212" };
 
 export default function RootLayout({
   children,

@@ -5,10 +5,11 @@ import type { Card, ProposalState } from "@/utils/assistant";
 import PriceProposal from "@/components/assistant/PriceProposal";
 import Proposal from "@/components/assistant/Proposal";
 import { METHODS_OF } from "@/utils/cash-methods";
+import { cleanName } from "@/utils/orders.utils";
 import { type DayShiftSummary, signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 import { Chip } from "@heroui/react";
-import { IconCheck, IconChevronRight } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import clsx from "clsx";
 import Link from "next/link";
 import { useState } from "react";
@@ -53,7 +54,7 @@ function Rows<T>({ items, total, first = 6, render }: { items: T[]; total?: numb
 }
 
 const Box = ({ title, aside, children }: { title: React.ReactNode; aside?: React.ReactNode; children: React.ReactNode }) => (
-  <div className="flex flex-col rounded-2xl bg-light/[0.04] px-3.5 py-3">
+  <div className="flex flex-col rounded-2xl border border-light/[0.06] bg-light/[0.05] px-3.5 py-3">
     <div className="flex items-baseline justify-between gap-3 pb-1">
       <p className="text-xs text-soft-light first-letter:uppercase">{title}</p>
       {aside && <p className="shrink-0 text-xs text-soft-light">{aside}</p>}
@@ -64,7 +65,44 @@ const Box = ({ title, aside, children }: { title: React.ReactNode; aside?: React
 
 const Row = ({ children }: { children: React.ReactNode }) => <div className="border-t border-light/[0.06] py-2.5">{children}</div>;
 
-export default function AssistantCard({ card, onProposal }: { card: Card; onProposal?: (id: string, state: ProposalState) => void }) {
+/** One line for a card that was folded away: what it is, so she knows what she would open. */
+function label(card: Card): string {
+  switch (card.type) {
+    case "cajas": return "Cajas";
+    case "productos": return `${card.title} · ${card.total} productos`;
+    case "ventas": return `Vendido · ${card.title}`;
+    case "faltantes": return `${card.title} · ${BUSINESS_BRANCH_MAP[card.branch].title}`;
+    case "pedir": return `Qué pedir · ${BUSINESS_BRANCH_MAP[card.branch].title}`;
+    case "entradas": return "Dinero que entró";
+    case "descuadres": return "Descuadres";
+    case "gastos": return "Gastos";
+    case "pedidos": return card.title;
+    case "precio": return `Cambio de precio · ${cleanName(card.item.name)}`;
+    case "propuesta": return "Borrador de pedido";
+  }
+}
+
+/**
+ * Cards of earlier answers fold into one line, so scrolling up never lands in an old table that looks like
+ * the current one. A change still waiting for her tap stays open.
+ */
+export default function AssistantCard({ card, onProposal, folded }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; folded?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const waiting = (card.type === "propuesta" || card.type === "precio") && card.status === undefined;
+  if (folded && !open && !waiting) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-light/[0.03] px-3.5 py-2.5 text-left text-xs text-soft-light">
+        <span className="min-w-0 truncate">{label(card)}</span>
+        <span className="flex shrink-0 items-center gap-1 text-primary">
+          Ver <IconChevronDown size={14} />
+        </span>
+      </button>
+    );
+  }
+  return <CardBody card={card} onProposal={onProposal} />;
+}
+
+function CardBody({ card, onProposal }: { card: Card; onProposal?: (id: string, state: ProposalState) => void }) {
   if (card.type === "propuesta") return <Proposal card={card} onChange={onProposal} />;
   if (card.type === "precio") return <PriceProposal card={card} onChange={onProposal} />;
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;
@@ -83,13 +121,14 @@ export default function AssistantCard({ card, onProposal }: { card: Card; onProp
         <Rows
           items={card.items}
           total={card.total}
+          first={4}
           render={(p) => {
             const prices = [...new Set(BUSINESS_BRANCHES.flatMap((b) => (p.price[b] === undefined ? [] : [p.price[b]!])))];
             return (
               <Row key={`${p.code}|${p.name}`}>
                 <div className="grid items-center gap-2" style={columns}>
                   <div className="min-w-0">
-                    <p className="text-sm">{p.name}</p>
+                    <p className="text-sm">{cleanName(p.name)}</p>
                     <p className={clsx("text-xs tabular-nums", prices.length > 1 ? "text-warning" : "text-soft-light")}>
                       {prices.length > 1 ? `Precio distinto: ${stores.map((b) => `${BUSINESS_BRANCH_MAP[b].title} ${cop(p.price[b]!)}`).join(", ")}` : cop(prices[0])}
                     </p>

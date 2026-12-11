@@ -4,18 +4,19 @@ import AssistantCard from "@/components/assistant/Cards";
 import ListenButton from "@/components/assistant/ListenButton";
 import MicButton from "@/components/assistant/MicButton";
 import Pending from "@/components/assistant/Pending";
+import InstallButton from "@/components/general/InstallButton";
 import PushToggle from "@/components/general/PushToggle";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { authFetch } from "@/lib/auth-fetch";
 import { useNavbarStore } from "@/store/navbarStore";
-import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
+import { BusinessBranch } from "@/types/businessBranch.types";
 import { chips, loadAsked, loadChat, type Message, rememberQuestion, saveChat } from "@/utils/chat-storage";
 import { caracasDay } from "@/utils/checkout.utils";
 import { type AssistantEvent, type ProposalState, proposalNote, replacedBy } from "@/utils/assistant";
 import type { TodayItem } from "@/utils/today";
 import LogoImage from "@public/logo.svg";
 import { Button, Textarea } from "@heroui/react";
-import { IconArrowUp, IconMenu2, IconPencilPlus, IconSparkles } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconBoxSeam, IconCash, IconMenu2, IconPencilPlus, IconShoppingCart, IconSparkles, IconTag } from "@tabler/icons-react";
 import clsx from "clsx";
 import Image from "next/image";
 import { useParams } from "next/navigation";
@@ -67,6 +68,10 @@ export default function HomeChatPage() {
   const [room, setRoom] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const lastQuestion = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  // Scrolled up into the history (the last question is below the screen) / away from the top.
+  const [away, setAway] = useState(false);
+  const [belowTop, setBelowTop] = useState(false);
 
   // Today's chat from this device; again when the app comes back to the front (it may be a new day).
   useEffect(() => {
@@ -188,6 +193,27 @@ export default function HomeChatPage() {
 
   const lastAsked = messages.map((m) => m.role).lastIndexOf("user");
 
+  const watchScroll = () => {
+    const box = scroller.current!;
+    const last = lastQuestion.current;
+    setBelowTop(box.scrollTop > 60);
+    setAway(!!last && last.getBoundingClientRect().top > box.getBoundingClientRect().bottom);
+  };
+  /** Starts a sentence in the box for her to finish, instead of sending it half done. */
+  const begin = (start: string) => {
+    setText(start);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  // What she can do, always in view; what she already asked today is not offered again.
+  const doneToday = new Set(messages.filter((m) => m.role === "user").map((m) => m.text));
+  const quick = hasChat ? chips(asked).filter((q) => !doneToday.has(q)) : [];
+  const STARTERS = [
+    { Icon: IconCash, title: "¿Cómo van las cajas?", text: "¿Cómo van las cajas?", send: true },
+    { Icon: IconShoppingCart, title: "Qué conviene pedir", text: "¿Qué conviene pedir?", send: true },
+    { Icon: IconBoxSeam, title: "Cuánto hay de un producto", text: "¿Cuánto hay de ", send: false },
+    { Icon: IconTag, title: "Cambiar un precio", text: "Cambia el precio de ", send: false },
+  ];
+
   return (
     // data-chat: on phones the layout drops its margins and the bottom bar (see the dashboard layout).
     <main data-chat className="flex h-full flex-col sm:rounded-3xl sm:bg-layer-2">
@@ -195,11 +221,9 @@ export default function HomeChatPage() {
         <Button isIconOnly variant="light" radius="full" aria-label="Menú" className="sm:invisible" onPress={() => openMenu(true)}>
           <IconMenu2 size={20} />
         </Button>
-        <p className="text-center text-sm font-medium leading-tight">
-          Toodles
-          <span className="block text-xs font-normal text-soft-light">{BUSINESS_BRANCH_MAP[branch].title}</span>
-        </p>
+        <p className="text-center text-sm font-medium leading-tight">Toodles</p>
         <div className="flex justify-end gap-2">
+          <InstallButton />
           <PushToggle />
           {messages.length > 0 && (
             <Button isIconOnly variant="light" radius="full" aria-label="Conversación nueva" isDisabled={busy} onPress={clear}>
@@ -209,7 +233,20 @@ export default function HomeChatPage() {
         </div>
       </header>
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]" aria-live="polite">
+      {/* While reading an answer, what is pending stays one tap away. */}
+      {hasChat && belowTop && !!pending.items?.length && (
+        <button
+          type="button"
+          onClick={() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" })}
+          className="mx-auto mb-1 flex max-w-[calc(100%-2rem)] shrink-0 cursor-pointer items-center gap-2 rounded-full bg-light/[0.08] px-3.5 py-1.5 text-xs"
+        >
+          <span className="h-2 w-2 rounded-full bg-error" />
+          <span className="truncate">{pending.items.length === 1 ? pending.items[0].title : `${pending.items.length} cosas por revisar`}</span>
+        </button>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scroller} onScroll={watchScroll} className="min-h-0 flex-1 overflow-y-auto px-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]" aria-live="polite">
         <div className="mx-auto flex w-full max-w-xl flex-col gap-5 pb-6">
           <div className="flex items-center gap-3 pt-2">
             <Image src={LogoImage} alt="" width={40} height={40} className="h-auto w-9" />
@@ -226,29 +263,65 @@ export default function HomeChatPage() {
             </div>
           )}
 
+          {!hasChat && (
+            <div className="appear flex flex-col gap-2">
+              <p className="text-[15px]">¿Qué quieres saber o hacer?</p>
+              <div className="grid grid-cols-2 gap-2">
+                {STARTERS.map(({ Icon, title, text, send }) => (
+                  <button
+                    key={title}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => (send ? ask(text) : begin(text))}
+                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-light/[0.06] bg-light/[0.05] p-3.5 text-left text-sm transition-colors hover:bg-light/10 disabled:opacity-50"
+                  >
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-primary">
+                      <Icon size={18} />
+                    </span>
+                    {title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {messages.map((m, i) =>
             m.role === "user" ? (
-              <div key={i} ref={i === lastAsked ? lastQuestion : undefined} className="fadeIn max-w-[85%] self-end rounded-2xl rounded-br-md bg-light/[0.08] px-3.5 py-2 text-sm">
+              <div
+                key={i}
+                ref={i === lastAsked ? lastQuestion : undefined}
+                className={clsx("fadeIn max-w-[85%] self-end rounded-2xl rounded-br-md bg-light/[0.08] px-3.5 py-2 text-sm", i < lastAsked && "opacity-60")}
+              >
                 {m.text}
               </div>
             ) : (
-              <Answer key={i} message={m} minHeight={i === messages.length - 1 ? room : undefined} onProposal={onProposal} />
+              <Answer key={i} message={m} latest={i === messages.length - 1} minHeight={i === messages.length - 1 ? room : undefined} onProposal={onProposal} />
             ),
           )}
         </div>
       </div>
+      {away && (
+        <button
+          type="button"
+          onClick={() => lastQuestion.current?.scrollIntoView({ block: "start", behavior: "smooth" })}
+          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-medium text-white shadow-lg"
+        >
+          <IconArrowDown size={14} /> Ir a la última respuesta
+        </button>
+      )}
+      </div>
 
       <div className="mx-auto w-full max-w-xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]">
-          {chips(asked).map((q) => (
+          {[...(hasChat ? [{ label: "Cambiar un precio…", run: () => begin("Cambia el precio de ") }, { label: "Preparar un pedido…", run: () => begin("Prepara un pedido de ") }] : []), ...quick.map((q) => ({ label: q, run: () => ask(q) }))].map(({ label, run }) => (
             <button
-              key={q}
+              key={label}
               type="button"
               disabled={busy}
-              onClick={() => ask(q)}
-              className="shrink-0 cursor-pointer rounded-full bg-light/[0.05] px-3.5 py-2 text-xs text-soft-light transition-colors hover:bg-light/10 disabled:opacity-50"
+              onClick={run}
+              className="max-w-64 shrink-0 cursor-pointer truncate rounded-full border border-light/10 bg-light/[0.05] px-3.5 py-2 text-xs text-light/80 transition-colors hover:bg-light/10 disabled:opacity-50"
             >
-              {q}
+              {label}
             </button>
           ))}
         </div>
@@ -260,6 +333,7 @@ export default function HomeChatPage() {
           }}
         >
           <Textarea
+            ref={input}
             aria-label="Tu pregunta"
             placeholder="Pregunta algo…"
             value={text}
@@ -299,10 +373,11 @@ const Status = ({ label }: { label: string }) => (
 );
 
 /** The same block while it is written and once done, so nothing is swapped under her eyes. */
-function Answer({ message: m, minHeight, onProposal }: { message: Message; minHeight?: number; onProposal: (id: string, state: ProposalState) => void }) {
+function Answer({ message: m, latest, minHeight, onProposal }: { message: Message; latest: boolean; minHeight?: number; onProposal: (id: string, state: ProposalState) => void }) {
   const writing = m.step !== undefined;
+  // The screenful of room only lasts while the answer is written; then it closes, so a short answer leaves no hole.
   return (
-    <div className="flex flex-col gap-3" style={{ minHeight }}>
+    <div className={clsx("flex flex-col gap-3 transition-[min-height] duration-500", !latest && "opacity-60")} style={{ minHeight: writing ? minHeight : 0 }}>
       {/* Room for the text is held while writing, so the cards below don't get pushed around. */}
       <div className={clsx("transition-[min-height] duration-500", writing ? "min-h-24" : "min-h-0")}>
         {m.text ? (
@@ -319,7 +394,7 @@ function Answer({ message: m, minHeight, onProposal }: { message: Message; minHe
       </div>
       {m.cards?.map((card, i) => (
         <div key={i} className="fadeIn">
-          <AssistantCard card={card} onProposal={writing ? undefined : onProposal} />
+          <AssistantCard card={card} folded={!latest} onProposal={writing ? undefined : onProposal} />
         </div>
       ))}
       {!writing && !m.failed && (
