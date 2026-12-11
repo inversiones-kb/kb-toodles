@@ -1,4 +1,5 @@
 import {
+  IconCategory,
   IconListCheck,
   Icon,
   IconCash,
@@ -69,6 +70,11 @@ export const NAVBAR_DATA: NavbarSection[] = [
         name: "Relaciones",
         href: "/dashboard/relaciones",
         Icon: IconListCheck,
+      },
+      {
+        name: "Grupos",
+        href: "/dashboard/grupos",
+        Icon: IconCategory,
       },
     ],
     mobile: true,

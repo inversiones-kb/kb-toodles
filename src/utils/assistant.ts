@@ -34,6 +34,8 @@ export type ProposalState = { status: "saved" | "dismissed" | "replaced" | "undo
 
 /** One store's product in a price change. */
 export type PriceItem = { branch: BusinessBranch; code: string; name: string; newName: string; from: number };
+/** A price change inside a received order's batch: the new price is its own. */
+export type BatchPrice = PriceItem & { price: number };
 
 export type Card =
   | { type: "cajas"; day: string; shifts: DayShiftSummary[] }
@@ -46,6 +48,7 @@ export type Card =
   | { type: "gastos"; from: string; to: string; rows: ExpenseRow[]; total: number }
   | { type: "pedidos"; title: string; orders: OrderItem[] }
   | ({ type: "precio"; id: string; price: number; item: PriceItem; note: string } & Partial<ProposalState>)
+  | ({ type: "precios"; id: string; title: string; rows: BatchPrice[]; skipped: string[] } & Partial<ProposalState>)
   | ({ type: "propuesta"; id: string; orderId: string | null; title: string; supplier?: string; changes: OrderChange[]; rows: ProposalRow[]; total: number } & Partial<ProposalState>);
 
 export const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -201,6 +204,7 @@ const STEP_LABELS: Record<string, string> = {
   como_se_pide: "Viendo cómo se pide…",
   preparar_pedido: "Preparando el pedido…",
   preparar_precio: "Preparando el cambio de precio…",
+  preparar_precios_pedido: "Preparando los precios del pedido…",
 };
 export const stepLabel = (tool: string) => STEP_LABELS[tool] ?? "Consultando…";
 
@@ -211,6 +215,7 @@ export const sentencesSoFar = (text: string) => withoutOffer(text.match(/^[\s\S]
 const proposalsIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "propuesta" ? [c] : []));
 
 const pricesIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "precio" ? [c] : []));
+const batchesIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "precios" ? [c] : []));
 
 /** What the model is told about the changes it proposed earlier: it only sees its own words otherwise. */
 export function proposalNote(cards: Card[] | undefined): string {
@@ -218,7 +223,11 @@ export function proposalNote(cards: Card[] | undefined): string {
     const state = c.status === "saved" ? "ya aplicado" : c.status === "undone" ? "deshecho" : c.status ? "descartado" : "SIN aplicar todavía";
     return `\n[Nota de la app. Cambio de precio ${state}: ${c.item.name} (${c.item.branch}) de ${c.item.from} a ${c.price}]`;
   });
-  return prices.join("") + proposalsIn(cards)
+  const batches = batchesIn(cards).map((c) => {
+    const state = c.status === "saved" ? "ya aplicados" : c.status === "undone" ? "deshechos" : c.status ? "descartados" : "SIN aplicar todavía";
+    return `\n[Nota de la app. Precios del pedido ${c.title} ${state}: ${c.rows.length} productos]`;
+  });
+  return prices.join("") + batches.join("") + proposalsIn(cards)
     .map((p) => {
       const state = p.status === "saved" ? "ya guardada" : p.status ? "descartada" : "SIN guardar todavía";
       const rows = p.rows.map((r) => `${r.name} (${r.branch}): ${r.removed ? "quitar" : `${r.qty} ${r.unit}${r.cost != null ? ` a ${r.cost}` : ""}`}`);

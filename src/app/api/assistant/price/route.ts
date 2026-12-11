@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
-import { applyPrice, PriceError, undoPrice } from "@/lib/price-change";
+import { applyPrice, applyPrices, PriceError, undoPrice } from "@/lib/price-change";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 
@@ -21,6 +21,15 @@ const body = z.discriminatedUnion("action", [
       .max(BUSINESS_BRANCHES.length)
       .refine((t) => new Set(t.map((x) => x.branch)).size === t.length, "Una tienda repetida"),
   }),
+  // A received order's prices: one confirmation, a price per store product.
+  z.object({
+    action: z.literal("apply_batch"),
+    proposalId,
+    items: z
+      .array(z.object({ branch: z.enum(BUSINESS_BRANCHES), code: z.string().regex(/^\d{6}$/), from: z.number().nonnegative(), price: z.number().positive().max(10_000_000) }))
+      .min(1)
+      .max(60),
+  }),
   z.object({ action: z.literal("undo"), proposalId }),
 ]);
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
@@ -34,6 +43,7 @@ export async function POST(request: Request) {
   const change = parsed.data;
   try {
     if (change.action === "undo") return NextResponse.json({ success: true, left: await undoPrice(uid, change.proposalId) });
+    if (change.action === "apply_batch") return NextResponse.json({ success: true, outcome: await applyPrices(uid, change.proposalId, change.items) });
     return NextResponse.json({ success: true, outcome: await applyPrice(uid, change.proposalId, change.price, change.targets) });
   } catch (error) {
     if (error instanceof PriceError) return fail(error.message, 409);

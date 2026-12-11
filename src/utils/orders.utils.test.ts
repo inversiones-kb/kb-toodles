@@ -200,6 +200,16 @@ test("checking a line: arrived quantity, differences and the list to load", asyn
   assert.match(text, /La Fría/);
   assert.match(text, /012345\tLENTE LECT PASTA\t18\tdoc\t216\t2/); // cost 24 per doc = 2 per piece
   assert.equal(text.split("\n").filter((x) => x.startsWith("012345")).length, 1); // the 0-arrived line is left out
+  const priced = loadListText([l(20, 18, { price: 3500, links: { "la-fria": { code: "012345", name: "LENTE LECT PASTA P3" } } })]);
+  assert.match(priced, /\t3500\tLENTE LECT PASTA P3\.5/); // sale price and the name with its new P
+});
+
+test("what is ready to load into ADN: a code and the pieces that arrived", async () => {
+  const { loadReadiness } = await import("./orders.utils");
+  const l = (over: object) => ({ id: "1", description: "LENTE P3", group: "g", links: { "la-fria": { code: "012345", name: "LENTE" } }, qty: { "la-fria": 20 }, unit: "doc", note: "", ...over }) as never;
+  const { ready, problems } = loadReadiness([l({ received: { "la-fria": 18 } }), l({ links: {} }), l({ unit: "bulto" }), l({ received: { "la-fria": 0 } })]);
+  assert.deepEqual(ready.map((r) => [r.code, r.pieces]), [["012345", 216]]); // 18 doc arrived
+  assert.deepEqual(problems.map((p) => p.reason), ["no tiene código de esta tienda", "falta cuántas piezas trae cada bulto"]); // nothing arrived: not listed
 });
 
 test("units are forgiving: uni, Unidad. and u all mean und", async () => {

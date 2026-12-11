@@ -3,6 +3,7 @@
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { Card, ProposalState } from "@/utils/assistant";
 import PriceProposal from "@/components/assistant/PriceProposal";
+import PricesProposal from "@/components/assistant/PricesProposal";
 import Proposal from "@/components/assistant/Proposal";
 import { METHODS_OF } from "@/utils/cash-methods";
 import { cleanName } from "@/utils/orders.utils";
@@ -78,6 +79,7 @@ function label(card: Card): string {
     case "gastos": return "Gastos";
     case "pedidos": return card.title;
     case "precio": return `Cambio de precio · ${cleanName(card.item.name)}`;
+    case "precios": return `Precios del pedido · ${card.title}`;
     case "propuesta": return "Borrador de pedido";
   }
 }
@@ -86,9 +88,9 @@ function label(card: Card): string {
  * Cards of earlier answers fold into one line, so scrolling up never lands in an old table that looks like
  * the current one. A change still waiting for her tap stays open.
  */
-export default function AssistantCard({ card, onProposal, folded }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; folded?: boolean }) {
+export default function AssistantCard({ card, onProposal, onAsk, folded }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; onAsk?: (question: string) => void; folded?: boolean }) {
   const [open, setOpen] = useState(false);
-  const waiting = (card.type === "propuesta" || card.type === "precio") && card.status === undefined;
+  const waiting = (card.type === "propuesta" || card.type === "precio" || card.type === "precios") && card.status === undefined;
   if (folded && !open && !waiting) {
     return (
       <button type="button" onClick={() => setOpen(true)} className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-light/[0.03] px-3.5 py-2.5 text-left text-xs text-soft-light">
@@ -99,12 +101,13 @@ export default function AssistantCard({ card, onProposal, folded }: { card: Card
       </button>
     );
   }
-  return <CardBody card={card} onProposal={onProposal} />;
+  return <CardBody card={card} onProposal={onProposal} onAsk={onAsk} />;
 }
 
-function CardBody({ card, onProposal }: { card: Card; onProposal?: (id: string, state: ProposalState) => void }) {
+function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; onAsk?: (question: string) => void }) {
   if (card.type === "propuesta") return <Proposal card={card} onChange={onProposal} />;
   if (card.type === "precio") return <PriceProposal card={card} onChange={onProposal} />;
+  if (card.type === "precios") return <PricesProposal card={card} onChange={onProposal} />;
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;
 
   if (card.type === "productos") {
@@ -234,7 +237,11 @@ function CardBody({ card, onProposal }: { card: Card; onProposal?: (id: string, 
             />
           </div>
         ))}
-        <MoreLink href={`/${card.branch}/dashboard/por-pedir`}>Armar el pedido en Por pedir</MoreLink>
+        {onAsk && (
+          <button type="button" onClick={() => onAsk(`Arma el pedido de lo que conviene pedir en ${BUSINESS_BRANCH_MAP[card.branch].title}`)} className="flex items-center gap-1 self-start text-xs text-primary">
+            Armar el pedido <IconChevronRight size={14} />
+          </button>
+        )}
       </Box>
     );
   }

@@ -1,4 +1,6 @@
-import type { BusinessBranch } from "../types/businessBranch.types";
+import { BUSINESS_BRANCHES, type BusinessBranch } from "../types/businessBranch.types";
+import type { OrderLine } from "../validations/purchase-order.validations";
+import { arrivedQty } from "./orders.utils";
 import { pairKey } from "./assistant";
 import { isDecided, linkedTo, type LinkIndex } from "./link-index";
 import { fixName } from "./product-names";
@@ -45,4 +47,22 @@ export function distinctProducts<T extends Match>(matches: T[], links: LinkIndex
     else groups.push([m]);
   }
   return groups;
+}
+
+/**
+ * The sale prices a received order asks for: one entry per store product that arrived and has a price on its
+ * line. Lines without a price, or without a code or arrivals, are not touched and are counted so she knows.
+ */
+export function pricesFromOrder(lines: OrderLine[]) {
+  const wanted: { branch: BusinessBranch; code: string; name: string; price: number }[] = [];
+  let withoutPrice = 0;
+  for (const l of lines) {
+    for (const b of BUSINESS_BRANCHES) {
+      const link = l.links[b];
+      if (!link || !(l.qty[b] ?? 0) || arrivedQty(l, b) <= 0) continue;
+      if (l.price && l.price > 0) wanted.push({ branch: b, code: link.code, name: link.name, price: l.price });
+      else withoutPrice++;
+    }
+  }
+  return { wanted, withoutPrice };
 }

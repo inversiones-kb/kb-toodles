@@ -47,21 +47,29 @@ export type Outcome = { branch: BusinessBranch; price: boolean; name: boolean };
 
 export class PriceError extends Error {}
 
-export async function applyPrice(uid: string, id: string, price: number, targets: { branch: BusinessBranch; code: string; from: number }[]) {
+/** One product's change (one price per store product): several at once for a received order. */
+export type Target = { branch: BusinessBranch; code: string; from: number; price: number };
+
+export const applyPrice = (uid: string, id: string, price: number, targets: Omit<Target, "price">[]) =>
+  applyPrices(uid, id, targets.map((t) => ({ ...t, price })));
+
+export async function applyPrices(uid: string, id: string, targets: Target[]) {
   const ref = adminDb!.collection(COLLECTION).doc(id);
   const done = (await ref.get()).data();
   if (done) return done.outcome as Outcome[]; // tapped twice
 
   // Everything is checked before anything is written.
   const items: Item[] = [];
+  const factors = new Map<BusinessBranch, Factors>();
   for (const t of targets) {
-    const [before, factors] = await Promise.all([readPrice(t.branch, t.code), readFactors(t.branch)]);
+    if (!factors.has(t.branch)) factors.set(t.branch, await readFactors(t.branch));
+    const before = await readPrice(t.branch, t.code);
     if (!same(before.cop, t.from)) throw new PriceError("El precio cambió en ADN desde que preparé la tarjeta. Pídemelo otra vez.");
-    const plan = planPrice(before, factors, price);
+    const plan = planPrice(before, factors.get(t.branch)!, t.price);
     if ("problem" in plan) throw new PriceError(plan.problem);
     items.push({ branch: t.branch, code: t.code, before, after: plan.after });
   }
-  await ref.create({ uid, at: new Date().toISOString(), price, items, outcome: [] });
+  await ref.create({ uid, at: new Date().toISOString(), price: targets.length === 1 ? targets[0].price : null, items, outcome: [] });
 
   const outcome: Outcome[] = [];
   for (const { branch, code, before, after } of items) {

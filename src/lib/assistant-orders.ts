@@ -6,6 +6,7 @@ import { STOCK_RULES } from "@/data/stockRules";
 import { adnQuery } from "@/lib/adn";
 import { PRODUCT_ENTRIES_SQL } from "@/lib/adn-inventory-queries";
 import { MEMORY_COLLECTION, ORDERS_COLLECTION } from "@/lib/orders-db";
+import { readFormat, saveFormat } from "@/lib/order-formats";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { ProductMemory } from "@/types/productMemory.types";
 import { type Card, matchProducts, normalize, type ProposalRow } from "@/utils/assistant";
@@ -27,10 +28,11 @@ const sucursal = z.enum(BUSINESS_BRANCHES).optional();
 /** How a product was ordered before (our orders), else how it has arrived (the sales system's purchases). */
 async function unitHistory(branch: BusinessBranch, code: string) {
   const memory = (await adminDb!.collection(MEMORY_COLLECTION).doc(`${branch}:${code}`).get()).data() as ProductMemory | undefined;
-  const known: KnownUnit | null = memory?.unit ? { unit: memory.unit, pieces: memory.pieces_per_unit ?? null } : null;
+  const told = await readFormat(branch, code);
+  const known: KnownUnit | null = memory?.unit ? { unit: memory.unit, pieces: memory.pieces_per_unit ?? null } : told?.unit ? { unit: told.unit, pieces: told.pieces } : null;
   const entries = await adnQuery(branch, PRODUCT_ENTRIES_SQL, [code]).catch(() => []);
   const quantities = entries.map((e) => Number(e.qty));
-  return { known, memory, quantities, lot: usualLot(quantities) };
+  return { known, memory, told, quantities, lot: usualLot(quantities) };
 }
 
 async function readDrafts() {
@@ -67,11 +69,33 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
               producto: p.name,
               quedan: p.stock,
               pedido_antes_como: h.known ? `${h.known.unit}${h.known.pieces ? ` de ${h.known.pieces} piezas` : ""}` : "todavía no hay pedidos guardados",
+              ...(h.told ? { formato_guardado: `${h.told.label}: ${h.told.unit}${h.told.pieces ? ` de ${h.told.pieces} piezas` : ""}${h.told.cost ? `, costo $${h.told.cost}` : ""}${h.told.note ? `. ${h.told.note}` : ""}` } : {}),
               ultimas_llegadas_en_piezas: h.quantities,
               ...(h.lot && !h.known ? { parece_llegar: `por docenas, en lotes de ${h.lot} piezas (${h.lot / 12} docenas). Es una deducción, no un dato.` } : {}),
             };
           }),
         );
+      },
+    }),
+
+    recordar_formato: tool({
+      description:
+        "Guarda cómo se pide un producto o toda su familia, cuando ELLA lo dice: unidad (docena, bulto, paquete, unidad...), piezas por unidad, costo de una unidad, o una nota de cómo se acostumbra pedir. Es memoria de la app, no un pedido. Guarda solo lo que dijo, nunca lo que deduzcas.",
+      inputSchema: z.object({
+        producto: z.string().min(2).max(80).describe("Un producto de la familia, como ella lo nombra o su código."),
+        sucursal,
+        unidad: z.string().max(20).optional(),
+        piezas_por_unidad: z.number().positive().max(1_000_000).optional(),
+        costo_por_unidad: z.number().positive().max(1e12).optional().describe("Costo en pesos de una unidad (un bulto, una docena...)."),
+        nota: z.string().max(200).optional().describe("Costumbre de pedido que ella cuenta, en una frase."),
+        solo_este_producto: z.boolean().optional().describe("true si ella dice que ESTE producto se pide distinto al resto de su familia."),
+      }),
+      execute: async ({ producto, sucursal: asked, unidad, piezas_por_unidad, costo_por_unidad, nota, solo_este_producto }) => {
+        const found = (await Promise.all((asked ? [asked] : BUSINESS_BRANCHES).map(async (branch) => matchProducts(await catalog(branch), producto).map((p) => ({ ...p, branch }))))).flat();
+        if (found.length !== 1) return { problema: found.length ? `"${producto}" coincide con varios productos: pregunta cuál.` : `No encontré "${producto}".`, ejemplos: found.slice(0, 6).map((p) => p.name) };
+        if (!unidad && !piezas_por_unidad && !costo_por_unidad && !nota) return { problema: "No hay nada que guardar." };
+        const saved = await saveFormat(found[0].branch, found[0].code, { unit: unidad ? canonicalUnit(unidad) : "", pieces: piezas_por_unidad ?? null, cost: costo_por_unidad ?? null, note: nota ?? "" }, !!solo_este_producto);
+        return { guardado: `${saved.scope === "family" ? "Familia" : "Producto"} ${saved.label}`, unidad: saved.unit, piezas_por_unidad: saved.pieces, costo_por_unidad: saved.cost, nota: saved.note };
       },
     }),
 

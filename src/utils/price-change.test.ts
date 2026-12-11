@@ -26,3 +26,11 @@ test("the same code in the other store is another product unless linked", () => 
   // Nobody decided yet: the same name is taken as the same product.
   assert.equal(distinctProducts([slime, twin], new Map()).length, 1);
 });
+
+test("a received order asks prices only for what arrived, has a code and a price", async () => {
+  const { pricesFromOrder } = await import("./price-change");
+  const l = (over: object) => ({ id: "1", description: "X", group: "g", links: { colon: { code: "010001", name: "REGLA P3" } }, qty: { colon: 10 }, unit: "und", price: 3500, note: "", ...over }) as never;
+  const { wanted, withoutPrice } = pricesFromOrder([l({}), l({ price: undefined }), l({ received: { colon: 0 } }), l({ links: {} })]);
+  assert.deepEqual(wanted.map((w) => [w.branch, w.code, w.price]), [["colon", "010001", 3500]]);
+  assert.equal(withoutPrice, 1); // arrived with a code but no price: counted, not guessed
+});

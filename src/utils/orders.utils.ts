@@ -1,5 +1,6 @@
 import { BUSINESS_BRANCHES, BUSINESS_BRANCH_MAP, BusinessBranch } from "../types/businessBranch.types";
 import type { ProductMemory } from "../types/productMemory.types";
+import { fixName } from "./product-names";
 import type { OrderBody, OrderLine } from "../validations/purchase-order.validations";
 
 // ---- Quantities: "10", "10 paq", "6 doc" (what she writes in the notebook) ----
@@ -167,6 +168,27 @@ export const hasDifference = (l: OrderLine) =>
 
 export const diffCount = (lines: OrderLine[]) => lines.filter(hasDifference).length;
 
+/**
+ * What can be loaded into ADN's reception note, by branch: a code and the pieces that arrived. A line that
+ * arrived but lacks either goes to `problems` with the reason, so nothing is loaded on a guess.
+ */
+export function loadReadiness(lines: OrderLine[]) {
+  const ready: { branch: BusinessBranch; code: string; name: string; pieces: number }[] = [];
+  const problems: { branch: BusinessBranch; name: string; reason: string }[] = [];
+  for (const b of BUSINESS_BRANCHES) {
+    for (const l of lines) {
+      if (!(l.qty[b] ?? 0) || arrivedQty(l, b) <= 0) continue;
+      const name = cleanName(l.description);
+      const link = l.links[b];
+      const pieces = expectedUnits(l, b, true);
+      if (!link) problems.push({ branch: b, name, reason: "no tiene código de esta tienda" });
+      else if (pieces === null) problems.push({ branch: b, name, reason: `falta cuántas piezas trae cada ${l.unit}` });
+      else ready.push({ branch: b, code: link.code, name, pieces });
+    }
+  }
+  return { ready, problems };
+}
+
 /** What to load into the system (tab-separated, to paste into a sheet): what arrived, by branch. */
 export function loadListText(lines: OrderLine[]): string {
   const sections: string[] = [];
@@ -183,10 +205,12 @@ export function loadListText(lines: OrderLine[]): string {
       }
       const pieces = expectedUnits(l, b, true);
       const per = costPerPiece(l);
-      rows.push([link.code, cleanName(l.description || link.name), qty, l.unit, pieces ?? "", per != null ? Math.round(per * 100) / 100 : ""].join("\t"));
+      // The price window of ADN takes the new price and the name with its "P" code: both ready to copy.
+      const sells = l.price && l.price > 0 && l.price % 100 === 0 ? l.price : null;
+      rows.push([link.code, cleanName(l.description || link.name), qty, l.unit, pieces ?? "", per != null ? Math.round(per * 100) / 100 : "", sells ?? "", sells ? fixName(link.name, ["D"], sells) : ""].join("\t"));
     }
     if (!rows.length && !unlinked.length) continue;
-    const head = ["Código", "Descripción", "Cantidad", "Unidad", "Piezas", "Costo por pieza"].join("\t");
+    const head = ["Código", "Descripción", "Cantidad", "Unidad", "Piezas", "Costo por pieza", "Precio de venta", "Nombre con su P"].join("\t");
     sections.push([BUSINESS_BRANCH_MAP[b].title, head, ...rows, ...(unlinked.length ? ["Sin código en esta sucursal:", ...unlinked] : [])].join("\n"));
   }
   return sections.join("\n\n");

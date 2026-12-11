@@ -31,7 +31,7 @@ const today = () => caracasDay(new Date());
 
 /** Records what happened to proposed changes in today's chat. */
 const settle = (messages: Message[], ids: string[], state: ProposalState): Message[] =>
-  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => ((c.type === "propuesta" || c.type === "precio") && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
+  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => ((c.type === "propuesta" || c.type === "precio" || c.type === "precios") && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
 
 // The answer being written lives here, so it survives going to another screen and back.
 let live: Message | null = null;
@@ -319,7 +319,7 @@ export default function HomeChatPage() {
                 {m.text}
               </div>
             ) : (
-              <Answer key={i} message={m} latest={i === messages.length - 1} minHeight={i === messages.length - 1 ? room : undefined} onProposal={onProposal} />
+              <Answer key={i} message={m} latest={i === messages.length - 1} minHeight={i === messages.length - 1 ? room : undefined} onProposal={onProposal} onAsk={ask} />
             ),
           )}
         </div>
@@ -397,7 +397,7 @@ const Status = ({ label }: { label: string }) => (
 );
 
 /** The same block while it is written and once done, so nothing is swapped under her eyes. */
-function Answer({ message: m, latest, minHeight, onProposal }: { message: Message; latest: boolean; minHeight?: number; onProposal: (id: string, state: ProposalState) => void }) {
+function Answer({ message: m, latest, minHeight, onProposal, onAsk }: { message: Message; latest: boolean; minHeight?: number; onProposal: (id: string, state: ProposalState) => void; onAsk: (question: string) => void }) {
   const writing = m.step !== undefined;
   // The screenful of room only lasts while the answer is written; then it closes, so a short answer leaves no hole.
   return (
@@ -418,7 +418,7 @@ function Answer({ message: m, latest, minHeight, onProposal }: { message: Messag
       </div>
       {m.cards?.map((card, i) => (
         <div key={i} className="fadeIn">
-          <AssistantCard card={card} folded={!latest} onProposal={writing ? undefined : onProposal} />
+          <AssistantCard card={card} folded={!latest} onProposal={writing ? undefined : onProposal} onAsk={latest && !writing ? onAsk : undefined} />
         </div>
       ))}
       {!writing && !m.failed && (

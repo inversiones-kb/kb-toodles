@@ -2,10 +2,9 @@
 
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES } from "@/types/businessBranch.types";
-import { cleanName, diffCount, lineQty, loadListText } from "@/utils/orders.utils";
+import { cleanName, diffCount, expectedUnits, lineQty, loadReadiness } from "@/utils/orders.utils";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Checkbox, Input } from "@heroui/react";
-import { toast } from "sonner";
 
 const day = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 
@@ -29,10 +28,9 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
     patch(l, { received: { ...l.received, [branch]: Number.isFinite(n) && n >= 0 ? n : 0 }, checked: true });
   };
 
-  const copyList = async () => {
-    await navigator.clipboard.writeText(loadListText(order.lines));
-    toast.success("Lista copiada: pégala en una hoja de cálculo");
-  };
+  // What Toodles can load into ADN's reception note: a code and the pieces that arrived.
+  const { ready, problems } = loadReadiness(lines);
+  const showReady = order.status !== "SENT";
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 max-sm:flex-none max-sm:overflow-visible">
@@ -67,13 +65,25 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
                 Rectificar pedido
               </Button>
             )}
-            {done && (
-              <Button size="sm" variant="flat" onPress={copyList}>
-                Copiar lista para cargar
-              </Button>
-            )}
           </div>
         </div>
+        {showReady && (
+          <div className="rounded-xl bg-light/5 p-3 text-xs">
+            <p>
+              Listo para cargar en ADN: <b>{ready.length}</b> {ready.length === 1 ? "producto" : "productos"} con su código y sus piezas
+              {problems.length > 0 && <span className="text-warning"> · {problems.length} sin poder cargarse</span>}
+            </p>
+            {problems.length > 0 && (
+              <ul className="mt-1 text-soft-light">
+                {problems.map((p, i) => (
+                  <li key={i}>
+                    {p.name} ({BUSINESS_BRANCH_MAP[p.branch].title}): {p.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {!done && (!allChecked || !rectifiedBy) && (
           <p className="text-xs text-soft-light">
             Para rectificar: verifica todas las líneas{!rectifiedBy ? " e indica quién rectificó" : ""}.
@@ -100,32 +110,40 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
             <div className="flex flex-wrap justify-end gap-2">
               {BUSINESS_BRANCHES.filter((b) => (l.qty[b] ?? 0) > 0).map((b) => {
                 const got = l.received?.[b];
+                const pieces = expectedUnits(l, b, true);
                 return (
-                  <Input
-                    key={b}
-                    size="sm"
-                    type="number"
-                    min={0}
-                    className="w-28"
-                    label={`${BUSINESS_BRANCH_MAP[b].title} (pedido ${l.qty[b]} ${l.unit})`}
-                    labelPlacement="outside"
-                    color={got !== undefined && got !== l.qty[b] ? "warning" : "default"}
-                    value={String(got ?? l.qty[b])}
-                    onValueChange={(v) => setReceived(l, b, v)}
-                    isDisabled={done}
-                  />
+                  <div key={b} className="flex flex-col items-end gap-0.5">
+                    <Input
+                      size="sm"
+                      type="number"
+                      min={0}
+                      className="w-28"
+                      label={`${BUSINESS_BRANCH_MAP[b].title} (pedido ${l.qty[b]} ${l.unit})`}
+                      labelPlacement="outside"
+                      color={got !== undefined && got !== l.qty[b] ? "warning" : "default"}
+                      value={String(got ?? l.qty[b])}
+                      onValueChange={(v) => setReceived(l, b, v)}
+                      isDisabled={done}
+                    />
+                    <span className={pieces === null ? "text-[11px] text-warning" : "text-[11px] text-soft-light"}>{pieces === null ? "falta cuántas piezas" : `= ${pieces} piezas`}</span>
+                  </div>
                 );
               })}
             </div>
           </div>
-          <Input
-            size="sm"
-            aria-label="Nota de la recepción"
-            placeholder="Nota (llegó roto, cambió la referencia, llega la próxima semana…)"
-            value={l.receipt_note ?? ""}
-            onValueChange={(receipt_note) => patch(l, { receipt_note })}
-            isDisabled={done}
-          />
+          {/* The note stays folded until it is needed, so the screen is only the quantities. */}
+          <details open={!!l.receipt_note} className="text-xs text-soft-light">
+            <summary className="cursor-pointer">Nota</summary>
+            <Input
+              size="sm"
+              className="mt-1"
+              aria-label="Nota de la recepción"
+              placeholder="Llegó roto, cambió la referencia, llega la próxima semana…"
+              value={l.receipt_note ?? ""}
+              onValueChange={(receipt_note) => patch(l, { receipt_note })}
+              isDisabled={done}
+            />
+          </details>
         </div>
       ))}
       {!lines.length && <p className="py-10 text-center text-sm text-soft-light">Este pedido no tiene líneas con cantidad.</p>}
