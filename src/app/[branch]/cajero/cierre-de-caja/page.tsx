@@ -55,13 +55,16 @@ import { NumericFormat } from "react-number-format";
 import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
 import { MobilePayment } from "@/validations/mobile_payment.validations";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
-import { getClosingTime } from "@/actions/checkout.actions";
+import { getCloseWarnings, getClosingTime } from "@/actions/checkout.actions";
 import { auth } from "@/firebaseConfig";
 import { caracasDay, closingTime } from "@/utils/checkout.utils";
 import { useDoc } from "@/hooks/useDoc";
 import { useFocusNextFieldOnEnter } from "@/utils/formKeyNav";
 import ExpenseRow from "@/components/cajero/ExpenseRow";
 import MobilePaymentRow from "@/components/cajero/MobilePaymentRow";
+import CloseSummary from "@/components/cajero/CloseSummary";
+import BaseCounter from "@/components/cajero/BaseCounter";
+import { baseStatus, baseTotal, EMPTY_BASE } from "@/utils/cash-base";
 
 // Firestore hands back a Timestamp where the type says Date.
 const toDate = (value: unknown): Date =>
@@ -75,6 +78,8 @@ export default function CashierRegisterBalancePage() {
   const [pendingData, setPendingData] = useState<RegisterBalanceInput | null>(
     null,
   );
+  // undefined = still asking ADN, null = could not check.
+  const [warnings, setWarnings] = useState<string[] | null | undefined>();
 
   const { currentShift } = useCheckoutStore();
 
@@ -146,7 +151,7 @@ export default function CashierRegisterBalancePage() {
           pos: 0,
           pos_batches: [],
         },
-        cop: { cash: 0, system: 0 },
+        cop: { cash: 0, system: 0, base: EMPTY_BASE },
         usd: {
           rate1: 0,
           rate2: 0,
@@ -176,9 +181,18 @@ export default function CashierRegisterBalancePage() {
   useFocusNextFieldOnEnter(formContainerRef);
 
   const handlePreSubmit: SubmitHandler<RegisterBalanceInput> = async (data) => {
+    if (!shift) return;
     setPendingData(data);
+    setWarnings(undefined);
     onOpen();
-    return;
+    // Kept so leaving to add a missing payment or expense does not lose the count.
+    sessionStorage.setItem(`close-${shift.id}`, JSON.stringify(data.money));
+    const own = { pos: bsPosTotal, mobile: totalMobilePayments };
+    const result = await auth.currentUser
+      ?.getIdToken()
+      .then((token) => getCloseWarnings(shift.id, own, token))
+      .catch(() => null);
+    setWarnings(result ?? null);
   };
 
   const onSubmit = async () => {
@@ -207,6 +221,7 @@ export default function CashierRegisterBalancePage() {
       return toast.error(res.message);
     }
 
+    sessionStorage.removeItem(`close-${shift.id}`);
     toast.success(res.message);
     return router.push("/cajero");
   };
@@ -216,10 +231,11 @@ export default function CashierRegisterBalancePage() {
 
   useEffect(() => {
     if (!shiftLoading && shift) {
+      const draft = sessionStorage.getItem(`close-${shift.id}`);
       reset({
         checkout_number: shift.checkout_number,
         is_fiscal: false,
-        money: {
+        money: draft ? JSON.parse(draft) : {
           bs: {
             mobile: 0,
             mobile_system: 0,
@@ -227,7 +243,7 @@ export default function CashierRegisterBalancePage() {
             pos: 0,
             pos_batches: [],
           },
-          cop: { system: 0, cash: 0 },
+          cop: { system: 0, cash: 0, base: EMPTY_BASE },
           usd: {
             rate1: 0,
             rate2: 0,
@@ -266,6 +282,9 @@ export default function CashierRegisterBalancePage() {
     }
   }, [expensesLoading, mobilePaymentsLoading]);
 
+  const doubts =
+    Boolean(warnings?.length) || !baseStatus(baseTotal(pendingData?.money.cop.base)).ok;
+
   const bsPosBatches = watch("money.bs.pos_batches") || [];
 
   const bsPosTotal = bsPosBatches.reduce(
@@ -295,7 +314,7 @@ export default function CashierRegisterBalancePage() {
         >
           <Form onSubmit={handleSubmit(handlePreSubmit)} className="w-full h-fit">
             {/* Confirmation Modal */}
-            <Modal isOpen={isOpen} onOpenChange={onOpenChange}>
+            <Modal isOpen={isOpen} onOpenChange={onOpenChange} scrollBehavior="inside">
               <ModalContent>
                 {(onClose) => (
                   <>
@@ -303,16 +322,26 @@ export default function CashierRegisterBalancePage() {
                       ¿Confirmar el cierre de caja?
                     </ModalHeader>
                     <ModalBody>
-                      <p className="text-sm text-soft-light font-light">
-                        Esta acción no se puede deshacer
-                      </p>
+                      {pendingData ? (
+                        <CloseSummary
+                          money={pendingData.money}
+                          expenses={expenses}
+                          mobilePayments={mobilePayments}
+                          warnings={warnings}
+                        />
+                      ) : null}
                     </ModalBody>
                     <ModalFooter>
                       <Button color="danger" variant="light" onPress={onClose}>
-                        Cerrar
+                        Volver a revisar
                       </Button>
-                      <Button color="primary" onPress={onSubmit}>
-                        Confirmar cierre
+                      <Button
+                        color={doubts ? "warning" : "primary"}
+                        isDisabled={warnings === undefined}
+                        isLoading={isLoading}
+                        onPress={onSubmit}
+                      >
+                        {doubts ? "Cerrar de todos modos" : "Confirmar cierre"}
                       </Button>
                     </ModalFooter>
                   </>
@@ -365,6 +394,22 @@ export default function CashierRegisterBalancePage() {
                   </InputGroupSection>
 
                   <div className="bg-layer-3 w-full gap-2 rounded-xl p-3 flex flex-col">
+                    <BaseCounter control={control} base={watch("money.cop.base")} />
+
+                    <div className="flex flex-col gap-2 w-full py-3">
+                      <h3 className="text-lg font-semibold">
+                        Paso 2: cuenta los pesos de las ventas
+                      </h3>
+                      <p className="text-sm text-soft-light">
+                        Todos los demás pesos, sin la base que ya apartaste.
+                      </p>
+                      <FormattedNumberInput
+                        control={control}
+                        name="money.cop.cash"
+                        placeholder="Pesos de las ventas"
+                      />
+                    </div>
+
                     <InputGroupSection title="Dólares">
                       <div className="flex gap-2">
                         <FormattedNumberInput
@@ -404,16 +449,6 @@ export default function CashierRegisterBalancePage() {
                           control={control}
                           name="money.usd.cash3"
                           placeholder="Efectivo 3"
-                        />
-                      </div>
-                    </InputGroupSection>
-
-                    <InputGroupSection title="Pesos colombianos">
-                      <div className="flex gap-2">
-                        <FormattedNumberInput
-                          control={control}
-                          name="money.cop.cash"
-                          placeholder="Efectivo"
                         />
                       </div>
                     </InputGroupSection>

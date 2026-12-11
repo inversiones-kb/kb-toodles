@@ -21,6 +21,8 @@ export const createRegisterBalanceSchema = z.object({
     cop: z.object({
       cash: z.coerce.number(),
       system: z.coerce.number().min(0, "El valor mínimo es 0"),
+      // What the cashier says stays in the drawer overnight (utils/cash-base).
+      base: z.record(z.coerce.number().min(0)).optional(),
     }),
     usd: z.object({
       cash1: z.coerce.number().min(0, "El valor mínimo es 0"),

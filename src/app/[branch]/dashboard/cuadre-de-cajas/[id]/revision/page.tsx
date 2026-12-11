@@ -41,6 +41,7 @@ import { MobilePayment } from "@/validations/mobile_payment.validations";
 import { transformMobilePayment } from "@/utils/normalizers/normalizeMobilePayments";
 import ExpenseRow from "@/components/cajero/ExpenseRow";
 import MobilePaymentRow from "@/components/cajero/MobilePaymentRow";
+import BaseRecord from "@/components/registerBalances/BaseRecord";
 import {
   adminUpdateExpense,
   adminDeleteExpense,
@@ -515,6 +516,7 @@ export default function CheckRegisterBalancePage() {
                           placeholder={"Sistema"}
                         />
                       </div>
+                      <BaseRecord base={watch("money.cop.base")} />
                     </InputGroupSection>
 
                     <InputGroupSection

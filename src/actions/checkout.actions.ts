@@ -4,10 +4,18 @@ import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
 import { isUserToken } from "@/lib/require-admin";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
+import { buildCashSummary } from "@/services/cash-summary.service";
 import { BRANCH_CHECKOUT_COUNT, type BusinessBranch } from "@/types/businessBranch.types";
-import { caracasDay, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
+import { caracasDay, closeWarnings, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
 
 const TIME_ZONE = "America/Caracas";
+const localTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TIME_ZONE,
+  hour12: false,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
 const dayStart = (date: string) => new Date(`${date}T00:00:00-04:00`);
 const valid = (branch: BusinessBranch, caja: number) =>
   Number.isInteger(caja) && caja >= 1 && caja <= (BRANCH_CHECKOUT_COUNT[branch] ?? 0);
@@ -53,13 +61,6 @@ export async function getUnclaimedSalesStart(
   if (!valid(branch, caja) || !(await isUserToken(idToken))) return null;
   try {
     const date = caracasDay(new Date());
-    const time = new Intl.DateTimeFormat("en-GB", {
-      timeZone: TIME_ZONE,
-      hour12: false,
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
     const [shifts, rows] = await Promise.all([
       shiftsOf(branch, caja).where("open_at", ">=", dayStart(date)).get(),
       adnQuery(branch, DAY_SALES_SQL, [date]),
@@ -67,7 +68,7 @@ export async function getUnclaimedSalesStart(
     const closes = shifts.docs
       .map((d) => d.data())
       .filter((d) => !d.is_deleted && d.closed_at)
-      .map((d) => time.format(d.closed_at.toDate()));
+      .map((d) => localTime.format(d.closed_at.toDate()));
     const sales = rows.filter((r) => Number(r.caja) === caja).map((r) => String(r.hora).slice(0, 8));
     const first = firstUnclaimedSale(sales, closes);
     return first ? new Date(`${date}T${first}-04:00`).toISOString() : null;
@@ -96,6 +97,38 @@ export async function getClosingTime(shiftId: string, idToken: string | undefine
     return closingTime(openAt, new Date(), openings).toISOString();
   } catch (e) {
     console.error("getClosingTime failed:", e);
+    return null;
+  }
+}
+
+// Compares what the cashier is about to close with ADN (punto, pago móvil and
+// whether the register sold at all). Returns only warning texts; null when it
+// could not check, which must never stop a close.
+export async function getCloseWarnings(
+  shiftId: string,
+  own: { pos: number; mobile: number },
+  idToken: string | undefined,
+): Promise<string[] | null> {
+  if (!(await isUserToken(idToken))) return null;
+  try {
+    const check = async () => {
+      const shift = (await adminDb!.collection("register_balances").doc(shiftId).get()).data();
+      const openAt: Date | undefined = shift?.open_at?.toDate();
+      const close = await getClosingTime(shiftId, idToken);
+      if (!shift || !openAt || !close || shift.status !== "OPEN") return null;
+      const { money, rowCount } = await buildCashSummary(
+        shift.branch,
+        caracasDay(openAt),
+        String(shift.checkout_number).padStart(2, "0"),
+        localTime.format(openAt),
+        localTime.format(new Date(close)),
+      );
+      return closeWarnings({ rowCount, pos: money.bs.pos_system, mobile: money.bs.mobile_system }, own);
+    };
+    // The cashier is waiting: a slow or unreachable server is "could not check".
+    return await Promise.race([check(), new Promise<null>((done) => setTimeout(done, 10_000, null))]);
+  } catch (e) {
+    console.error("getCloseWarnings failed:", e);
     return null;
   }
 }

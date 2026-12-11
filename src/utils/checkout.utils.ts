@@ -1,3 +1,6 @@
+import { computeBankDiffs } from "@/utils/reconciliation.utils";
+import type { RegisterBalance } from "@/validations/registerBalance.validations";
+
 // First sale of the day that no shift of this register can claim: anything after
 // the latest closing time (or any sale, if nobody has closed yet). Times are
 // HH:MM:SS, store local time.
@@ -35,4 +38,20 @@ export function closeReminderDue(branch: string, now: Date): boolean {
     minute: "2-digit",
   }).format(now);
   return time >= (REMIND_FROM[branch] ?? "19:00");
+}
+
+// What the cashier is told before closing. Never the ADN amounts: knowing them,
+// anyone could type whatever makes the shift match.
+export function closeWarnings(
+  adn: { rowCount: number; pos: number; mobile: number },
+  own: { pos: number; mobile: number },
+): string[] {
+  if (!adn.rowCount)
+    return ["ADN no tiene ventas en el horario de este turno. Revisa que sea la caja correcta y avisa al administrador."];
+  const bs = { pos: own.pos, pos_system: adn.pos, mobile: own.mobile, mobile_system: adn.mobile };
+  return computeBankDiffs({ money: { bs } } as RegisterBalance).map(({ label }) =>
+    label === "Punto"
+      ? "El punto no coincide. Revisa que estén todos los lotes y sus montos."
+      : "El pago móvil no coincide. Revisa que estén todos anotados y sus montos.",
+  );
 }

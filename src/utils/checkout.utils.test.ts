@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closeReminderDue, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
+import { closeReminderDue, closeWarnings, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
 
 test("first sale nobody claimed", () => {
   const sales = ["09:00:00", "07:46:16", "14:30:00"];
@@ -23,4 +23,13 @@ test("closing time stays on the opening day", () => {
 test("close reminder follows each store's evening", () => {
   assert.equal(closeReminderDue("colon", at("2026-12-04T18:45:00")), true);
   assert.equal(closeReminderDue("la-fria", at("2026-12-04T18:45:00")), false);
+});
+
+test("close warnings never carry ADN amounts", () => {
+  const adn = { rowCount: 3, pos: 138040, mobile: 15980 };
+  assert.deepEqual(closeWarnings(adn, { pos: 138040.02, mobile: 15980 }), []);
+  const both = closeWarnings(adn, { pos: 0, mobile: 0 });
+  assert.equal(both.length, 2);
+  assert.doesNotMatch(both.join(), /\d/);
+  assert.equal(closeWarnings({ rowCount: 0, pos: 0, mobile: 0 }, { pos: 0, mobile: 0 }).length, 1);
 });
