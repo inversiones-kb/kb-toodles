@@ -48,20 +48,22 @@ const linesNamed = (lines: OrderLine[], text: string) =>
     text,
   ).map((m) => m.line);
 
-export function orderTools(current: BusinessBranch, cards: Card[], catalog: Catalog, linksOf: () => Promise<LinkIndex>) {
+export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promise<LinkIndex>) {
   return {
     como_se_pide: tool({
       description: "En qué unidad se pide un producto (docena, bulto, paquete...) y en qué cantidades ha llegado antes. Úsalo cuando hables de cuánto pedir de un producto concreto.",
       inputSchema: z.object({ producto: z.string().min(2).max(60), sucursal }),
       execute: async ({ producto, sucursal: asked }) => {
-        const branch = asked ?? current;
-        const found = matchProducts(await catalog(branch), producto);
-        if (!found.length || found.length > 8) return { sucursal: branchName(branch), coincidencias: found.length, ejemplos: found.slice(0, 8).map((p) => p.name) };
+        const matches = await Promise.all(
+          (asked ? [asked] : BUSINESS_BRANCHES).map(async (branch) => matchProducts(await catalog(branch), producto).map((p) => ({ ...p, branch }))),
+        );
+        const found = matches.flat();
+        if (!found.length || found.length > 8) return { coincidencias: found.length, ejemplos: found.slice(0, 8).map((p) => `${p.name} (${branchName(p.branch)})`) };
         return Promise.all(
           found.map(async (p) => {
-            const h = await unitHistory(branch, p.code);
+            const h = await unitHistory(p.branch, p.code);
             return {
-              sucursal: branchName(branch),
+              sucursal: branchName(p.branch),
               producto: p.name,
               quedan: p.stock,
               pedido_antes_como: h.known ? `${h.known.unit}${h.known.pieces ? ` de ${h.known.pieces} piezas` : ""}` : "todavía no hay pedidos guardados",
@@ -84,7 +86,7 @@ export function orderTools(current: BusinessBranch, cards: Card[], catalog: Cata
           .array(
             z.object({
               producto: z.string().min(2).max(80).describe("Como ella lo nombra, p. ej. 'boxer ck algodon talla s', o su código."),
-              sucursal,
+              sucursal: sucursal.describe("Solo la tienda que ella dijo (o las dos si dijo 'cada una' o 'las dos'). Si no dijo tienda, omítela: no la rellenes ni repitas la línea para ambas."),
               cantidad: z.number().positive().max(1_000_000).optional(),
               unidad: z.string().max(20).optional().describe("docena, bulto, paquete, piezas... La que ella dijo, o la de la cifra de la que vienen hablando (si calculaste 216 piezas y pide 'esa cantidad', es piezas). Omitir solo si es un número suelto."),
               costo_por_unidad: z.number().positive().max(1e12).optional().describe("Costo en pesos de una de esas unidades."),
@@ -140,7 +142,20 @@ export function orderTools(current: BusinessBranch, cards: Card[], catalog: Cata
             problems.push(`"${asked.producto}" está pedido para las dos tiendas: pregunta para cuál es el cambio.`);
             continue;
           }
-          const branch = asked.sucursal ?? lineBranches[0] ?? current;
+          // Without a store: the one that has it. If both do, the quantity needs one, so ask.
+          let branch = asked.sucursal ?? lineBranches[0];
+          if (!branch) {
+            const having = [];
+            for (const b of BUSINESS_BRANCHES) {
+              const hits = matchProducts(await catalog(b), asked.producto);
+              if (hits.length) having.push({ b, names: hits.slice(0, 4).map((p) => p.name) });
+            }
+            if (having.length > 1) {
+              problems.push(`"${asked.producto}" está en las dos tiendas: pregunta para cuál es. ${having.map((h) => `${branchName(h.b)}: ${h.names.join(", ")}`).join(". ")}.`);
+              continue;
+            }
+            branch = having[0]?.b ?? BUSINESS_BRANCHES[0];
+          }
 
           let product: { code?: string; name: string; group: string };
           if (line?.links[branch]) product = { code: line.links[branch]!.code, name: line.links[branch]!.name, group: line.group };

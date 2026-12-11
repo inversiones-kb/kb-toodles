@@ -30,7 +30,7 @@ const today = () => caracasDay(new Date());
 
 /** Records what happened to proposed changes in today's chat. */
 const settle = (messages: Message[], ids: string[], state: ProposalState): Message[] =>
-  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => (c.type === "propuesta" && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
+  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => ((c.type === "propuesta" || c.type === "precio") && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
 
 // The answer being written lives here, so it survives going to another screen and back.
 let live: Message | null = null;
@@ -134,7 +134,7 @@ export default function HomeChatPage() {
       const res = await authFetch("/api/assistant", {
         method: "POST",
         // Only the last turns: enough for "¿y en Colón?" without paying for the whole chat.
-        body: JSON.stringify({ branch, messages: next.slice(-7).map((m) => ({ role: m.role, text: m.text.slice(0, 1400) + proposalNote(m.cards).slice(0, 600) })) }),
+        body: JSON.stringify({ messages: next.slice(-7).map((m) => ({ role: m.role, text: m.text.slice(0, 1400) + proposalNote(m.cards).slice(0, 600) })) }),
       });
       if (!res.ok || !res.body) reply.text = (await res.json().catch(() => null))?.message ?? reply.text;
       else {

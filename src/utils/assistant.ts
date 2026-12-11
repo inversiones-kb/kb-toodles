@@ -30,7 +30,10 @@ export type ProposalRow = {
   before?: { qty: number; unit: string; cost: number | null };
 };
 /** What became of a proposed change; none while it waits. */
-export type ProposalState = { status: "saved" | "dismissed" | "replaced"; savedId?: string };
+export type ProposalState = { status: "saved" | "dismissed" | "replaced" | "undone"; savedId?: string; /** Price changes: what happened, in words. */ result?: string };
+
+/** One store's product in a price change. */
+export type PriceItem = { branch: BusinessBranch; code: string; name: string; newName: string; from: number };
 
 export type Card =
   | { type: "cajas"; day: string; shifts: DayShiftSummary[] }
@@ -42,6 +45,7 @@ export type Card =
   | { type: "descuadres"; from: string; to: string; people: CashierMismatches[] }
   | { type: "gastos"; from: string; to: string; rows: ExpenseRow[]; total: number }
   | { type: "pedidos"; title: string; orders: OrderItem[] }
+  | ({ type: "precio"; id: string; price: number; item: PriceItem; note: string } & Partial<ProposalState>)
   | ({ type: "propuesta"; id: string; orderId: string | null; title: string; supplier?: string; changes: OrderChange[]; rows: ProposalRow[]; total: number } & Partial<ProposalState>);
 
 export const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -196,6 +200,7 @@ const STEP_LABELS: Record<string, string> = {
   gastos: "Revisando los gastos…",
   como_se_pide: "Viendo cómo se pide…",
   preparar_pedido: "Preparando el pedido…",
+  preparar_precio: "Preparando el cambio de precio…",
 };
 export const stepLabel = (tool: string) => STEP_LABELS[tool] ?? "Consultando…";
 
@@ -205,9 +210,15 @@ export const sentencesSoFar = (text: string) => withoutOffer(text.match(/^[\s\S]
 
 const proposalsIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "propuesta" ? [c] : []));
 
+const pricesIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "precio" ? [c] : []));
+
 /** What the model is told about the changes it proposed earlier: it only sees its own words otherwise. */
 export function proposalNote(cards: Card[] | undefined): string {
-  return proposalsIn(cards)
+  const prices = pricesIn(cards).map((c) => {
+    const state = c.status === "saved" ? "ya aplicado" : c.status === "undone" ? "deshecho" : c.status ? "descartado" : "SIN aplicar todavía";
+    return `\n[Nota de la app. Cambio de precio ${state}: ${c.item.name} (${c.item.branch}) de ${c.item.from} a ${c.price}]`;
+  });
+  return prices.join("") + proposalsIn(cards)
     .map((p) => {
       const state = p.status === "saved" ? "ya guardada" : p.status ? "descartada" : "SIN guardar todavía";
       const rows = p.rows.map((r) => `${r.name} (${r.branch}): ${r.removed ? "quitar" : `${r.qty} ${r.unit}${r.cost != null ? ` a ${r.cost}` : ""}`}`);
@@ -220,7 +231,9 @@ export function proposalNote(cards: Card[] | undefined): string {
 export function replacedBy(waiting: Card[] | undefined, fresh: Card[] | undefined): string[] {
   const next = proposalsIn(fresh);
   const key = (r: ProposalRow) => `${r.branch}|${r.name}`;
-  return proposalsIn(waiting)
-    .filter((old) => !old.status && next.some((n) => n.orderId === old.orderId && old.rows.every((r) => n.rows.some((x) => key(x) === key(r)))))
-    .map((p) => p.id);
+  // A newer price card for the same product takes the older one's place.
+  const priced = new Set(pricesIn(fresh).map((c) => `${c.item.branch}|${c.item.code}`));
+  const stale = pricesIn(waiting).filter((old) => !old.status && priced.has(`${old.item.branch}|${old.item.code}`));
+  const covered = proposalsIn(waiting).filter((old) => !old.status && next.some((n) => n.orderId === old.orderId && old.rows.every((r) => n.rows.some((x) => key(x) === key(r)))));
+  return [...stale, ...covered].map((p) => p.id);
 }

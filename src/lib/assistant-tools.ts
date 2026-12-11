@@ -6,6 +6,7 @@ import { adnQuery } from "@/lib/adn";
 import { CATALOG_SQL, ENTRIES_SQL, salesRangeSql } from "@/lib/adn-inventory-queries";
 import { moneyTools } from "@/lib/assistant-money";
 import { orderTools } from "@/lib/assistant-orders";
+import { priceTools } from "@/lib/assistant-prices";
 import { inTransit } from "@/lib/in-transit";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { cachedLinks } from "@/lib/product-links";
@@ -23,7 +24,7 @@ import { groupName, suggestGroups } from "@/utils/suggestions";
 import { signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 
-// What the assistant can look up. Nothing here writes (a draft order is only proposed, see assistant-orders.ts). Each tool returns a short
+// What the assistant can look up. Nothing here writes (draft orders and price changes are only proposed, see assistant-orders.ts and assistant-prices.ts). Each tool returns a short
 // answer for the model and pushes a card with the full figures for the screen.
 
 const CARD_ROWS = 60;
@@ -107,12 +108,13 @@ async function readOrders() {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown> & { id: string; status: OrderStatus; updated_at: string });
 }
 
-export function assistantTools(current: BusinessBranch, cards: Card[]) {
+export function assistantTools(cards: Card[]) {
   const both = (b?: BusinessBranch) => (b ? [b] : BUSINESS_BRANCHES);
 
   return {
     ...moneyTools(cards),
-    ...orderTools(current, cards, catalog, cachedLinks),
+    ...orderTools(cards, catalog, cachedLinks),
+    ...priceTools(cards, catalog, cachedLinks),
 
     cajas: tool({
       description: "No sirve para saber cuánto dinero ha entrado o llevan las cajas (para eso, entradas). Turnos de caja de las dos tiendas: quién la tuvo, horas y si cuadra. Sin fecha trae lo último conciliado (ayer, y hoy si ya hay algo). Los turnos de hoy se concilian en la madrugada siguiente y no se listan.",
@@ -176,16 +178,18 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
     }),
 
     productos: tool({
-      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Siempre trae las dos tiendas, una al lado de la otra; si ella nombró una sola, habla solo de esa.",
-      inputSchema: z.object({ texto: z.string().min(2).max(60) }),
-      execute: async ({ texto }) => {
-        const [links, searched] = await Promise.all([cachedLinks(), perBranch(BUSINESS_BRANCHES, async (b) => {
+      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Sin sucursal trae las dos tiendas, una al lado de la otra; pásala solo si ella nombró una.",
+      inputSchema: z.object({ texto: z.string().min(2).max(60), sucursal }),
+      execute: async ({ texto, sucursal: only }) => {
+        const [links, searched] = await Promise.all([cachedLinks(), perBranch(both(only), async (b) => {
           const all = await catalog(b);
           return { all, matched: matchProducts(all, texto) };
         })]);
         const { failed } = searched;
+        // A code that exists in both stores means those two products, not their linked twins.
+        const codeInBoth = /^\d{6}$/.test(texto.trim()) && searched.ok.length > 1 && searched.ok.every((r) => r.value.matched.length);
         const full = withTwins<InventoryProduct>(
-          links,
+          codeInBoth ? new Map() : links,
           Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.matched])),
           Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.all])),
         );
@@ -254,10 +258,10 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
     }),
 
     stock_bajo: tool({
-      description: "Productos de una sucursal que están por debajo de su mínimo, primero los agotados y los que más venden. Se puede limitar a un grupo o departamento (p. ej. 'papeleria').",
+      description: "Productos por debajo de su mínimo (sin sucursal, de las dos tiendas), primero los agotados y los que más venden. Se puede limitar a un grupo o departamento (p. ej. 'papeleria').",
       inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
       execute: async ({ sucursal: asked, grupo }) => {
-        const branch = asked ?? current;
+        const { ok, failed } = await perBranch(both(asked), async (branch) => {
         const { products, rows, sales } = await stockPicture(branch);
         const keep = grupo ? inNamed(branch, products, grupo) : () => true;
         const items = rows
@@ -280,14 +284,16 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
           agotados: items.filter((i) => i.stock <= 0).length,
           los_mas_urgentes: items.slice(0, MODEL_ROWS).map((i) => ({ ...i, weekly: Math.round(i.weekly * 10) / 10 })),
         };
+        });
+        return { tiendas: ok.map((r) => r.value), ...note(failed) };
       },
     }),
 
     que_pedir: tool({
-      description: "Sugerencia de qué conviene pedir en una sucursal (y cuántas piezas), descontando lo que ya viene en camino o está en borradores. Se puede limitar a un grupo o departamento.",
+      description: "Sugerencia de qué conviene pedir (sin sucursal, en las dos tiendas) y cuántas piezas, descontando lo que ya viene en camino o está en borradores. Se puede limitar a un grupo o departamento.",
       inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
       execute: async ({ sucursal: asked, grupo }) => {
-        const branch = asked ?? current;
+        const { ok, failed } = await perBranch(both(asked), async (branch) => {
         const rules = STOCK_RULES[branch] ?? [];
         const [{ products, rows, sales }, pending, orders, snooze] = await Promise.all([
           stockPicture(branch),
@@ -327,6 +333,8 @@ export function assistantTools(current: BusinessBranch, cards: Card[]) {
           })),
           ...(pending === null ? { aviso: "No se pudo revisar lo que ya está pedido: podría repetirse algo." } : {}),
         };
+        });
+        return { tiendas: ok.map((r) => r.value), ...note(failed) };
       },
     }),
 

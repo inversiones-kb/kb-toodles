@@ -4,7 +4,6 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { askAssistant, assistantReady } from "@/lib/assistant";
 import { adminUidOf } from "@/lib/require-admin";
-import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import type { AssistantEvent } from "@/utils/assistant";
 import { caracasDay } from "@/utils/checkout.utils";
 
@@ -15,7 +14,6 @@ export const maxDuration = 60;
 const DAILY_LIMIT = 120;
 
 const body = z.object({
-  branch: z.enum(BUSINESS_BRANCHES),
   messages: z
     .array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().min(1).max(2000) }))
     .min(1)
@@ -24,7 +22,7 @@ const body = z.object({
 });
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
 
-// POST { branch, messages } — one answer of the assistant, streamed as AssistantEvent lines (admins only, read-only tools).
+// POST { messages } — one answer of the assistant, streamed as AssistantEvent lines (admins only, read-only tools).
 export async function POST(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
   const parsed = body.safeParse(await request.json().catch(() => null));
@@ -45,7 +43,7 @@ export async function POST(request: Request) {
         } catch {}
       };
       try {
-        const answer = await askAssistant(parsed.data.branch, parsed.data.messages, undefined, send);
+        const answer = await askAssistant(parsed.data.messages, undefined, send);
         send({ type: "done", text: answer.text });
         // Tokens per day, to know what it really costs.
         await usage

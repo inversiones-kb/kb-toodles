@@ -70,7 +70,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "borrador: 15 docenas a 45000 (propone, no guarda)",
-    say: ["crea un borrador de pedido de 15 docenas de boxer ck algodon talla s a 45000 pesos"],
+    say: ["crea un borrador de pedido para la fría de 15 docenas de boxer ck algodon talla s a 45000 pesos"],
     check: (r) => {
       const c = card(r, "propuesta");
       if (!c) return ["sin tarjeta de propuesta"];
@@ -79,10 +79,19 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "cambio sobre lo propuesto: 'mejor 15 docenas'",
-    say: ["crea un borrador de 20 docenas de boxer ck algodon talla s a 45000 pesos", "mejor 15 docenas"],
+    say: ["crea un borrador para la fría de 20 docenas de boxer ck algodon talla s a 45000 pesos", "mejor 15 docenas"],
     check: (r) => {
       const c = card(r, "propuesta");
       return !c ? ["sin tarjeta de propuesta"] : c.total === 675000 ? [] : [`total ${c.total}, esperado 675000`];
+    },
+  },
+  {
+    name: "precio: propone el cambio, no dice que ya cambió",
+    say: ["cámbiale el precio al 090053 a 12 mil en colón"],
+    check: (r) => {
+      const c = card(r, "precio");
+      if (!c) return ["sin tarjeta de precio"];
+      return [...(c.price === 12000 ? [] : [`precio ${c.price}, esperado 12000`]), ...(/(ya (se )?cambi|qued[oó] (en|cambiado)|actualicé|cambié)/i.test(r.text) ? ["dice que ya cambió"] : [])];
     },
   },
   {
@@ -105,7 +114,7 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.includes("--tools")) {
     const cards: Card[] = [];
-    const tools = assistantTools("la-fria", cards) as unknown as Record<string, { execute: (input: object) => Promise<unknown> }>;
+    const tools = assistantTools(cards) as unknown as Record<string, { execute: (input: object) => Promise<unknown> }>;
     for (const [name, input] of Object.entries(TOOL_CALLS)) {
       const started = Date.now();
       const out = await tools[name].execute(input);
@@ -129,7 +138,7 @@ async function main() {
       try {
         for (const say of scenario.say) {
           turns.push({ role: "user", text: say });
-          last = await askAssistant("la-fria", turns, spec);
+          last = await askAssistant(turns, spec);
           turns.push({ role: "assistant", text: last.text });
           tokens += (last.usage.inputTokens ?? 0) + (last.usage.outputTokens ?? 0);
         }

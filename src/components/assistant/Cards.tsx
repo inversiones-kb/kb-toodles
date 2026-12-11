@@ -2,6 +2,7 @@
 
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { Card, ProposalState } from "@/utils/assistant";
+import PriceProposal from "@/components/assistant/PriceProposal";
 import Proposal from "@/components/assistant/Proposal";
 import { METHODS_OF } from "@/utils/cash-methods";
 import { type DayShiftSummary, signedBs, signedCop } from "@/utils/today";
@@ -65,6 +66,7 @@ const Row = ({ children }: { children: React.ReactNode }) => <div className="bor
 
 export default function AssistantCard({ card, onProposal }: { card: Card; onProposal?: (id: string, state: ProposalState) => void }) {
   if (card.type === "propuesta") return <Proposal card={card} onChange={onProposal} />;
+  if (card.type === "precio") return <PriceProposal card={card} onChange={onProposal} />;
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;
 
   if (card.type === "productos") {
