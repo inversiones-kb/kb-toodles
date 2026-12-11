@@ -3,7 +3,7 @@ import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { computeBankDiffs, computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
-import { type DayShiftSummary, type OrderSummaryForToday, todayItems } from "@/utils/today";
+import { type DayShiftSummary, type OrderSummaryForToday, type RestockNotice, todayItems } from "@/utils/today";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 
 /** A Firestore timestamp as the Caracas time, "2:25 pm". */
@@ -73,11 +73,15 @@ export async function buildToday(branch: BusinessBranch) {
     .select("ref", "supplier", "status", "sent_at", "received_at", "rectified_at", "updated_at", "diff_count")
     .get();
 
+  const restockDocs = await Promise.all(BUSINESS_BRANCHES.map((b) => db.collection("restock_notice").doc(b).get()));
+  const restock = Object.fromEntries(BUSINESS_BRANCHES.flatMap((b, i) => (restockDocs[i].exists ? [[b, restockDocs[i].data() as RestockNotice]] : [])));
+
   const items = todayItems(
     shifts,
     orders.docs.map((d) => ({ id: d.id, ...d.data() }) as OrderSummaryForToday),
     branch,
     now,
+    restock,
   );
   return { items, day: yesterday };
 }

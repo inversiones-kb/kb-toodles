@@ -15,7 +15,7 @@ import { caracasDay } from "@/utils/checkout.utils";
 import { type AssistantEvent, type ProposalState, proposalNote, replacedBy } from "@/utils/assistant";
 import type { TodayItem } from "@/utils/today";
 import LogoImage from "@public/logo.svg";
-import { Button, Textarea } from "@heroui/react";
+import { Button, Modal, ModalBody, ModalContent, Textarea } from "@heroui/react";
 import { IconArrowDown, IconArrowUp, IconBoxSeam, IconCash, IconMenu2, IconPencilPlus, IconShoppingCart, IconSparkles, IconTag } from "@tabler/icons-react";
 import clsx from "clsx";
 import Image from "next/image";
@@ -72,6 +72,10 @@ export default function HomeChatPage() {
   // Scrolled up into the history (the last question is below the screen) / away from the top.
   const [away, setAway] = useState(false);
   const [belowTop, setBelowTop] = useState(false);
+  // The pending list opened over the conversation, so reading it doesn't move her place.
+  const [showPending, setShowPending] = useState(false);
+  // Set once she scrolls herself, so the opening position stops being corrected.
+  const moved = useRef(false);
 
   // Today's chat from this device; again when the app comes back to the front (it may be a new day).
   useEffect(() => {
@@ -115,11 +119,22 @@ export default function HomeChatPage() {
     return () => observer.disconnect();
   }, []);
 
-  // Only a new question (or opening the chat) moves the screen; the answer grows in place.
+  // Opening the chat shows its end (again once the pending list above has its final height); a new question goes to the top.
   const hasChat = messages.length > 0;
   useEffect(() => {
-    if (!hasChat) return;
-    const frame = requestAnimationFrame(() => lastQuestion.current?.scrollIntoView({ block: "start", behavior: askCount ? "smooth" : "auto" }));
+    const box = scroller.current;
+    const content = box?.firstElementChild;
+    if (!hasChat || askCount || !box || !content) return;
+    // Cards and the pending list settle after the first paint: keep the end in view until she scrolls herself.
+    const observer = new ResizeObserver(() => {
+      if (!moved.current) box.scrollTo({ top: box.scrollHeight });
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [askCount, hasChat]);
+  useEffect(() => {
+    if (!hasChat || !askCount) return;
+    const frame = requestAnimationFrame(() => lastQuestion.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
     return () => cancelAnimationFrame(frame);
   }, [askCount, hasChat]);
 
@@ -237,7 +252,8 @@ export default function HomeChatPage() {
       {hasChat && belowTop && !!pending.items?.length && (
         <button
           type="button"
-          onClick={() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" })}
+          onClick={() => setShowPending((v) => !v)}
+          aria-expanded={showPending}
           className="mx-auto mb-1 flex max-w-[calc(100%-2rem)] shrink-0 cursor-pointer items-center gap-2 rounded-full bg-light/[0.08] px-3.5 py-1.5 text-xs"
         >
           <span className="h-2 w-2 rounded-full bg-error" />
@@ -246,7 +262,15 @@ export default function HomeChatPage() {
       )}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scroller} onScroll={watchScroll} className="min-h-0 flex-1 overflow-y-auto px-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]" aria-live="polite">
+      <Modal isOpen={showPending && !!pending.items?.length} onOpenChange={setShowPending} placement="auto" scrollBehavior="inside" backdrop="blur" classNames={{ base: "bg-layer-3 max-sm:m-0 max-sm:rounded-b-none" }}>
+        <ModalContent>
+          <ModalBody className="px-4 pb-6 pt-3">
+            <span className="mx-auto h-1 w-10 rounded-full bg-light/20 sm:hidden" />
+            <Pending items={pending.items ?? []} />
+          </ModalBody>
+        </ModalContent>
+      </Modal>
+      <div ref={scroller} onScroll={watchScroll} onWheel={() => (moved.current = true)} onTouchStart={() => (moved.current = true)} className="min-h-0 flex-1 overflow-y-auto px-4 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]" aria-live="polite">
         <div className="mx-auto flex w-full max-w-xl flex-col gap-5 pb-6">
           <div className="flex items-center gap-3 pt-2">
             <Image src={LogoImage} alt="" width={40} height={40} className="h-auto w-9" />
@@ -303,8 +327,8 @@ export default function HomeChatPage() {
       {away && (
         <button
           type="button"
-          onClick={() => lastQuestion.current?.scrollIntoView({ block: "start", behavior: "smooth" })}
-          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-medium text-white shadow-lg"
+          onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" })}
+          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 cursor-pointer whitespace-nowrap items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-medium text-white shadow-lg"
         >
           <IconArrowDown size={14} /> Ir a la última respuesta
         </button>

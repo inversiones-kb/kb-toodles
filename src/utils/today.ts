@@ -55,14 +55,19 @@ export type OrderSummaryForToday = {
   diff_count?: number;
 };
 
+/** What the morning job counted for one store: products worth ordering and how many are out of stock. */
+export type RestockNotice = { at: string; total: number; out: number; top?: { name: string; total: number }[] };
+const RESTOCK_FRESH_HOURS = 36;
+
 export const signedCop = (n: number) => `${n < 0 ? "-" : "+"}$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
 export const signedBs = (n: number) => `${n < 0 ? "-" : "+"}Bs ${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(Math.abs(n))}`;
 const daysSince = (iso: string | null | undefined, now: number) => (iso ? Math.floor((now - Date.parse(iso)) / 864e5) : 0);
 const label = (o: OrderSummaryForToday) => (o.ref ? `#${o.ref}` : o.supplier || "sin proveedor");
 const names = (orders: OrderSummaryForToday[]) => orders.slice(0, 3).map(label).join(", ") + (orders.length > 3 ? "…" : "");
+const n = (v: number) => new Intl.NumberFormat("es-CO").format(v);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForToday[], branch: BusinessBranch, now: number): TodayItem[] {
+export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForToday[], branch: BusinessBranch, now: number, restock: Partial<Record<BusinessBranch, RestockNotice>> = {}): TodayItem[] {
   const items: TodayItem[] = [];
   // Yesterday in Caracas (UTC-4, no daylight saving).
   const day = new Date(now - 864e5 - 4 * 36e5).toISOString().slice(0, 10);
@@ -119,6 +124,20 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
   order("late", "warning", `${plural(late.length, "pedido lleva", "pedidos llevan")} más de ${LATE_ORDER_DAYS} días sin llegar`, late);
   const drafts = orders.filter((o) => o.status === "DRAFT" && daysSince(o.updated_at, now) >= STALE_DRAFT_DAYS);
   order("drafts", "default", `${plural(drafts.length, "borrador", "borradores")} sin enviar`, drafts);
+
+  for (const b of BUSINESS_BRANCHES) {
+    const r = restock[b];
+    if (!r || !r.total || now - Date.parse(r.at) > RESTOCK_FRESH_HOURS * 36e5) continue;
+    const time = new Date(r.at).toLocaleTimeString("en-US", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).toLowerCase();
+    items.push({
+      id: `restock:${b}`,
+      area: "pedidos",
+      tone: "warning",
+      title: `${BUSINESS_BRANCH_MAP[b].title}: ${n(r.total)} por pedir${r.out ? ` (${n(r.out)} ${r.out === 1 ? "agotado" : "agotados"})` : ""}`,
+      detail: [r.top?.length ? `Primero: ${r.top.map((g) => `${g.name} ${n(g.total)}`).join(", ")}` : "", `Contado a las ${time}`].filter(Boolean).join("\n"),
+      href: `/${b}/dashboard/por-pedir`,
+    });
+  }
 
   const weight = { danger: 0, warning: 1, default: 2 };
   return items.sort((a, b) => weight[a.tone] - weight[b.tone]);

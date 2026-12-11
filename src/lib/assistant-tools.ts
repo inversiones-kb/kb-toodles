@@ -20,7 +20,7 @@ import { inOrderingSeason } from "@/utils/events";
 import { buildInventory, categoryName, type InventoryProduct } from "@/utils/inventory.utils";
 import { linkedTo, withTwins } from "@/utils/link-index";
 import { belowMinimum, weeklyPace } from "@/utils/stock-minimums";
-import { groupName, suggestGroups } from "@/utils/suggestions";
+import { groupName, suggest, suggestGroups } from "@/utils/suggestions";
 import { signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 
@@ -106,6 +106,48 @@ async function readOrders() {
     .select("ref", "supplier", "status", "line_count", "diff_count", "product_keys", "created_at", "updated_at", "sent_at", "received_at")
     .get();
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown> & { id: string; status: OrderStatus; updated_at: string });
+}
+
+/** What is worth ordering now in one store: the same inputs for the chat and the morning count. */
+async function restockSetup(branch: BusinessBranch, grupo?: string) {
+  const rules = STOCK_RULES[branch] ?? [];
+  if (!adminDb) throw new Error("Firestore unavailable");
+  const [{ products, rows, sales }, pending, orders, snooze] = await Promise.all([
+    stockPicture(branch),
+    inTransit(branch).catch(() => null),
+    readOrders(),
+    adminDb.collection("order_snooze").doc(branch).get(),
+  ]);
+  const inDrafts = orders
+    .filter((o) => o.status === "DRAFT")
+    .flatMap((o) => (o.product_keys as string[] | undefined) ?? [])
+    .filter((k) => k.startsWith(`${branch}:`))
+    .map((k) => k.slice(branch.length + 1));
+  const snoozed = Object.entries((snooze.data()?.items ?? {}) as Record<string, number>)
+    .filter(([, until]) => until > Date.now())
+    .map(([code]) => code);
+  const today = caracasDay(new Date());
+  const group = (p: InventoryProduct) => groupName(p, rules, departmentOf(branch));
+  const keep = grupo ? inNamed(branch, products, grupo) : (p: InventoryProduct) => inOrderingSeason(group(p), today);
+  return {
+    pending,
+    group,
+    rows: rows.filter((r) => keep(r.product)),
+    options: { sales, pending: pending ?? {}, skip: new Set([...snoozed, ...inDrafts]) },
+  };
+}
+
+/** How many products are worth ordering in a store, how many are out of stock, and the 3 most urgent groups. */
+export async function restockCount(branch: BusinessBranch) {
+  const { rows, options, group } = await restockSetup(branch);
+  const found = suggest(rows, options);
+  const byGroup = new Map<string, { total: number; score: number }>();
+  for (const { suggestion: x } of found) {
+    const g = byGroup.get(group(x.product)) ?? { total: 0, score: 0 };
+    byGroup.set(group(x.product), { total: g.total + 1, score: g.score + x.score });
+  }
+  const top = [...byGroup].sort(([, a], [, b]) => b.score - a.score).slice(0, 3).map(([name, g]) => ({ name, total: g.total }));
+  return { total: found.length, out: found.filter((f) => f.suggestion.product.stock <= 0).length, top };
 }
 
 export function assistantTools(cards: Card[]) {
@@ -294,30 +336,8 @@ export function assistantTools(cards: Card[]) {
       inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
       execute: async ({ sucursal: asked, grupo }) => {
         const { ok, failed } = await perBranch(both(asked), async (branch) => {
-        const rules = STOCK_RULES[branch] ?? [];
-        const [{ products, rows, sales }, pending, orders, snooze] = await Promise.all([
-          stockPicture(branch),
-          inTransit(branch).catch(() => null),
-          readOrders(),
-          adminDb!.collection("order_snooze").doc(branch).get(),
-        ]);
-        const inDrafts = orders
-          .filter((o) => o.status === "DRAFT")
-          .flatMap((o) => (o.product_keys as string[] | undefined) ?? [])
-          .filter((k) => k.startsWith(`${branch}:`))
-          .map((k) => k.slice(branch.length + 1));
-        const snoozed = Object.entries((snooze.data()?.items ?? {}) as Record<string, number>)
-          .filter(([, until]) => until > Date.now())
-          .map(([code]) => code);
-        const today = caracasDay(new Date());
-        const group = (p: InventoryProduct) => groupName(p, rules, departmentOf(branch));
-        const keep = grupo ? inNamed(branch, products, grupo) : (p: InventoryProduct) => inOrderingSeason(group(p), today);
-        const { groups } = suggestGroups(rows.filter((r) => keep(r.product)), {
-          sales,
-          pending: pending ?? {},
-          skip: new Set([...snoozed, ...inDrafts]),
-          groupOf: (r) => group(r.product),
-        });
+        const { rows, options, group, pending } = await restockSetup(branch, grupo);
+        const { groups } = suggestGroups(rows, { ...options, groupOf: (r) => group(r.product) });
         const shaped = groups.map((g) => ({
           name: g.key,
           total: g.items.length + g.rest.length,

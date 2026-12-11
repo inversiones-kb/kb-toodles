@@ -70,3 +70,13 @@ test("card terminal and mobile payments must match to the cent", async () => {
   const [item] = todayItems([shift({ bank: found })], [], "la-fria", now);
   assert.equal(item.detail, "Caja 1 (Ana): pago móvil +Bs 0,99");
 });
+
+test("what to order shows per store with the out-of-stock count, and goes stale", () => {
+  const at = new Date(now - 4 * 36e5).toISOString();
+  const items = todayItems([], [], "la-fria", now, { "la-fria": { at, total: 1773, out: 1008, top: [{ name: "Juguetería", total: 156 }] }, colon: { at, total: 0, out: 0 } });
+  assert.deepEqual(items.map((i) => i.title), ["La Fría: 1.773 por pedir (1.008 agotados)"]);
+  assert.match(items[0].detail, /Primero: Juguetería 156/);
+  assert.equal(items[0].href, "/la-fria/dashboard/por-pedir");
+  const old = new Date(now - 40 * 36e5).toISOString();
+  assert.deepEqual(todayItems([], [], "la-fria", now, { "la-fria": { at: old, total: 3, out: 1 } }), []);
+});

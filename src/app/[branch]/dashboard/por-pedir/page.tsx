@@ -22,7 +22,7 @@ import { belowMinimum, ORDER_WEEKS, weeklyPace } from "@/utils/stock-minimums";
 import { groupName, SNOOZE_DAYS, suggest } from "@/utils/suggestions";
 import { categoryName, InventoryProduct } from "@/utils/inventory.utils";
 import { groupRows, Side, StoreRow, transferable } from "@/utils/two-stores";
-import { Button, Checkbox, Chip, Input, Spinner } from "@heroui/react";
+import { Button, Checkbox, Chip, Input } from "@heroui/react";
 import { IconChevronDown, IconListCheck } from "@tabler/icons-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -167,7 +167,6 @@ export default function ToOrderPage() {
               {BUSINESS_BRANCH_MAP[s.branch].title}: {s.error}
             </p>
           ))}
-          {!data && down.length < 2 && <Spinner className="py-10" label="Revisando existencias y ventas de las dos tiendas…" />}
           {[laFria, colon].some((s) => s.pending === null) && <p className="text-xs text-warning">No se pudo revisar lo que ya está pedido: podría repetirse algo.</p>}
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm font-medium">¿Para cuánto tiempo quieres comprar?</p>
@@ -177,6 +176,14 @@ export default function ToOrderPage() {
               </Button>
             ))}
           </div>
+          {!data && down.length < 2 && (
+            <div className="flex flex-col gap-2" aria-busy>
+              <p className="text-xs text-soft-light">Revisando existencias y ventas de las dos tiendas…</p>
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-[66px] animate-pulse rounded-2xl bg-layer-3" style={{ animationDelay: `${i * 120}ms` }} />
+              ))}
+            </div>
+          )}
           {data && data.groups.length > 0 && (
             <p className="text-xs text-soft-light">
               Abajo está lo que se está acabando, con la cantidad sugerida para ese tiempo. Cámbiala si quieres, desmarca lo que no vas a pedir y
@@ -326,11 +333,12 @@ function GroupCard({
             {!open && ` · ${group.items.slice(0, 2).map(nameOf).join(", ")}…`}
           </p>
         </div>
-        <IconChevronDown size={18} className={open ? "rotate-180 transition-transform" : "transition-transform"} />
+        <IconChevronDown size={18} className={`transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
       </button>
 
-      {open && (
-        <>
+      {/* Always mounted so it can slide: the row height goes from 0 to its content (grid rows 0fr -> 1fr). */}
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`} inert={!open}>
+        <div className="flex min-h-0 flex-col gap-2 overflow-hidden">
           {event && <p className="text-xs text-warning">{event}</p>}
           {whole && (
             <Input
@@ -464,8 +472,8 @@ function GroupCard({
               </Button>
             </div>
           </div>
-        </>
-      )}
+        </div>
+      </div>
     </div>
   );
 }
