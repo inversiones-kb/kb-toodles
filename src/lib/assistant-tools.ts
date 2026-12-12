@@ -109,7 +109,7 @@ async function readOrders() {
 }
 
 /** What is worth ordering now in one store: the same inputs for the chat and the morning count. */
-async function restockSetup(branch: BusinessBranch, grupo?: string) {
+async function restockSetup(branch: BusinessBranch, grupo?: string, texto?: string) {
   const rules = STOCK_RULES[branch] ?? [];
   if (!adminDb) throw new Error("Firestore unavailable");
   const [{ products, rows, sales }, pending, orders, snooze] = await Promise.all([
@@ -129,10 +129,12 @@ async function restockSetup(branch: BusinessBranch, grupo?: string) {
   const today = caracasDay(new Date());
   const group = (p: InventoryProduct) => groupName(p, rules, departmentOf(branch));
   const keep = grupo ? inNamed(branch, products, grupo) : (p: InventoryProduct) => inOrderingSeason(group(p), today);
+  // A named product ('lentes') ignores the season: she asked for it. Only products that sell reach `rows`, so no dormant ones.
+  const named = texto ? new Set(matchProducts(rows.map((r) => r.product), texto).map((p) => p.code)) : null;
   return {
     pending,
     group,
-    rows: rows.filter((r) => keep(r.product)),
+    rows: rows.filter((r) => (named ? named.has(r.product.code) : keep(r.product))),
     options: { sales, pending: pending ?? {}, skip: new Set([...snoozed, ...inDrafts]) },
   };
 }
@@ -221,11 +223,15 @@ export function assistantTools(cards: Card[]) {
 
     productos: tool({
       description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Sin sucursal trae las dos tiendas, una al lado de la otra; pásala solo si ella nombró una.",
-      inputSchema: z.object({ texto: z.string().min(2).max(60), sucursal }),
-      execute: async ({ texto, sucursal: only }) => {
+      inputSchema: z.object({
+        texto: z.string().min(2).max(60),
+        sucursal,
+        incluir_sin_movimiento: z.boolean().optional().describe("true solo si ella pide ver también los agotados que no se venden hace meses."),
+      }),
+      execute: async ({ texto, sucursal: only, incluir_sin_movimiento }) => {
         const [links, searched] = await Promise.all([cachedLinks(), perBranch(both(only), async (b) => {
-          const all = await catalog(b);
-          return { all, matched: matchProducts(all, texto) };
+          const [all, sales] = await Promise.all([catalog(b), readSalesCache(b).then((c) => c?.sales ?? null).catch(() => null)]);
+          return { all, matched: matchProducts(all, texto), sales };
         })]);
         const { failed } = searched;
         // A code that exists in both stores means those two products, not their linked twins.
@@ -235,12 +241,23 @@ export function assistantTools(cards: Card[]) {
           Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.matched])),
           Object.fromEntries(searched.ok.map(({ branch, value }) => [branch, value.all])),
         );
-        const ok = searched.ok.map(({ branch }) => ({ branch, value: full[branch]! }));
+        // Out of stock and not sold in 6 months: discontinued, only noise. Hidden unless she asks (and counted, so she knows).
+        const hidden: Partial<Record<BusinessBranch, number>> = {};
+        const ok = searched.ok.map(({ branch, value }) => {
+          const sales = value.sales;
+          const all = full[branch]!;
+          const keep = incluir_sin_movimiento || !sales ? all : all.filter((p) => p.stock > 0 || (sales[p.code]?.n ?? 0) >= 1);
+          // What sells most first, so the sample and the card show what matters.
+          if (sales) keep.sort((a, b) => (sales[b.code]?.u ?? 0) - (sales[a.code]?.u ?? 0));
+          hidden[branch] = all.length - keep.length;
+          return { branch, value: keep };
+        });
         const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))), links);
         if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: items.slice(0, CARD_ROWS) });
         return {
           filas_juntando_las_dos_tiendas: items.length,
           productos_por_tienda: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.length])),
+          ...(Object.values(hidden).some(Boolean) ? { ocultos_agotados_sin_ventas_en_6_meses: Object.fromEntries(ok.map(({ branch }) => [branchName(branch), hidden[branch] ?? 0])) } : {}),
           existencias_totales: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.reduce((s, p) => s + p.stock, 0)])),
           muestra: items.slice(0, MODEL_ROWS),
           ...note(failed),
@@ -333,10 +350,14 @@ export function assistantTools(cards: Card[]) {
 
     que_pedir: tool({
       description: "Sugerencia de qué conviene pedir (sin sucursal, en las dos tiendas) y cuántas piezas, descontando lo que ya viene en camino o está en borradores. Se puede limitar a un grupo o departamento.",
-      inputSchema: z.object({ sucursal, grupo: z.string().max(60).optional() }),
-      execute: async ({ sucursal: asked, grupo }) => {
+      inputSchema: z.object({
+        sucursal,
+        grupo: z.string().max(60).optional(),
+        texto: z.string().min(2).max(60).optional().describe("Producto o tipo de producto que ella quiere pedir, p. ej. 'lentes' o 'foami carta'. Úsalo siempre que diga 'quiero pedir X'."),
+      }),
+      execute: async ({ sucursal: asked, grupo, texto }) => {
         const { ok, failed } = await perBranch(both(asked), async (branch) => {
-        const { rows, options, group, pending } = await restockSetup(branch, grupo);
+        const { rows, options, group, pending } = await restockSetup(branch, grupo, texto);
         const { groups } = suggestGroups(rows, { ...options, groupOf: (r) => group(r.product) });
         const shaped = groups.map((g) => ({
           name: g.key,
