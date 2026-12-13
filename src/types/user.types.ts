@@ -1,9 +1,10 @@
-export const USER_ROLES = ["CASHIER", "VENDOR", "ADMIN"] as const;
+export const USER_ROLES = ["CASHIER", "VENDOR", "ADMIN", "STORE_ADMIN"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 export const USER_ROLE_MAP: Record<UserRole, { title: string }> = {
   CASHIER: { title: "Cajero" },
   VENDOR: { title: "Vendedor" },
   ADMIN: { title: "Administrador" },
+  STORE_ADMIN: { title: "Administrador de tienda" },
 };
 export const USER_ROLE_OPTIONS = USER_ROLES.map((key) => ({
   key, // Lo usaremos para el 'key' y 'value' del SelectItem

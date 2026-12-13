@@ -15,6 +15,7 @@ import {
   IconHours24,
   IconPackages,
   IconAlertTriangle,
+  IconReportMoney,
 } from "@tabler/icons-react";
 
 interface NavbarItem extends NavbarSection {
@@ -27,6 +28,12 @@ interface NavbarSection {
   items: Omit<NavbarItem, "items" | "mobile">[];
   mobile: boolean;
 }
+
+// What a store administrator sees: only the day sheet. The server and the layout enforce it; this only hides the rest.
+export const storeAdminNavbar = (data: NavbarSection[]) =>
+  data
+    .filter((s) => s.name === "Nómina")
+    .map((s) => ({ ...s, items: s.items.filter((i) => i.href.endsWith("/nomina/dia")), mobile: true }));
 
 // ? First items route must be entry path
 export const NAVBAR_DATA: NavbarSection[] = [
@@ -92,6 +99,28 @@ export const NAVBAR_DATA: NavbarSection[] = [
         name: "Crear",
         href: "/dashboard/empleados/crear",
         Icon: IconPlus,
+      },
+    ],
+    mobile: false,
+  },
+  {
+    name: "Nómina",
+    Icon: IconCash,
+    items: [
+      {
+        name: "Hoja del día",
+        href: "/dashboard/nomina/dia",
+        Icon: IconHours24,
+      },
+      {
+        name: "Quincena",
+        href: "/dashboard/nomina/quincena",
+        Icon: IconReportMoney,
+      },
+      {
+        name: "Sueldos",
+        href: "/dashboard/nomina",
+        Icon: IconCash,
       },
     ],
     mobile: false,

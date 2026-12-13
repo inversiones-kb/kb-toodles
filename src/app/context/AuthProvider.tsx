@@ -116,6 +116,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   nextRouter.replace(`/${fullUser.branch}/cajero`);
                 } else if (fullUser.role === "ADMIN") {
                   router.replace("/dashboard/hoy");
+                } else if (fullUser.role === "STORE_ADMIN") {
+                  nextRouter.replace(`/${fullUser.branch}/dashboard/nomina/dia`);
                 }
               }
             }

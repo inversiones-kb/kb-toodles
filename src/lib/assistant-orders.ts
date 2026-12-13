@@ -5,6 +5,8 @@ import { adminDb } from "@/config/firebase-admin";
 import { STOCK_RULES } from "@/data/stockRules";
 import { adnQuery } from "@/lib/adn";
 import { PRODUCT_ENTRIES_SQL } from "@/lib/adn-inventory-queries";
+import { familiesOf } from "@/lib/product-families";
+import { reservedCodes } from "@/lib/reserved-codes";
 import { MEMORY_COLLECTION, ORDERS_COLLECTION } from "@/lib/orders-db";
 import { readFormat, saveFormat } from "@/lib/order-formats";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
@@ -14,6 +16,7 @@ import { categoryName, type InventoryProduct } from "@/utils/inventory.utils";
 import { linkedTo, type LinkIndex } from "@/utils/link-index";
 import { applyChanges, type KnownUnit, type OrderChange, resolveQuantity, usualLot } from "@/utils/order-changes";
 import { canonicalUnit, draftLabel, orderTotal, piecesPerUnit } from "@/utils/orders.utils";
+import { nextCode, pickDepartment } from "@/utils/new-products";
 import { groupName } from "@/utils/suggestions";
 import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 
@@ -115,6 +118,8 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
               unidad: z.string().max(20).optional().describe("docena, bulto, paquete, piezas... La que ella dijo, o la de la cifra de la que vienen hablando (si calculaste 216 piezas y pide 'esa cantidad', es piezas). Omitir solo si es un número suelto."),
               costo_por_unidad: z.number().positive().max(1e12).optional().describe("Costo en pesos de una de esas unidades."),
               quitar: z.boolean().optional(),
+              nuevo: z.boolean().optional().describe("true SOLO si ella dice que es un producto nuevo que no existe en ninguna tienda. Necesita sucursal y departamento; la app le reserva el código."),
+              departamento: z.string().max(40).optional().describe("Departamento del producto nuevo: su nombre o sus dos dígitos. Si ella no lo dijo, pregúntalo."),
             }),
           )
           .max(40),
@@ -141,6 +146,9 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
         const problems: string[] = [];
         // The same product named for both stores goes on one line.
         const newIds = new Map<string, string>();
+        const noUnit = new Set<string>();
+        // Codes handed out in this call, so two new products of a department never get the same one.
+        const handedOut = new Map<BusinessBranch, string[]>();
 
         for (const asked of lineas) {
           const mine = linesNamed(lines, asked.producto);
@@ -162,6 +170,10 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
             continue;
           }
 
+          if (asked.nuevo && !asked.sucursal) {
+            problems.push(`"${asked.producto}" es nuevo: pregunta para qué tienda es (cada tienda lleva su propio código).`);
+            continue;
+          }
           if (!asked.sucursal && lineBranches.length > 1) {
             problems.push(`"${asked.producto}" está pedido para las dos tiendas: pregunta para cuál es el cambio.`);
             continue;
@@ -182,7 +194,24 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
           }
 
           let product: { code?: string; name: string; group: string };
-          if (line?.links[branch]) product = { code: line.links[branch]!.code, name: line.links[branch]!.name, group: line.group };
+          let isNew = false;
+          if (asked.nuevo && !line?.links[branch]) {
+            const all = await catalog(branch);
+            const prefixes = [...new Set(all.map((p) => p.code.slice(0, 2)))].sort().map((prefix) => ({ prefix, name: categoryName(branch, prefix) }));
+            const dept = pickDepartment(asked.departamento, prefixes);
+            if ("options" in dept) {
+              problems.push(`"${asked.producto}" es nuevo: pregunta en qué departamento va. Opciones: ${dept.options.join(", ")}.`);
+              continue;
+            }
+            const code = nextCode(dept.prefix, [...all.map((p) => p.code), ...(handedOut.get(branch) ?? [])], await reservedCodes(branch, dept.prefix).catch(() => []));
+            if (!code) {
+              problems.push(`El departamento ${dept.name} no tiene códigos libres.`);
+              continue;
+            }
+            handedOut.set(branch, [...(handedOut.get(branch) ?? []), code]);
+            product = { code, name: asked.producto.trim().toUpperCase(), group: dept.name };
+            isNew = true;
+          } else if (line?.links[branch]) product = { code: line.links[branch]!.code, name: line.links[branch]!.name, group: line.group };
           else {
             // A line that already has the other store's product takes its confirmed twin.
             const from = line && BUSINESS_BRANCHES.find((b) => b !== branch && line.links[b]);
@@ -202,13 +231,17 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
           }
 
           const onLine = line ? { unit: line.unit, pieces: line.pieces_per_unit ?? null } : null;
-          const history = onLine || !product.code ? null : await unitHistory(branch, product.code);
+          const history = onLine || isNew || !product.code ? null : await unitHistory(branch, product.code);
           const known = onLine ?? history?.known ?? null;
           const quantity = asked.cantidad ? resolveQuantity(asked.cantidad, asked.unidad, known, history?.lot ?? null) : null;
           if (asked.cantidad && !quantity) {
-            problems.push(
-              `Falta la unidad de "${product.name}": pregunta si son piezas, docenas, paquetes o bultos.${history?.lot ? ` Antes ha llegado en lotes de ${history.lot} piezas.` : ""}`,
-            );
+            const family = product.code ? (await familiesOf(branch, [product.code]).catch(() => null))?.get(product.code)?.family : undefined;
+            const lot = history?.lot ? ` Antes ha llegado en lotes de ${history.lot} piezas.` : "";
+            if (!family) problems.push(`Falta la unidad de "${product.name}": pregunta si son piezas, docenas, paquetes o bultos.${lot}`);
+            else if (!noUnit.has(family)) {
+              noUnit.add(family);
+              problems.push(`Falta la unidad de la familia «${family}» (p. ej. "${product.name}"): pregunta UNA vez por esa familia, no por el grupo ni por cada producto: ¿unidad, docena, paquete o bulto? ¿De cuántas piezas?${lot}`);
+            }
             continue;
           }
           if (!line && !quantity) {
@@ -230,6 +263,7 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
             unit,
             piecesPerUnit: quantity?.piecesPerUnit,
             cost: asked.costo_por_unidad ? asked.costo_por_unidad * (quantity?.costFactor ?? 1) : undefined,
+            ...(isNew ? { newProduct: true } : {}),
           });
           const after = applyChanges(lines, changes).find((l) => l.id === lineId || (!!product.code && l.links[branch]?.code === product.code))!;
           const per = piecesPerUnit(after) ?? (canonicalUnit(after.unit) === "und" ? 1 : null);
@@ -240,6 +274,7 @@ export function orderTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
             qty: after.qty[branch] ?? 0,
             unit: after.unit,
             pieces: per ? (after.qty[branch] ?? 0) * per : null,
+            ...(isNew ? { newCode: product.code } : {}),
             cost: after.cost ?? null,
             ...(had ? { before: { qty: had, unit: line!.unit, cost: line!.cost ?? null } } : {}),
             // Only a hint on screen: it is not written to the order.

@@ -8,7 +8,7 @@ import { z } from "zod";
 export const createUserSchema = z.object({
   name: z.string().min(1, "Ingresa el nombre del usuario"),
   last_name: z.string().min(1, "Ingresa el apellido del usuario"),
-  role: z.enum(["ADMIN", "CASHIER", "VENDOR"], {
+  role: z.enum(["ADMIN", "CASHIER", "VENDOR", "STORE_ADMIN"], {
     required_error: "El rol en la plataforma es obligatorio",
     invalid_type_error: "El rol seleccionado no es válido",
   }),

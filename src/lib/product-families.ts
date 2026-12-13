@@ -2,7 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { generateText } from "ai";
 import { adminDb } from "@/config/firebase-admin";
 import type { BusinessBranch } from "@/types/businessBranch.types";
-import { applyAnswer, applyConsolidation, type Department, type Family, type FamilyAnswer, mergeItems } from "@/utils/product-families";
+import { applyAnswer, applyBrandAnswer, applyConsolidation, type Department, type Family, type FamilyAnswer, mergeItems } from "@/utils/product-families";
 
 // One Firestore doc per branch and department (the first two digits of the code), with its families and items as
 // JSON strings: Firestore caps index entries per document, and a department is a few thousand products at most.
@@ -16,6 +16,30 @@ export async function readDepartment(branch: BusinessBranch, dept: string): Prom
 
 export const saveDepartment = (branch: BusinessBranch, dept: string, d: Department) =>
   col().doc(docId(branch, dept)).set({ families: JSON.stringify(d.families), items: JSON.stringify(d.items), updated_at: new Date().toISOString() });
+
+const groupsCache = new Map<string, { at: number; groups: Map<string, { family: string; group: string }> }>();
+
+/** The family and group each product sits in (code -> both), for the departments of these codes. Products without one are absent. */
+export async function familiesOf(branch: BusinessBranch, codes: string[]) {
+  const out = new Map<string, { family: string; group: string }>();
+  for (const dept of new Set(codes.map((c) => c.slice(0, 2)))) {
+    const key = `${branch}_${dept}`;
+    let hit = groupsCache.get(key);
+    if (!hit || Date.now() - hit.at > 5 * 60_000) {
+      const d = await readDepartment(branch, dept);
+      const groupOfFamily = new Map(d.families.map((f) => [f.name, f.group]));
+      hit = { at: Date.now(), groups: new Map(d.items.flatMap((e) => (e.f && groupOfFamily.get(e.f) ? [[e.c, { family: e.f, group: groupOfFamily.get(e.f)! }] as const] : []))) };
+      groupsCache.set(key, hit);
+    }
+    for (const [c, g] of hit.groups) out.set(c, g);
+  }
+  return out;
+}
+
+/** Just the group of each product. */
+export async function groupsOf(branch: BusinessBranch, codes: string[]) {
+  return new Map([...(await familiesOf(branch, codes))].map(([c, v]) => [c, v.group]));
+}
 
 export const FAMILY_MODEL = "claude-haiku-5-5";
 
@@ -117,6 +141,50 @@ export async function consolidateDepartment(branch: BusinessBranch, dept: string
       // A bad answer leaves this chunk as it was; run again to retry.
     }
     onChunk?.({ n: n + 1, of: chunks, families: d.families.length });
+  }
+  return d;
+}
+
+const brandPrompt = `Eres quien ordena el inventario de una tienda de papelería, juguetes y artículos varios. Todos estos productos son del MISMO GRUPO ("tipo de producto"). Tu trabajo es repartirlos en FAMILIAS: lo que se pide junto, con el mismo formato.
+Reglas:
+- Si el nombre trae una MARCA conocida (Offi-Esco, Primavera, Norma, Faber, Pelikan, Bernice, Kores, Sipega, Totto, ZP, etc.) y hay 3 o más productos de esa marca en este grupo: familia "<tipo> <marca>" (ej. "Calculadora Offi-Esco"). Si el formato o tamaño es realmente distinto (carta/oficio, 12 dígitos/científica), añade el formato.
+- Si no hay marca, o la marca tiene solo 1 o 2 productos: familia por tipo y formato, sin marca (ej. "Calculadora de bolsillo"). No hagas familias de 1 producto si pueden ir en una general del tipo.
+- Reutiliza EXACTAMENTE los nombres de familia que ya existen en la lista "Familias que ya existen" cuando el producto encaje. Mantén nombres cortos, en singular y con mayúscula inicial.
+- Colores, adornos, personajes o variaciones menores NO separan familias.
+- Devuelve TODOS los productos que te doy, con su código tal cual.
+Responde SOLO un JSON: {"productos":[{"c":"codigo","familia":"..."}]}`;
+
+/**
+ * Third pass: inside each group, families by brand + type (or by format when there is no brand), so that a family is
+ * what she orders together. Confirmed products are never moved. Saves after every call; a bad answer leaves that call as it was.
+ */
+export async function brandPass(branch: BusinessBranch, dept: string, products: { code: string; name: string }[], onStep?: (info: { group: string; n: number; of: number; families: number }) => void) {
+  const names = new Map(products.map((p) => [p.code, p.name]));
+  let d = await readDepartment(branch, dept);
+  const groups = [...new Set(d.families.map((f) => f.group))];
+  const size = 120;
+  for (const group of groups) {
+    const inGroup = new Set(d.families.filter((f) => f.group === group).map((f) => f.name));
+    const todo = d.items.filter((e) => e.f && inGroup.has(e.f) && e.s !== "ok" && names.has(e.c)).sort((a, b) => names.get(a.c)!.localeCompare(names.get(b.c)!));
+    if (todo.length < 2) continue;
+    const calls = Math.ceil(todo.length / size);
+    for (let n = 0; n < calls; n++) {
+      const part = todo.slice(n * size, (n + 1) * size);
+      const known = d.families.filter((f) => f.group === group).map((f) => f.name);
+      const lines = part.map((e) => `${e.c} | ${names.get(e.c)}`).join("\n");
+      try {
+        const { text } = await generateText({
+          model: createAnthropic()(FAMILY_MODEL),
+          system: `${brandPrompt}\nGrupo: ${group}\nFamilias que ya existen: ${known.slice(0, 120).join("; ")}`,
+          messages: [{ role: "user", content: lines }],
+        });
+        d = applyBrandAnswer(d, group, part.map((e) => e.c), JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)));
+        await saveDepartment(branch, dept, d);
+      } catch {
+        // leave this call as it was
+      }
+      onStep?.({ group, n: n + 1, of: calls, families: d.families.length });
+    }
   }
   return d;
 }

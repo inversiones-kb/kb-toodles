@@ -64,9 +64,10 @@ const EmployeeForm = ({
     defaultValues: initialData
       ? {
           shift: initialData.shift,
-          birthdate: parseDate(
-            dateToString(initialData.birthdate, "YYYY-MM-DD"),
-          ),
+          // Someone who registered themselves has no birthdate until the profile is completed.
+          birthdate: initialData.birthdate
+            ? parseDate(dateToString(initialData.birthdate, "YYYY-MM-DD"))
+            : (today(getLocalTimeZone()) as any),
           hired_at: parseDate(dateToString(initialData.hired_at, "YYYY-MM-DD")),
           doc_number: initialData.doc_number,
           doc_type: initialData.doc_type,
@@ -285,7 +286,7 @@ const EmployeeForm = ({
           </Select>
           <Input
             type="number"
-            label="Sueldo quincenal"
+            label="Sueldo mensual (se paga en 2 quincenas)"
             variant="bordered"
             size="sm"
             radius="lg"

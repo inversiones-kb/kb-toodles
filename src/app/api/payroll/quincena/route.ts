@@ -1,0 +1,50 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { adminDb } from "@/config/firebase-admin";
+import { computeQuincena, type Line, periodId } from "@/lib/payroll-period";
+import { adminUidOf } from "@/lib/require-admin";
+import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+
+export const dynamic = "force-dynamic";
+
+const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
+const query = z.object({ branch: z.enum(BUSINESS_BRANCHES), year: z.coerce.number().int().min(2024).max(2100), month: z.coerce.number().int().min(1).max(12), half: z.coerce.number().pipe(z.union([z.literal(1), z.literal(2)])) });
+const parse = (request: Request) => query.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+
+// GET — the quincena as it stands now, and its closed copy if the admin already closed it.
+export async function GET(request: Request) {
+  if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
+  const q = parse(request);
+  if (!q.success) return fail("Datos inválidos", 400);
+  const { branch, year, month, half } = q.data;
+  const [now, closed] = await Promise.all([computeQuincena(branch, year, month, half), adminDb.collection("payroll_periods").doc(periodId(branch, year, month, half)).get()]);
+  const saved = closed.data();
+  return NextResponse.json({ success: true, ...now, closed: saved ? { at: saved.closed_at as string, total: saved.total as number, lines: JSON.parse(saved.lines) as Line[] } : null });
+}
+
+// POST — close it: saves the lines as they are. Not while there are days nobody marked, so nothing is paid by guessing.
+export async function POST(request: Request) {
+  const uid = await adminUidOf(request);
+  if (!uid || !adminDb) return fail("No autorizado", 401);
+  const q = parse(request);
+  if (!q.success) return fail("Datos inválidos", 400);
+  const { branch, year, month, half } = q.data;
+  const { lines } = await computeQuincena(branch, year, month, half);
+  const open = lines.filter((l) => l.unmarked.length);
+  if (open.length) return fail(`Faltan días por marcar: ${open.map((l) => `${l.name.split(" ")[0]} (${l.unmarked.length})`).join(", ")}.`, 409);
+  await adminDb
+    .collection("payroll_periods")
+    .doc(periodId(branch, year, month, half))
+    .set({ branch, year, month, half, lines: JSON.stringify(lines), total: lines.reduce((s, l) => s + l.net, 0), closed_at: new Date().toISOString(), closed_by: uid });
+  return NextResponse.json({ success: true });
+}
+
+// DELETE — reopen a closed quincena to correct it.
+export async function DELETE(request: Request) {
+  if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
+  const q = parse(request);
+  if (!q.success) return fail("Datos inválidos", 400);
+  const { branch, year, month, half } = q.data;
+  await adminDb.collection("payroll_periods").doc(periodId(branch, year, month, half)).delete();
+  return NextResponse.json({ success: true });
+}

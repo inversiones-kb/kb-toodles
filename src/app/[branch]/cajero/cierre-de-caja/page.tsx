@@ -115,6 +115,8 @@ export default function CashierRegisterBalancePage() {
       where("is_deleted", "==", false),
     ],
     [shift],
+    undefined,
+    !!shift,
   );
 
   const {
@@ -128,6 +130,8 @@ export default function CashierRegisterBalancePage() {
       where("is_deleted", "==", false),
     ],
     [shift],
+    undefined,
+    !!shift,
   );
 
   const {

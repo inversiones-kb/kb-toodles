@@ -102,7 +102,7 @@ export default function EmployeesPage() {
     { key: "name", label: "Nombre" },
     { key: "shift", label: "Turno" },
     { key: "doc_number", label: "Cédula" },
-    { key: "salary", label: "Salario" },
+    { key: "salary", label: "Sueldo mensual" },
     { key: "status", label: "Estado" },
     { key: "hired_at", label: "Contratación" },
     { key: "cv", label: "CV" },
@@ -154,7 +154,7 @@ export default function EmployeesPage() {
               color={
                 item.status === "ACTIVE"
                   ? "success"
-                  : item.status === "SUSPENDED"
+                  : item.status === "SUSPENDED" || item.status === "PENDING"
                     ? "warning"
                     : "danger"
               }

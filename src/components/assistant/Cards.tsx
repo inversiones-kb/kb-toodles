@@ -13,7 +13,7 @@ import { Chip } from "@heroui/react";
 import { IconCheck, IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import clsx from "clsx";
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 const num = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(n);
 const cop = (n: number) => `$${num(n)}`;
@@ -64,6 +64,98 @@ const Box = ({ title, aside, children }: { title: React.ReactNode; aside?: React
   </div>
 );
 
+/** One group as an accordion: the same shape for every list of products. Opens with a short slide. */
+function GroupBox({ name, meta, open, children }: { name: string; meta: React.ReactNode; open?: boolean; children: React.ReactNode }) {
+  const [isOpen, setIsOpen] = useState(!!open);
+  return (
+    <div className="border-t border-light/[0.06]">
+      <button type="button" onClick={() => setIsOpen(!isOpen)} aria-expanded={isOpen} className="flex w-full cursor-pointer items-center justify-between gap-2 py-2.5 text-left text-sm font-medium">
+        <span>{name}</span>
+        <span className="flex items-center gap-1 text-xs font-normal text-soft-light">
+          {meta} <IconChevronRight size={14} className={clsx("transition-transform duration-200", isOpen && "rotate-90")} />
+        </span>
+      </button>
+      <div className={clsx("grid transition-[grid-template-rows] duration-200 ease-out", isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+        <div className="overflow-hidden">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const byFamily = <T extends { family?: string }>(rows: T[]) => [...rows].sort((a, b) => (a.family ?? "~").localeCompare(b.family ?? "~"));
+/** The family's name above its products, only when it holds more than one: a family of a single product is just noise. */
+const captionOf = (rows: { family?: string }[]) => {
+  const size = new Map<string | undefined, number>();
+  for (const r of rows) size.set(r.family, (size.get(r.family) ?? 0) + 1);
+  return (j: number) => (rows[j].family !== rows[j - 1]?.family && (size.get(rows[j].family) ?? 0) > 1 ? rows[j].family ?? "Sin familia" : null);
+};
+const FamilyCaption = ({ label }: { label: string | null }) =>
+  label ? <p className="pt-1 text-[11px] uppercase tracking-wide text-soft-light">{label}</p> : null;
+
+const STORE_DOT: Record<BusinessBranch, string> = { "la-fria": "bg-sky-400", colon: "bg-emerald-400" };
+/** A store's mark (its own colour everywhere) glued to the figure, so a number never travels without its store. */
+const Store = ({ branch, children }: { branch: BusinessBranch; children: React.ReactNode }) => (
+  <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+    <span className={clsx("size-2 shrink-0 self-center rounded-full", STORE_DOT[branch])} />
+    <span className="text-soft-light">{BUSINESS_BRANCH_MAP[branch].title}</span>
+    {children}
+  </span>
+);
+const StockFigure = ({ stock }: { stock: number }) => (stock <= 0 ? <b className="font-semibold text-error">agotado</b> : <b className={clsx("font-semibold", stockTone(stock))}>{num(stock)}</b>);
+
+/** What is not urgent hides behind one line, with the same slide as the groups. */
+function Folded({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)} className="flex cursor-pointer items-center gap-1 py-2 text-xs text-primary">
+        {open ? "Ocultar los que están bien" : label} <IconChevronRight size={14} className={clsx("transition-transform duration-200", open && "rotate-90")} />
+      </button>
+      <div className={clsx("grid transition-[grid-template-rows] duration-200 ease-out", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+        <div className="overflow-hidden">{children}</div>
+      </div>
+    </>
+  );
+}
+
+/** A long list by her groups and families: each group is an accordion; with `attention`, only what needs action shows first. */
+function Grouped<T extends { group?: string; family?: string }>({ items, total, render, attention }: { items: T[]; total: number; render: (item: T) => React.ReactNode; attention?: (item: T) => boolean }) {
+  const groups = new Map<string, T[]>();
+  for (const p of items) groups.set(p.group ?? "Sin grupo", [...(groups.get(p.group ?? "Sin grupo") ?? []), p]);
+  if (groups.size < 2 && items.length <= 6) return <Rows items={items} total={total} first={6} render={render} />;
+  const list = [...groups]
+    .map(([n, r]) => {
+      const urgent = attention ? r.filter(attention) : r;
+      return { name: n, urgent: byFamily(urgent), rest: byFamily(attention ? r.filter((x) => !attention(x)) : []) };
+    })
+    .sort((a, b) => b.urgent.length - a.urgent.length);
+  const lines = (rows: T[]) => {
+    const caption = captionOf(rows);
+    return rows.map((p, j) => (
+      <div key={j}>
+        <FamilyCaption label={caption(j)} />
+        {render(p)}
+      </div>
+    ));
+  };
+  return (
+    <>
+      {list.map(({ name, urgent, rest }, i) => (
+        <GroupBox
+          key={name}
+          name={name}
+          meta={attention ? (urgent.length ? <><span className="text-warning">{urgent.length} por atender</span> · {urgent.length + rest.length}</> : <>todo bien · {rest.length}</>) : urgent.length}
+          open={list.length === 1 && i === 0}
+        >
+          {lines(urgent)}
+          {rest.length > 0 && <Folded label={`Ver los ${rest.length} que están bien`}>{lines(rest)}</Folded>}
+        </GroupBox>
+      ))}
+      {total > items.length && <p className="text-xs text-soft-light">Hay {total - items.length} más: pide algo más específico.</p>}
+    </>
+  );
+}
+
 const Row = ({ children }: { children: React.ReactNode }) => <div className="border-t border-light/[0.06] py-2.5">{children}</div>;
 
 /** One line for a card that was folded away: what it is, so she knows what she would open. */
@@ -73,7 +165,7 @@ function label(card: Card): string {
     case "productos": return `${card.title} · ${card.total} productos`;
     case "ventas": return `Vendido · ${card.title}`;
     case "faltantes": return `${card.title} · ${BUSINESS_BRANCH_MAP[card.branch].title}`;
-    case "pedir": return `Qué pedir · ${BUSINESS_BRANCH_MAP[card.branch].title}`;
+    case "pedir": return "Qué pedir";
     case "entradas": return "Dinero que entró";
     case "descuadres": return "Descuadres";
     case "gastos": return "Gastos";
@@ -111,42 +203,32 @@ function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: s
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;
 
   if (card.type === "productos") {
-    const stores = BUSINESS_BRANCHES.filter((b) => card.items.some((p) => p.stock[b] !== undefined));
-    const columns = { gridTemplateColumns: `minmax(0,1fr) repeat(${stores.length}, 3.75rem)` };
+    const needs = (p: (typeof card.items)[number]) => BUSINESS_BRANCHES.some((b) => p.stock[b] !== undefined && p.stock[b]! <= 5);
     return (
       <Box title={card.title} aside={`${card.total} productos`}>
-        <div className="grid gap-2 pb-1 text-right text-xs text-soft-light" style={columns}>
-          <span />
-          {stores.map((b) => (
-            <span key={b}>{BUSINESS_BRANCH_MAP[b].title}</span>
-          ))}
-        </div>
-        <Rows
+        <Grouped
           items={card.items}
           total={card.total}
-          first={4}
+          attention={needs}
           render={(p) => {
             const prices = [...new Set(BUSINESS_BRANCHES.flatMap((b) => (p.price[b] === undefined ? [] : [p.price[b]!])))];
             return (
               <Row key={`${p.code}|${p.name}`}>
-                <div className="grid items-center gap-2" style={columns}>
-                  <div className="min-w-0">
-                    <p className="text-sm">{cleanName(p.name)}</p>
-                    <p className={clsx("text-xs tabular-nums", prices.length > 1 ? "text-warning" : "text-soft-light")}>
-                      {prices.length > 1 ? `Precio distinto: ${stores.map((b) => `${BUSINESS_BRANCH_MAP[b].title} ${cop(p.price[b]!)}`).join(", ")}` : cop(prices[0])}
-                    </p>
-                  </div>
-                  {stores.map((b) => (
-                    <p key={b} className={clsx("text-right text-base font-semibold tabular-nums", p.stock[b] === undefined ? "text-soft-light" : stockTone(p.stock[b]!))}>
-                      {p.stock[b] === undefined ? "—" : p.stock[b]! <= 0 ? <span className="text-xs font-medium">agotado</span> : num(p.stock[b]!)}
-                    </p>
+                <p className="text-sm">{cleanName(p.name)}</p>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs">
+                  {BUSINESS_BRANCHES.filter((b) => p.stock[b] !== undefined).map((b) => (
+                    <Store key={b} branch={b}>
+                      <StockFigure stock={p.stock[b]!} />
+                      {prices.length > 1 && <span className="text-warning">{cop(p.price[b]!)}</span>}
+                    </Store>
                   ))}
+                  {prices.length === 1 && <span className="tabular-nums text-soft-light">{cop(prices[0])}</span>}
                 </div>
               </Row>
             );
           }}
         />
-        {stores.length > 1 && <p className="border-t border-light/[0.06] pt-2 text-xs text-soft-light">Las dos tiendas se unen por nombre y precio parecidos. “—” es que no encontré su pareja.</p>}
+        <p className="border-t border-light/[0.06] pt-2 text-xs text-soft-light">“Por atender” es agotado o con 5 o menos. Si una tienda no aparece, no encontré su pareja.</p>
       </Box>
     );
   }
@@ -173,11 +255,11 @@ function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: s
               <span className="w-12 shrink-0 text-right">{num(m.units)}</span>
             </div>
           ))}
-        <Rows
+        <Grouped
           items={card.items}
-          first={5}
+          total={card.items.length}
           render={(p) => (
-            <div key={`${p.code}|${p.name}`} className="flex justify-between gap-3 text-sm">
+            <div key={`${p.code}|${p.name}`} className="flex justify-between gap-3 py-1 text-sm">
               <span className="min-w-0">{p.name}</span>
               <span className="shrink-0 font-semibold">{num(p.total)}</span>
             </div>
@@ -190,7 +272,7 @@ function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: s
   if (card.type === "faltantes") {
     return (
       <Box title={`${card.title} · ${BUSINESS_BRANCH_MAP[card.branch].title}`} aside={`${card.total} productos`}>
-        <Rows
+        <Grouped
           items={card.items}
           total={card.total}
           render={(p) => (
@@ -210,38 +292,44 @@ function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: s
   }
 
   if (card.type === "pedir") {
+    // A card saved on the device before stores were joined has no `parts`: not shown, ask again.
+    if (!card.groups.every((g) => Array.isArray(g.totals))) return null;
     return (
-      <Box title={`Conviene pedir · ${BUSINESS_BRANCH_MAP[card.branch].title}`}>
-        {card.groups.map((g) => (
-          <div key={g.name} className="flex flex-col gap-1.5">
-            <p className="text-xs text-soft-light">
-              {g.name} · {g.total} productos
-            </p>
-            <Rows
-              items={g.items}
-              first={card.groups.length > 1 ? 3 : 8}
-              render={(p) => (
-                <Row key={p.code}>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm">{p.name}</p>
-                      <p className={clsx("text-xs", stockTone(p.stock))}>{p.stock <= 0 ? "Agotado" : `Quedan ${num(p.stock)}`}</p>
+      <Box title="Conviene pedir">
+        {card.groups.map((g, gi) => {
+          const items = byFamily(g.items);
+          const caption = captionOf(items);
+          return (
+            <GroupBox key={g.name} name={g.name} meta={g.totals.map((p) => `${BUSINESS_BRANCH_MAP[p.branch].title} ${p.total}`).join(" · ")} open={card.groups.length === 1 && gi === 0}>
+              {items.map((p, j) => (
+                <div key={p.stores.map((s) => `${s.branch}:${s.code}`).join("|")}>
+                  <FamilyCaption label={caption(j)} />
+                  <Row>
+                    <p className="text-sm">{p.name}</p>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs">
+                      {p.stores.map((x) => (
+                        <Store key={x.branch} branch={x.branch}>
+                          <StockFigure stock={x.stock} />
+                          {x.need > 0 ? (
+                            <span className="text-[11px] text-soft-light/70">sugerido {num(x.need)}</span>
+                          ) : (
+                            <span className="text-success">✓</span>
+                          )}
+                        </Store>
+                      ))}
                     </div>
-                    <p className="shrink-0 text-right text-sm">
-                      <span className="text-[11px] text-soft-light">pedir </span>
-                      <span className="font-semibold">{num(p.need)}</span>
-                    </p>
-                  </div>
-                </Row>
+                  </Row>
+                </div>
+              ))}
+              {onAsk && (
+                <button type="button" onClick={() => onAsk(`Arma el pedido del grupo ${g.name}, en las dos tiendas`)} className="flex items-center gap-1 py-2 text-xs text-primary">
+                  Preparar pedido de este grupo <IconChevronRight size={14} />
+                </button>
               )}
-            />
-          </div>
-        ))}
-        {onAsk && (
-          <button type="button" onClick={() => onAsk(`Arma el pedido de lo que conviene pedir en ${BUSINESS_BRANCH_MAP[card.branch].title}`)} className="flex items-center gap-1 self-start text-xs text-primary">
-            Armar el pedido <IconChevronRight size={14} />
-          </button>
-        )}
+            </GroupBox>
+          );
+        })}
+        <p className="border-t border-light/[0.06] pt-2 text-xs text-soft-light">«Sugerido» es lo que conviene pedir para cubrir unas 6 semanas de ventas (con la temporada). El stock mostrado es el de hoy; no se cuenta lo que ya viene en camino o está en un borrador.</p>
       </Box>
     );
   }

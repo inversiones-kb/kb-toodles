@@ -24,12 +24,14 @@ interface UseCollectionQueryResult<T> {
  * @param collectionName Nombre de la colección.
  * @param constraints Array de condiciones de Firestore (where, orderBy, limit, etc.).
  * @param deps Array de dependencias para controlar cuándo se vuelve a ejecutar el query.
+ * @param enabled En false no consulta nada (devuelve lista vacía): útil cuando aún no hay con qué filtrar.
  */
 export const useCollectionQuery = <T,>(
   collectionName: string,
   constraints: (QueryConstraint | QueryCompositeFilterConstraint)[] = [],
   deps: any[] = [],
   transform?: (data: QueryDocumentSnapshot<DocumentData, DocumentData>) => T, // 👈 Agregamos esta función opcional
+  enabled = true,
 ): UseCollectionQueryResult<T> => {
   const [data, setData] = useState<T[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -44,6 +46,11 @@ export const useCollectionQuery = <T,>(
 
   useEffect(() => {
     const fetchDocuments = async () => {
+      if (!enabled) {
+        setData([]);
+        setIsLoading(false);
+        return;
+      }
       setIsLoading(true);
       setError(null);
 
@@ -76,7 +83,7 @@ export const useCollectionQuery = <T,>(
 
     fetchDocuments();
     // En lugar de escuchar los objetos 'constraints', escuchamos el array de dependencias primitivas del usuario
-  }, [...deps, collectionName, tick]);
+  }, [...deps, collectionName, tick, enabled]);
 
   return { data, isLoading, error, refetch };
 };

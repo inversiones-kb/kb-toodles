@@ -17,6 +17,8 @@ export type OrderChange =
       unit: string;
       piecesPerUnit?: number | null;
       cost?: number | null;
+      /** A product not in ADN yet: its code is reserved when she confirms. */
+      newProduct?: boolean;
     }
   | { action: "remove"; lineId: string; branch?: BusinessBranch };
 
@@ -34,7 +36,7 @@ export function applyChanges(lines: OrderLine[], changes: OrderChange[]): OrderL
     }
     const link = c.code ? { code: c.code, name: c.name } : undefined;
     const at = result.findIndex((l) => l.id === c.lineId || (!!c.code && l.links[c.branch]?.code === c.code));
-    const old: OrderLine = result[at] ?? { id: c.lineId, description: c.name, group: c.group, links: {}, qty: {}, unit: c.unit, note: "" };
+    const old: OrderLine = result[at] ?? { id: c.lineId, description: c.name, group: c.group, links: {}, qty: {}, unit: c.unit, note: c.newProduct ? `Producto nuevo: código ${c.code} reservado. Cárgalo en ADN con ese código.` : "" };
     // A cost and a bundle size belong to one unit: they don't carry over to another.
     const sameUnit = canonicalUnit(old.unit) === canonicalUnit(c.unit);
     const next: OrderLine = {

@@ -54,6 +54,7 @@ export default function Proposal({ card, onChange }: { card: ProposalCard; onCha
           <div key={i} className="border-t border-light/[0.06] py-2.5">
             <p className="text-sm">{r.name}</p>
             <p className="text-xs text-soft-light">{BUSINESS_BRANCH_MAP[r.branch].title}</p>
+            {r.newCode && <p className="text-xs text-warning">Producto nuevo · código {r.newCode} (se reserva al confirmar)</p>}
             {r.removed ? (
               <p className="text-base font-semibold text-error">
                 Se quita ({num(r.before!.qty)} {unitName(r.before!.unit, r.before!.qty)})

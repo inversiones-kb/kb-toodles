@@ -1,0 +1,80 @@
+import { adminDb } from "@/config/firebase-admin";
+import type { Attendance } from "@/lib/attendance";
+import type { BusinessBranch } from "@/types/businessBranch.types";
+import { caracasDay } from "@/utils/checkout.utils";
+import { type DayMark, quincenaDates, quincenaPay } from "@/utils/payroll";
+
+// A quincena of one store, worked out from attendance and events with the rules of utils/payroll.ts. Closing saves the result as it was,
+// so a later change of salary never alters a closed quincena.
+export type Line = {
+  id: string;
+  name: string;
+  shift: string;
+  salary: number;
+  base: number;
+  dayValue: number;
+  absentDays: number;
+  extraDays: number;
+  bonuses: number;
+  deductions: number;
+  net: number;
+  /** Days to mark before closing (days before they were hired do not count). */
+  unmarked: string[];
+  absences: { date: string; paid: boolean; justified: boolean }[];
+  extras: string[];
+  events: { date: string; type: string; amount: number; note: string }[];
+};
+
+export const periodId = (branch: BusinessBranch, year: number, month: number, half: 1 | 2) => `${branch}_${year}-${String(month).padStart(2, "0")}-${half}`;
+
+export async function computeQuincena(branch: BusinessBranch, year: number, month: number, half: 1 | 2) {
+  const db = adminDb!;
+  const dates = quincenaDates(year, month, half);
+  const [from, to] = [dates[0], dates[dates.length - 1]];
+  const [people, marks, events] = await Promise.all([
+    db.collection("employees").where("branch", "==", branch).where("is_deleted", "==", false).get(),
+    // Only by date: a date range plus the store would need a composite index; a quincena is a few hundred small documents.
+    db.collection("attendance").where("date", ">=", from).where("date", "<=", to).get(),
+    db.collection("payroll_events").where("date", ">=", from).where("date", "<=", to).get(),
+  ]);
+  const days = marks.docs.map((d) => d.data() as Attendance).filter((d) => d.branch === branch);
+  const evs = events.docs.map((d) => d.data() as { employee_id: string; branch: string; date: string; type: string; amount: number; note: string }).filter((x) => x.branch === branch);
+  const lines: Line[] = [];
+  const noSalary: string[] = [];
+
+  for (const doc of people.docs) {
+    const e = doc.data();
+    if (e.status !== "ACTIVE") continue;
+    const name = `${e.name ?? ""} ${e.last_name ?? ""}`.trim();
+    const salary = Number(e.salary) || 0;
+    if (!salary) {
+      noSalary.push(name);
+      continue;
+    }
+    const mine = days.filter((d) => d.employee_id === doc.id);
+    const marksOf: DayMark[] = mine.map((d) => ({ date: d.date, status: d.status, paid: d.status === "ABSENT" && !!d.justified && !!d.paid }));
+    const hired = e.hired_at?.toDate ? caracasDay(e.hired_at.toDate()) : from;
+    const mineEvents = evs.filter((x) => x.employee_id === doc.id);
+    const sum = (type: string) => mineEvents.filter((x) => x.type === type).reduce((s, x) => s + (x.amount || 0), 0);
+    const pay = quincenaPay(salary, dates, marksOf, sum("BONUS"), sum("DEDUCTION"), hired);
+    lines.push({
+      id: doc.id,
+      name,
+      shift: String(e.shift ?? "FULL"),
+      salary,
+      base: pay.base,
+      dayValue: pay.dayValue,
+      absentDays: pay.absentDays,
+      extraDays: pay.extraDays,
+      bonuses: pay.bonuses,
+      deductions: pay.deductions,
+      net: pay.net,
+      unmarked: pay.unmarked.filter((d) => d >= hired),
+      absences: mine.filter((d) => d.status === "ABSENT").map((d) => ({ date: d.date, paid: !!d.justified && !!d.paid, justified: !!d.justified })).sort((a, b) => a.date.localeCompare(b.date)),
+      extras: mine.filter((d) => d.status === "WORKED_REST").map((d) => d.date).sort(),
+      events: mineEvents.map((x) => ({ date: x.date, type: x.type, amount: x.amount || 0, note: x.note })).sort((a, b) => a.date.localeCompare(b.date)),
+    });
+  }
+  lines.sort((a, b) => a.name.localeCompare(b.name));
+  return { dates, lines, noSalary };
+}

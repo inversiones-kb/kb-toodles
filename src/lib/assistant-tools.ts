@@ -10,6 +10,7 @@ import { priceTools } from "@/lib/assistant-prices";
 import { inTransit } from "@/lib/in-transit";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { cachedLinks } from "@/lib/product-links";
+import { familiesOf, groupsOf } from "@/lib/product-families";
 import { readSalesCache } from "@/lib/sales-cache";
 import { readDayShifts } from "@/lib/today";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
@@ -127,8 +128,15 @@ async function restockSetup(branch: BusinessBranch, grupo?: string, texto?: stri
     .filter(([, until]) => until > Date.now())
     .map(([code]) => code);
   const today = caracasDay(new Date());
-  const group = (p: InventoryProduct) => groupName(p, rules, departmentOf(branch));
-  const keep = grupo ? inNamed(branch, products, grupo) : (p: InventoryProduct) => inOrderingSeason(group(p), today);
+  // Her own grouping first (what she would order together: 'Bisturís', 'Lentes de lectura'), else the old rule groups.
+  const families = await groupsOf(branch, rows.map((r) => r.product.code)).catch(() => new Map<string, string>());
+  const group = (p: InventoryProduct) => families.get(p.code) ?? groupName(p, rules, departmentOf(branch));
+  const wantedGroup = grupo ? variants(normalize(grupo.trim())) : [];
+  // Built once: inNamed scans the whole catalog, so calling it per row made a group lookup take 20+ seconds.
+  const named_ = grupo ? inNamed(branch, products, grupo) : null;
+  const keep = named_
+    ? (p: InventoryProduct) => named_(p) || wantedGroup.some((w) => normalize(group(p)).startsWith(w))
+    : (p: InventoryProduct) => inOrderingSeason(group(p), today);
   // A named product ('lentes') ignores the season: she asked for it. Only products that sell reach `rows`, so no dormant ones.
   const named = texto ? new Set(matchProducts(rows.map((r) => r.product), texto).map((p) => p.code)) : null;
   return {
@@ -152,7 +160,7 @@ export async function restockCount(branch: BusinessBranch) {
   return { total: found.length, out: found.filter((f) => f.suggestion.product.stock <= 0).length, top };
 }
 
-export function assistantTools(cards: Card[]) {
+export function assistantTools(cards: Card[], arming = false) {
   const both = (b?: BusinessBranch) => (b ? [b] : BUSINESS_BRANCHES);
 
   return {
@@ -253,7 +261,17 @@ export function assistantTools(cards: Card[]) {
           return { branch, value: keep };
         });
         const items = mergeByBranch(ok.flatMap(({ branch, value }) => value.map((p) => ({ ...p, branch }))), links);
-        if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: items.slice(0, CARD_ROWS) });
+        // Her groups and families, so a long list opens as accordions instead of one endless column.
+        const shown = items.slice(0, 150); // collapsed by group, so many rows stay clean
+        const firstBranch = (p: (typeof shown)[number]) => BUSINESS_BRANCHES.find((b) => p.stock[b] !== undefined);
+        await Promise.all(
+          BUSINESS_BRANCHES.map(async (b) => {
+            const mine = shown.filter((p) => firstBranch(p) === b);
+            const info = await familiesOf(b, mine.map((p) => p.code)).catch(() => new Map<string, { family: string; group: string }>());
+            for (const p of mine) Object.assign(p, info.get(p.code));
+          }),
+        );
+        if (items.length) cards.push({ type: "productos", title: texto, total: items.length, items: shown });
         return {
           filas_juntando_las_dos_tiendas: items.length,
           productos_por_tienda: Object.fromEntries(ok.map(({ branch, value }) => [branchName(branch), value.length])),
@@ -305,7 +323,15 @@ export function assistantTools(cards: Card[]) {
         }
         const sorted = [...items.values()].sort((a, b) => b.total - a.total);
         const byMonth = [...months].sort(([a], [b]) => a.localeCompare(b)).map(([month, u]) => ({ month, units: u }));
-        if (sorted.length) cards.push({ type: "ventas", title: texto, from: desde, to: hasta, units, items: sorted.slice(0, CARD_ROWS), months: byMonth });
+        const shownSales = sorted.slice(0, 150);
+        await Promise.all(
+          BUSINESS_BRANCHES.map(async (b) => {
+            const mine = shownSales.filter((p) => BUSINESS_BRANCHES.find((x) => p.units[x] !== undefined) === b);
+            const info = await familiesOf(b, mine.map((p) => p.code)).catch(() => new Map<string, { family: string; group: string }>());
+            for (const p of mine) Object.assign(p, info.get(p.code));
+          }),
+        );
+        if (sorted.length) cards.push({ type: "ventas", title: texto, from: desde, to: hasta, units, items: shownSales, months: byMonth });
         return {
           productos_que_coinciden: Math.max(0, ...ok.map((r) => r.value.found.length)),
           unidades_por_sucursal: Object.fromEntries(ok.map(({ branch }) => [branchName(branch), units[branch]])),
@@ -336,7 +362,10 @@ export function assistantTools(cards: Card[]) {
           .sort((a, b) => Number(a.stock > 0) - Number(b.stock > 0) || b.weekly * b.value - a.weekly * a.value)
           .map(({ value: _value, ...item }) => item);
         const title = grupo ? `Stock bajo · ${grupo}` : "Stock bajo";
-        if (items.length) cards.push({ type: "faltantes", title, branch, total: items.length, items: items.slice(0, CARD_ROWS) });
+        const shown = items.slice(0, 150);
+        const info = await familiesOf(branch, shown.map((p) => p.code)).catch(() => new Map<string, { family: string; group: string }>());
+        for (const p of shown) Object.assign(p, info.get(p.code));
+        if (items.length) cards.push({ type: "faltantes", title, branch, total: items.length, items: shown });
         return {
           sucursal: branchName(branch),
           total: items.length,
@@ -354,28 +383,80 @@ export function assistantTools(cards: Card[]) {
         sucursal,
         grupo: z.string().max(60).optional(),
         texto: z.string().min(2).max(60).optional().describe("Producto o tipo de producto que ella quiere pedir, p. ej. 'lentes' o 'foami carta'. Úsalo siempre que diga 'quiero pedir X'."),
+        sin_tarjeta: z.boolean().optional().describe("true si solo necesitas los códigos para armar un pedido de un grupo que ya se mostró: no repite la tarjeta."),
       }),
-      execute: async ({ sucursal: asked, grupo, texto }) => {
+      execute: async ({ sucursal: asked, grupo, texto, sin_tarjeta }) => {
         const { ok, failed } = await perBranch(both(asked), async (branch) => {
         const { rows, options, group, pending } = await restockSetup(branch, grupo, texto);
-        const { groups } = suggestGroups(rows, { ...options, groupOf: (r) => group(r.product) });
+        const { groups, otherGroups } = suggestGroups(rows, { ...options, groupOf: (r) => group(r.product) });
         const shaped = groups.map((g) => ({
           name: g.key,
           total: g.items.length + g.rest.length,
           items: g.items.map((i) => ({ code: i.product.code, name: i.product.name, stock: i.product.stock, need: i.need })),
         }));
-        if (shaped.length) cards.push({ type: "pedir", branch, groups: shaped });
-        return {
-          sucursal: branchName(branch),
-          grupos: shaped.map((g) => ({
-            grupo: g.name,
-            productos_por_pedir: g.total,
-            primeros: g.items.slice(0, 5).map((i) => ({ nombre: i.name, quedan: i.stock <= 0 ? "agotado" : i.stock, pedir: i.need })),
-          })),
-          ...(pending === null ? { aviso: "No se pudo revisar lo que ya está pedido: podría repetirse algo." } : {}),
-        };
+        return { branch, shaped, otherGroups, pending };
         });
-        return { tiendas: ok.map((r) => r.value), ...note(failed) };
+        // One group once, with what each store needs: she orders by group, not by store.
+        const merged = new Map<string, { name: string; parts: { branch: BusinessBranch; total: number; items: (typeof ok)[number]["value"]["shaped"][number]["items"] }[] }>();
+        for (const { value } of ok) {
+          for (const g of value.shaped) {
+            const key = normalize(g.name);
+            const m = merged.get(key) ?? { name: g.name, parts: [] };
+            m.parts.push({ branch: value.branch, total: g.total, items: g.items });
+            merged.set(key, m);
+          }
+        }
+        const need = (g: { parts: { items: { need: number }[] }[] }) => g.parts.reduce((s, p) => s + p.items.reduce((t, i) => t + i.need, 0), 0);
+        const sorted = [...merged.values()].sort((a, b) => need(b) - need(a));
+        // One row per product with both stores side by side: a product linked across stores is one row, and the other
+        // store's stock is shown even when it has nothing to order there.
+        const links = await cachedLinks();
+        const byCode = Object.fromEntries(await Promise.all(BUSINESS_BRANCHES.map(async (b) => [b, new Map((await catalog(b).catch(() => [])).map((p) => [p.code, p]))] as const)));
+        const families = new Map<string, string>();
+        await Promise.all(
+          BUSINESS_BRANCHES.map(async (b) => {
+            const codes = sorted.flatMap((g) => g.parts.filter((p) => p.branch === b).flatMap((p) => p.items.map((i) => i.code)));
+            for (const [code, v] of await familiesOf(b, codes).catch(() => new Map<string, { family: string; group: string }>())) families.set(`${b}:${code}`, v.family);
+          }),
+        );
+        const groups: Extract<Card, { type: "pedir" }>["groups"] = sorted.map((g) => {
+          const rows = new Map<string, { name: string; stores: { branch: BusinessBranch; code: string; stock: number; need: number }[] }>();
+          for (const p of g.parts) {
+            for (const i of p.items) {
+              const twin = p.branch === "la-fria" ? undefined : linkedTo(links, p.branch, i.code, "la-fria");
+              const key = twin && twin !== i.code ? twin : `${p.branch}:${i.code}`;
+              const row = rows.get(p.branch === "la-fria" ? i.code : key) ?? rows.get(key) ?? { name: i.name, stores: [] };
+              row.stores.push({ branch: p.branch, code: i.code, stock: i.stock, need: i.need });
+              rows.set(p.branch === "la-fria" ? i.code : key, row);
+            }
+          }
+          for (const row of rows.values()) {
+            for (const other of BUSINESS_BRANCHES) {
+              if (row.stores.some((s) => s.branch === other)) continue;
+              const mine = row.stores[0];
+              const code = linkedTo(links, mine.branch, mine.code, other);
+              const found = code ? byCode[other].get(code) : undefined;
+              if (found) row.stores.push({ branch: other, code: found.code, stock: found.stock, need: 0 });
+            }
+            row.stores.sort((a, b) => BUSINESS_BRANCHES.indexOf(a.branch) - BUSINESS_BRANCHES.indexOf(b.branch));
+          }
+          const items = [...rows.values()].sort((a, b) => b.stores.reduce((s, x) => s + x.need, 0) - a.stores.reduce((s, x) => s + x.need, 0)).map((r) => ({ ...r, family: families.get(`${r.stores[0].branch}:${r.stores[0].code}`) }));
+          return { name: g.name, totals: g.parts.map((p) => ({ branch: p.branch, total: p.total })), items };
+        });
+        if (groups.length && !sin_tarjeta && !arming) cards.push({ type: "pedir", groups });
+        return {
+          grupos: groups.map((g) => ({
+            grupo: g.name,
+            por_pedir_en_cada_tienda: Object.fromEntries(g.totals.map((p) => [branchName(p.branch), p.total])),
+            primeros: g.items.slice(0, 5).map((i) => ({
+              producto: i.name,
+              tiendas: i.stores.map((s) => ({ sucursal: branchName(s.branch), codigo: s.code, nombre_en_esa_tienda: byCode[s.branch].get(s.code)?.name, quedan: s.stock <= 0 ? "agotado" : s.stock, pedir: s.need })),
+            })),
+          })),
+          ...(ok.some((r) => r.value.otherGroups) ? { hay_otros_grupos_menos_urgentes: true } : {}),
+          ...(ok.some((r) => r.value.pending === null) ? { aviso: "No se pudo revisar lo que ya está pedido: podría repetirse algo." } : {}),
+          ...note(failed),
+        };
       },
     }),
 

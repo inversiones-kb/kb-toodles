@@ -39,7 +39,7 @@ import {
   IconSelector,
 } from "@tabler/icons-react";
 import clsx from "clsx";
-import { NAVBAR_DATA } from "@/data/navbarData";
+import { NAVBAR_DATA as ALL_NAVBAR, storeAdminNavbar } from "@/data/navbarData";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useNavbarStore } from "@/store/navbarStore";
 import { useAuthStore } from "@/app/context/AuthProvider";
@@ -55,8 +55,14 @@ import {
   BusinessBranch,
 } from "@/types/businessBranch.types";
 
+const useNavData = () => {
+  const role = useAuthStore((s) => s.user?.role);
+  return role === "STORE_ADMIN" ? storeAdminNavbar(ALL_NAVBAR) : ALL_NAVBAR;
+};
+
 const Content = () => {
   const pathname = usePathname();
+  const NAVBAR_DATA = useNavData();
   const { isCollapsed, setIsCollapsed } = useNavbarStore();
   const { user, isLoading, clearAuth } = useAuthStore((store) => store);
   const [deleteLoading, setDeleteLoading] = useState<boolean>(false);
@@ -88,7 +94,7 @@ const Content = () => {
       forgetChat(localStorage);
 
       // 3. Expulsamos al usuario a la pantalla de login
-      nextRouter.push("/");
+      nextRouter.push(`/${branch}`);
     } else {
       // Aquí podrías disparar un toast de error si falla la red
       toast.error("No se pudo cerrar sesión");
@@ -433,6 +439,7 @@ const Content = () => {
 };
 
 const CustomNavbar = () => {
+  const NAVBAR_DATA = useNavData();
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const { menuOpen: isOpen, setMenuOpen } = useNavbarStore();
   const pathname = usePathname();

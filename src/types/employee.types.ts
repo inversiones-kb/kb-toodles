@@ -9,12 +9,13 @@ export interface EmployeePayment {
   receipt: CustomFile;
 }
 
-export const EMPLOYEE_STATUSES = ["ACTIVE", "SUSPENDED", "TERMINATED"] as const;
+export const EMPLOYEE_STATUSES = ["ACTIVE", "SUSPENDED", "TERMINATED", "PENDING"] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
 export const EMPLOYEE_STATUS_MAP: Record<EmployeeStatus, { title: string }> = {
   ACTIVE: { title: "Activo" },
   SUSPENDED: { title: "Suspendido" },
   TERMINATED: { title: "Terminado" },
+  PENDING: { title: "Por aprobar" },
 };
 export const EMPLOYEE_STATUS_OPTIONS = EMPLOYEE_STATUSES.map((key) => ({
   key, // Lo usaremos para el 'key' y 'value' del SelectItem

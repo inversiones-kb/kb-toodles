@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { createOrder, newDraft, ORDERS_COLLECTION, saveOrder } from "@/lib/orders-db";
+import { reserveCode } from "@/lib/reserved-codes";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { applyChanges } from "@/utils/order-changes";
@@ -28,6 +29,7 @@ const body = z.object({
           unit: z.string().max(20),
           piecesPerUnit: z.number().positive().max(1_000_000).nullable().optional(),
           cost: z.number().nonnegative().max(1e12).nullable().optional(),
+          newProduct: z.boolean().optional(),
         }),
         z.object({ action: z.literal("remove"), lineId: id, branch: z.enum(BUSINESS_BRANCHES).optional() }),
       ]),
@@ -44,6 +46,13 @@ export async function POST(request: Request) {
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("Cambio inválido", 400);
   const { proposalId, orderId, supplier, changes } = parsed.data;
+
+  // Products not in ADN yet: their codes are taken here, so no other new product gets them.
+  for (const c of changes) {
+    if (c.action === "set" && c.newProduct && c.code && !(await reserveCode(c.branch, c.code, c.name, proposalId))) {
+      return fail(`El código ${c.code} ya se reservó para otro producto: pídelo de nuevo para que se asigne otro.`, 409);
+    }
+  }
 
   const ref = adminDb.collection(ORDERS_COLLECTION).doc(orderId ?? proposalId);
   const stored = (await ref.get()).data();

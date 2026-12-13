@@ -10,7 +10,7 @@ const DIFFERENCES_DAYS = 7;
 
 export type TodayItem = {
   id: string;
-  area: "cuadres" | "pedidos";
+  area: "cuadres" | "pedidos" | "nomina";
   tone: "danger" | "warning" | "default";
   title: string;
   detail: string;

@@ -1,3 +1,4 @@
+import { payrollAlerts } from "@/utils/payroll-alerts";
 import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
@@ -83,5 +84,15 @@ export async function buildToday(branch: BusinessBranch) {
     now,
     restock,
   );
+  // People: unjustified absences, money that does not match, repeated lateness and incidents of the last days.
+  const since = caracasDay(new Date(now - 16 * 864e5));
+  const [dayDocs, eventDocs, peopleDocs] = await Promise.all([
+    db.collection("attendance").where("date", ">=", since).get(),
+    db.collection("payroll_events").where("date", ">=", since).get(),
+    db.collection("employees").where("is_deleted", "==", false).select("name", "last_name").get(),
+  ]);
+  const names = new Map(peopleDocs.docs.map((d) => [d.id, `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim()]));
+  const named = <T extends { employee_id: string }>(d: T) => ({ ...d, name: names.get(d.employee_id) ?? "Alguien" });
+  items.push(...payrollAlerts(dayDocs.docs.map((d) => named(d.data() as never)), eventDocs.docs.map((d) => named(d.data() as never)), caracasDay(new Date(now))));
   return { items, day: yesterday };
 }

@@ -42,8 +42,9 @@ export function transformEmployee(
     address: data.address,
     email: data.email,
     role_data: USER_ROLE_MAP[data.role as keyof typeof USER_ROLE_MAP],
-    hired_at: data.hired_at.toDate(),
-    birthdate: data.birthdate.toDate(),
+    // Someone who registered themselves has no birthdate yet.
+    hired_at: (data.hired_at ?? data.created_at).toDate(),
+    birthdate: data.birthdate ? data.birthdate.toDate() : (null as unknown as Date),
     created_at: data.created_at.toDate(),
     deleted_at: data.deleted_at ? data.deleted_at.toDate() : null,
   };

@@ -13,9 +13,9 @@ type PerBranch = Partial<Record<BusinessBranch, number>>;
 export type MoneyRow = { branch: BusinessBranch; label: string; money: CashByMethod; dollars?: Dollars };
 export type ExpenseRow = { branch: BusinessBranch; day: string; description: string; amount: number; currency: string; cashier: string };
 
-export type ProductItem = { code: string; name: string; stock: PerBranch; price: PerBranch };
-export type SalesItem = { code: string; name: string; units: PerBranch; total: number };
-export type LowItem = { code: string; name: string; stock: number; min: number; weekly: number };
+export type ProductItem = { code: string; name: string; stock: PerBranch; price: PerBranch; group?: string; family?: string };
+export type SalesItem = { code: string; name: string; units: PerBranch; total: number; group?: string; family?: string };
+export type LowItem = { code: string; name: string; stock: number; min: number; weekly: number; group?: string; family?: string };
 export type OrderItem = { id: string; ref: string; supplier: string; status: string; lines: number; date: string; differences: number };
 
 export type ProposalRow = {
@@ -27,6 +27,8 @@ export type ProposalRow = {
   pieces?: number | null;
   cost?: number | null;
   lastCost?: number;
+  /** Not in ADN yet: the code reserved for it. */
+  newCode?: string;
   before?: { qty: number; unit: string; cost: number | null };
 };
 /** What became of a proposed change; none while it waits. */
@@ -42,7 +44,7 @@ export type Card =
   | { type: "productos"; title: string; total: number; items: ProductItem[] }
   | { type: "ventas"; title: string; from: string; to: string; units: PerBranch; items: SalesItem[]; months: { month: string; units: number }[] }
   | { type: "faltantes"; title: string; branch: BusinessBranch; total: number; items: LowItem[] }
-  | { type: "pedir"; branch: BusinessBranch; groups: { name: string; total: number; items: { code: string; name: string; stock: number; need: number }[] }[] }
+  | { type: "pedir"; groups: { name: string; totals: { branch: BusinessBranch; total: number }[]; items: { name: string; family?: string; stores: { branch: BusinessBranch; code: string; stock: number; need: number }[] }[] }[] }
   | { type: "entradas"; from: string; to: string; open: boolean; only?: Currency; openToday: number; leftOpen: number; rows: MoneyRow[] }
   | { type: "descuadres"; from: string; to: string; people: CashierMismatches[] }
   | { type: "gastos"; from: string; to: string; rows: ExpenseRow[]; total: number }

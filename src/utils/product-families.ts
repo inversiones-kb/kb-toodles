@@ -93,3 +93,32 @@ export function applyConsolidation(d: Department, answer: ConsolidationAnswer): 
   // A merged family brings its products into a family of another group: that family's group stays.
   return { families, items };
 }
+
+/** What the model answers for the products of one group: the family each belongs to ("Calculadora Offi-Esco"). */
+export type BrandAnswer = { productos?: { c?: string; familia?: string }[] };
+
+/**
+ * Applies a brand pass to ONE group. Only products in `codes` that nobody confirmed move; a new family name is created
+ * inside the same group, and a family left without products disappears (unless a person confirmed it).
+ */
+export function applyBrandAnswer(d: Department, group: string, codes: string[], answer: BrandAnswer): Department {
+  const allowed = new Set(codes);
+  const byKey = new Map(d.families.map((f) => [key(f.name), f]));
+  const families = [...d.families];
+  const moved = new Map<string, string>();
+  for (const a of answer.productos ?? []) {
+    const code = clean(a.c);
+    const name = clean(a.familia);
+    if (!allowed.has(code) || !name) continue;
+    let f = byKey.get(key(name));
+    if (!f) {
+      f = { name, group };
+      byKey.set(key(name), f);
+      families.push(f);
+    }
+    moved.set(code, f.name);
+  }
+  const items = d.items.map((e) => (moved.has(e.c) && e.s !== "ok" ? { ...e, f: moved.get(e.c)!, s: "ai" as const } : e));
+  const used = new Set(items.map((e) => e.f));
+  return { families: families.filter((f) => f.ok || used.has(f.name)), items };
+}

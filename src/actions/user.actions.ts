@@ -1,7 +1,6 @@
 "use server";
 
 import { adminDb } from "@/config/firebase-admin";
-import { adminAuth } from "@/config/firebase-admin-auth";
 import { isAdminToken } from "@/lib/require-admin";
 import { CustomApiResponse } from "@/types/coreTypes";
 import { USER_ROLE_MAP } from "@/types/user.types";
@@ -12,6 +11,10 @@ import {
   type UserInput,
 } from "@/validations/user.validations";
 
+// Loaded only when an action runs, never when a page that imports these actions is compiled: firebase-admin/auth pulls in
+// jwks-rsa -> jose (ESM-only), and loading it at import time crashes the dev server on Node 24 ("Unexpected module status 0").
+const loadAuth = async () => (await import("@/config/firebase-admin-auth")).adminAuth;
+
 export async function createUserAction(
   formData: UserInput,
   idToken: string | undefined,
@@ -20,6 +23,7 @@ export async function createUserAction(
     // A server action is a public endpoint: the client's RoleGuard is no barrier.
     if (!(await isAdminToken(idToken)))
       return { success: false, message: "No autorizado" };
+    const adminAuth = await loadAuth();
     if (!adminAuth || !adminDb)
       return { success: false, message: API_MESSAGES.users.error };
     // 1. Validamos los datos nuevamente en el servidor por seguridad estricta
@@ -81,6 +85,7 @@ export async function createUserAction(
 export async function adminResetPassword(uid: string, newPassword: string, idToken: string | undefined) {
   try {
     if (!(await isAdminToken(idToken))) return { success: false, error: "No autorizado" };
+    const adminAuth = await loadAuth();
     if (!adminAuth) {
       return { success: false, error: "Firebase Admin no está disponible." };
     }
@@ -108,6 +113,7 @@ export async function adminResetPassword(uid: string, newPassword: string, idTok
 export async function migrateCashierPasswords(idToken: string | undefined) {
   try {
     if (!(await isAdminToken(idToken))) return { success: false, message: "No autorizado" };
+    const adminAuth = await loadAuth();
     if (!adminDb || !adminAuth) {
       return {
         success: false,

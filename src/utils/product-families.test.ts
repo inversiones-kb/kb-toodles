@@ -59,3 +59,16 @@ test("consolidation merges, regroups, and leaves what a person confirmed alone",
   assert.deepEqual(out.items.map((e) => e.f), ["Bisturí 9mm", "Bisturí 9mm", "Bisturí grande", "Tijeras"]);
   assert.deepEqual(out.families.map((f) => `${f.name}:${f.group}`), ["Bisturí 9mm:Bisturís", "Bisturí grande:Cortes", "Tijeras:Tijeras"]);
 });
+
+test("brand pass moves unconfirmed products inside the group and drops emptied families", async () => {
+  const { applyBrandAnswer } = await import("@/utils/product-families");
+  const d = {
+    families: [{ name: "Calculadoras", group: "Calculadoras" }, { name: "Calc bolsillo", group: "Calculadoras" }],
+    items: [{ c: "1", f: "Calculadoras", s: "ai" as const }, { c: "2", f: "Calculadoras", s: "ok" as const }, { c: "3", f: "Calc bolsillo", s: "ai" as const }],
+  };
+  const out = applyBrandAnswer(d, "Calculadoras", ["1", "2", "3"], { productos: [{ c: "1", familia: "Calculadora Offi-Esco" }, { c: "2", familia: "Calculadora Offi-Esco" }, { c: "3", familia: "Calculadora Offi-Esco" }, { c: "9", familia: "Otra" }] });
+  assert.equal(out.items.find((e) => e.c === "2")!.f, "Calculadoras"); // confirmed stays
+  assert.equal(out.items.find((e) => e.c === "1")!.f, "Calculadora Offi-Esco");
+  assert.ok(!out.families.some((f) => f.name === "Calc bolsillo")); // emptied
+  assert.ok(!out.families.some((f) => f.name === "Otra")); // not in this call
+});

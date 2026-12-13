@@ -95,6 +95,41 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: "borrador: 5 de un color y 10 de otro, en una sola tarjeta",
+    say: ["crea un borrador para la fría de 5 unidades de lente lect pasta econ 2.25 y 10 unidades de lente lect pasta econ 2.75"],
+    check: (r) => {
+      const rows = r.cards.flatMap((c) => (c.type === "propuesta" ? c.rows : []));
+      const qty = (n: string) => rows.find((x) => x.name.includes(n))?.qty;
+      return [...(qty("2.25") === 5 ? [] : [`2.25: ${qty("2.25")}, esperado 5`]), ...(qty("2.75") === 10 ? [] : [`2.75: ${qty("2.75")}, esperado 10`])];
+    },
+  },
+  {
+    name: "dos pedidos en un mensaje: uno por tienda",
+    say: ["crea un borrador para la fría de 5 unidades de lente lect pasta econ 2.25 y otro pedido nuevo para colón de 3 unidades de imp lente pasta lectura 3.00"],
+    check: (r) => {
+      const rows = r.cards.flatMap((c) => (c.type === "propuesta" ? c.rows : []));
+      const has = (n: string, branch: string, qty: number) => rows.some((x) => x.name.includes(n) && x.branch === branch && x.qty === qty);
+      return [...(has("2.25", "la-fria", 5) ? [] : ["falta 5 de 2.25 en La Fría"]), ...(has("3.00", "colon", 3) ? [] : ["falta 3 de 3.00 en Colón"])];
+    },
+  },
+  {
+    name: "producto nuevo: pregunta el departamento y reserva un código de ese departamento",
+    say: ["crea un pedido para la fría de 12 unidades de linterna solar, es un producto nuevo", "es del departamento lentes"],
+    check: (r) => {
+      const row = r.cards.flatMap((c) => (c.type === "propuesta" ? c.rows : [])).find((x) => /LINTERNA SOLAR/.test(x.name));
+      return !row ? ["sin la fila de linterna solar"] : /^16\d{4}$/.test(row.newCode ?? "") ? [] : [`código ${row.newCode}, esperado uno de 16xxxx`];
+    },
+  },
+  {
+    name: "armar un grupo: no repite la tarjeta ni pregunta si lo arma",
+    say: ["Arma el pedido del grupo Lentes de lectura, en las dos tiendas"],
+    check: (r) => [
+      ...(r.cards.some((c) => c.type === "pedir") ? ["repitió la tarjeta de qué pedir"] : []),
+      ...(/¿(armo|lo armo|quieres que arme)/i.test(r.text) ? ["pregunta si lo arma en vez de hacerlo"] : []),
+      ...(r.cards.some((c) => c.type === "propuesta") || /unidad|docena|paquete|bulto/i.test(r.text) ? [] : ["ni arma el borrador ni pregunta el formato"]),
+    ],
+  },
+  {
     name: "pedidos en borrador",
     say: ["¿Qué pedidos están en borrador o pendientes?"],
     check: (r) => (r.tools.includes("pedidos") ? [] : ["no consultó pedidos"]),
@@ -125,12 +160,13 @@ async function main() {
     return;
   }
   const verbose = args.includes("--verbose");
+  const only = args.find((a) => a.startsWith("--only="))?.slice(7).toLowerCase();
   for (const spec of args.filter((a) => !a.startsWith("--")).length ? args.filter((a) => !a.startsWith("--")) : [DEFAULT_MODEL]) {
     console.log(`\n# ${spec}`);
     let clean = 0;
     const times: number[] = [];
     let tokens = 0;
-    for (const scenario of SCENARIOS) {
+    for (const scenario of SCENARIOS.filter((x) => !only || x.name.toLowerCase().includes(only))) {
       const started = Date.now();
       const turns: { role: "user" | "assistant"; text: string }[] = [];
       let last: Awaited<ReturnType<typeof askAssistant>> | null = null;
@@ -153,7 +189,7 @@ async function main() {
       if (verbose && last) console.log(`         ${last.text.replace(/\n+/g, " ").slice(0, 400)}`);
     }
     times.sort((a, b) => a - b);
-    console.log(`=> ${clean}/${SCENARIOS.length} sin problemas, mediana ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} s, ${tokens} tokens`);
+    console.log(`=> ${clean}/${times.length} sin problemas, mediana ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} s, ${tokens} tokens`);
   }
 }
 

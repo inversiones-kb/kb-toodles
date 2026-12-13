@@ -1,0 +1,126 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { adminDb } from "@/config/firebase-admin";
+import { type Attendance, attendanceRef, readAttendance } from "@/lib/attendance";
+import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
+import { cashDiff, minutesLate, type PayShift } from "@/utils/payroll";
+import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+
+export const dynamic = "force-dynamic";
+
+const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+// GET ?branch=&date= — the store's people for one day, with what the attendance post recorded and what the admin has marked.
+export async function GET(request: Request) {
+  const staff = await payrollStaffOf(request);
+  if (!staff || !adminDb) return fail("No autorizado", 401);
+  const url = new URL(request.url);
+  const branch = z.enum(BUSINESS_BRANCHES).safeParse(url.searchParams.get("branch"));
+  const day = date.safeParse(url.searchParams.get("date"));
+  if (!branch.success || !day.success) return fail("Datos inválidos", 400);
+  if (!mayUseBranch(staff, branch.data)) return fail("No autorizado", 403);
+
+  const [people, marks, eventDocs] = await Promise.all([
+    adminDb.collection("employees").where("branch", "==", branch.data).where("is_deleted", "==", false).get(),
+    adminDb.collection("attendance").where("branch", "==", branch.data).where("date", "==", day.data).get(),
+    adminDb.collection("payroll_events").where("branch", "==", branch.data).where("date", "==", day.data).get(),
+  ]);
+  const events = eventDocs.docs.map((d) => ({ id: d.id, ...d.data() }) as { id: string; employee_id: string; type: string; amount: number; note: string });
+  const byEmployee = new Map(marks.docs.map((d) => [d.data().employee_id as string, d.data() as Attendance]));
+  const employees = people.docs
+    .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status))
+    .map((d) => ({
+      id: d.id,
+      name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(),
+      shift: d.data().shift ?? "FULL",
+      pending: d.data().status === "PENDING",
+      day: byEmployee.get(d.id) ?? null,
+      events: events.filter((e) => e.employee_id === d.id),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return NextResponse.json({ success: true, employees });
+}
+
+const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean() });
+const body = z.object({
+  employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
+  branch: z.enum(BUSINESS_BRANCHES),
+  date,
+  status: z.enum(["PRESENT", "ABSENT", "REST", "WORKED_REST"]),
+  justified: z.boolean().optional(),
+  paid: z.boolean().optional(),
+  note: z.string().max(300).optional(),
+});
+
+// PUT — the admin marks the day (present, absent, rest...). Keeps what the attendance post recorded. An absence is unjustified, and
+// takes the day off the pay, unless she justifies it and decides whether that day is still paid.
+export async function PUT(request: Request) {
+  const staff = await payrollStaffOf(request);
+  if (!staff || !adminDb) return fail("No autorizado", 401);
+  const raw = await request.json().catch(() => null);
+  const corrected = correction.safeParse(raw);
+  if (corrected.success) return correct(staff, corrected.data);
+  const reviewed = review.safeParse(raw);
+  if (reviewed.success && !("status" in (raw ?? {}))) {
+    const mine = (await attendanceRef(reviewed.data.employee_id, reviewed.data.date).get()).data();
+    if (!mine || !mayUseBranch(staff, mine.branch)) return fail("No autorizado", 403);
+    await attendanceRef(reviewed.data.employee_id, reviewed.data.date).set({ cash_reviewed: reviewed.data.cash_reviewed }, { merge: true });
+    return NextResponse.json({ success: true });
+  }
+  const parsed = body.safeParse(raw);
+  if (!parsed.success) return fail("Datos inválidos", 400);
+  const { employee_id, branch, date: day, status, justified, paid, note } = parsed.data;
+  if (!mayUseBranch(staff, branch)) return fail("No autorizado", 403);
+  const person = (await adminDb.collection("employees").doc(employee_id).get()).data();
+  if (!person || person.is_deleted || person.branch !== branch) return fail("Ese empleado ya no existe.", 404);
+  const absent = status === "ABSENT";
+  await attendanceRef(employee_id, day).set(
+    { employee_id, branch, date: day, shift: person.shift ?? "FULL", status, justified: absent ? !!justified : false, paid: absent && justified ? !!paid : false, note: note ?? "", source: "admin" },
+    { merge: true },
+  );
+  return NextResponse.json({ success: true });
+}
+
+// Fixes what the person wrote at the post (arrival, the money in and out, expenses), or records a day they forgot to mark. Only people
+// who run the day sheet do it; the employee never edits their own. What was there before stays in `corrections`, with who and when.
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const money = z.number().min(0).max(1e9);
+const correction = z.object({
+  employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
+  branch: z.enum(BUSINESS_BRANCHES),
+  date,
+  correct: z
+    .object({
+      arrival: hhmm.optional(),
+      cash_in: money.optional(),
+      leave: hhmm.optional(),
+      cash_out: money.optional(),
+      expenses: z.array(z.object({ amount: money, concept: z.string().trim().max(80) })).max(30).optional(),
+    })
+    .refine((c) => Object.keys(c).length > 0),
+});
+
+async function correct(staff: { uid: string; role: string; branch: string }, input: z.infer<typeof correction>) {
+  const { employee_id, branch, date: day, correct: c } = input;
+  if (!mayUseBranch(staff, branch)) return fail("No autorizado", 403);
+  const person = (await adminDb!.collection("employees").doc(employee_id).get()).data();
+  if (!person || person.is_deleted || person.branch !== branch) return fail("Ese empleado ya no existe.", 404);
+  const shift = (person.shift ?? "FULL") as PayShift;
+  const before = await readAttendance(employee_id, day);
+  const next: Attendance = before ?? { employee_id, branch, date: day, shift, status: "PRESENT", justified: false, paid: false, source: "admin" };
+  if (!before?.in_at && (c.arrival === undefined || c.cash_in === undefined)) return fail("Para registrar su llegada pon la hora y el dinero con que llegó.", 400);
+  // Caracas is UTC-4 all year: a time typed there becomes the instant stored.
+  const instant = (t: string) => new Date(`${day}T${t}:00-04:00`).toISOString();
+  if (c.arrival !== undefined) Object.assign(next, { arrival: c.arrival, late_min: minutesLate(shift, c.arrival), in_at: instant(c.arrival), status: before?.status === "WORKED_REST" ? "WORKED_REST" : "PRESENT" });
+  if (c.cash_in !== undefined) next.cash_in = c.cash_in;
+  if (c.expenses) next.expenses = c.expenses.map((e, i) => ({ ...e, at: before?.expenses?.[i]?.at ?? new Date().toISOString() }));
+  if (c.leave !== undefined) Object.assign(next, { leave: c.leave, out_at: instant(c.leave) });
+  if (c.cash_out !== undefined) next.cash_out = c.cash_out;
+  if (next.cash_out != null) next.cash_diff = cashDiff(next.cash_in ?? 0, (next.expenses ?? []).map((e) => e.amount), next.cash_out).diff;
+  const keys = ["arrival", "cash_in", "expenses", "leave", "cash_out", "status"] as const;
+  const was = Object.fromEntries(keys.map((k) => [k, before?.[k] ?? null]));
+  const log = [...(before?.corrections ?? []), { by: staff.uid, at: new Date().toISOString(), was }];
+  await attendanceRef(employee_id, day).set({ ...next, corrections: log }, { merge: true });
+  return NextResponse.json({ success: true });
+}

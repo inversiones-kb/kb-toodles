@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { payrollAlerts } from "./payroll-alerts";
+
+const day = (o: object) => ({ employee_id: "e1", name: "Ana Pérez", branch: "colon", date: "2026-12-10", status: "PRESENT", ...o });
+
+test("an unjustified absence alerts; a justified one does not", () => {
+  const a = payrollAlerts([day({ status: "ABSENT" }), day({ employee_id: "e2", name: "Luis", status: "ABSENT", justified: true })], [], "2026-12-12");
+  assert.equal(a.length, 1);
+  assert.match(a[0].title, /1 falta sin justificar/);
+  assert.match(a[0].detail, /Ana/);
+});
+
+test("money that does not match alerts until the admin reviews it", () => {
+  assert.equal(payrollAlerts([day({ cash_diff: -5000 })], [], "2026-12-12")[0].id, "cash:colon");
+  assert.equal(payrollAlerts([day({ cash_diff: -5000, cash_reviewed: true })], [], "2026-12-12").length, 0);
+  assert.equal(payrollAlerts([day({ cash_diff: 0 })], [], "2026-12-12").length, 0);
+});
+
+test("late three times in 15 days is a pattern; within the tolerance does not count", () => {
+  const late = ["2026-12-01", "2026-12-05", "2026-12-09"].map((date) => day({ date, late_min: 45 }));
+  assert.equal(payrollAlerts(late, [], "2026-12-12")[0].id, "late:colon");
+  assert.equal(payrollAlerts(late.slice(0, 2), [], "2026-12-12").length, 0);
+  assert.equal(payrollAlerts(["2026-12-01", "2026-12-05", "2026-12-09"].map((date) => day({ date, late_min: 20 })), [], "2026-12-12").length, 0);
+});
+
+test("a recent incident alerts, an old one does not", () => {
+  const ev = (date: string) => ({ employee_id: "e1", name: "Ana Pérez", branch: "colon", date, type: "INCIDENT", note: "discusión con un cliente" });
+  assert.equal(payrollAlerts([], [ev("2026-12-11")], "2026-12-12").length, 1);
+  assert.equal(payrollAlerts([], [ev("2026-11-20")], "2026-12-12").length, 0);
+});

@@ -18,9 +18,24 @@ export async function adminUidOf(request: Request): Promise<string | null> {
   return adminUidFromToken(request.headers.get("authorization")?.replace(/^Bearer /, ""));
 }
 
+/**
+ * Who may run the store's day sheet: the app's admin (any store) or a store administrator (only their own, see `mayUseBranch`).
+ * Everything else payroll (salaries, quincena, the post's key) stays `adminUidOf`.
+ */
+export async function payrollStaffOf(request: Request) {
+  const user = await userOf(request);
+  return user && (user.role === "ADMIN" || user.role === "STORE_ADMIN") ? user : null;
+}
+export const mayUseBranch = (user: { role: string; branch: string }, branch: string) => user.role === "ADMIN" || user.branch === branch;
+
 /** True only for the ID token of a signed-in, active ADMIN user. */
 export async function isAdminToken(token: string | undefined): Promise<boolean> {
   return (await adminUidFromToken(token)) !== null;
+}
+
+/** The signed-in, active user (cashiers included) making this request, with the store they belong to, or null. */
+export async function userOf(request: Request) {
+  return userFromToken(request.headers.get("authorization")?.replace(/^Bearer /, ""));
 }
 
 /** True for the ID token of any signed-in, active user (cashiers included). */
@@ -33,7 +48,7 @@ async function adminUidFromToken(token: string | undefined): Promise<string | nu
   return user?.role === "ADMIN" ? user.uid : null;
 }
 
-async function userFromToken(token: string | undefined): Promise<{ uid: string; role: string } | null> {
+async function userFromToken(token: string | undefined): Promise<{ uid: string; role: string; branch: string } | null> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   if (!token || !projectId || !adminDb) return null;
   let uid: string | undefined;
@@ -51,5 +66,5 @@ async function userFromToken(token: string | undefined): Promise<{ uid: string; 
   }
   if (!uid) return null;
   const user = (await adminDb.collection("users").doc(uid).get()).data();
-  return user && user.is_active === true && !user.is_deleted ? { uid, role: String(user.role) } : null;
+  return user && user.is_active === true && !user.is_deleted ? { uid, role: String(user.role), branch: String(user.branch ?? "") } : null;
 }

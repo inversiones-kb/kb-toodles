@@ -102,6 +102,8 @@ export default function CashierPage() {
       where("is_deleted", "==", false),
     ],
     [shift], // 🔥 CRUCIAL: Solo se vuelve a ejecutar si el usuario cambia
+    undefined,
+    !!shift, // sin turno abierto no hay nada que consultar (y las reglas negarían la consulta)
   );
 
   const {
@@ -115,6 +117,8 @@ export default function CashierPage() {
       where("is_deleted", "==", false),
     ],
     [shift],
+    undefined,
+    !!shift,
   );
 
   // Re-render every minute so the evening reminder shows on a page left open.
@@ -244,7 +248,7 @@ export default function CashierPage() {
       clearCurrentShift();
 
       // 3. Expulsamos al usuario a la pantalla de login
-      nextRouter.push("/");
+      nextRouter.push(`/${branch}`);
     } else {
       // Aquí podrías disparar un toast de error si falla la red
       return toast.error("No se pudo cerrar sesión");
@@ -290,9 +294,14 @@ export default function CashierPage() {
             </p>
           </div>
 
-          <Button color="danger" variant="flat" onPress={onOpen}>
-            Salir
-          </Button>
+          <div className="flex gap-2">
+            <Button as={Link} href={`/asistencia/${branch}`} variant="flat">
+              Mi jornada
+            </Button>
+            <Button color="danger" variant="flat" onPress={onOpen}>
+              Salir
+            </Button>
+          </div>
         </div>
 
         {forgotten.map((s) => (

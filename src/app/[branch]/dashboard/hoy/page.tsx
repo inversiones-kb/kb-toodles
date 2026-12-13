@@ -236,7 +236,16 @@ export default function HomeChatPage() {
         <Button isIconOnly variant="light" radius="full" aria-label="Menú" className="sm:invisible" onPress={() => openMenu(true)}>
           <IconMenu2 size={20} />
         </Button>
-        <p className="text-center text-sm font-medium leading-tight">Toodles</p>
+        <div className="flex min-w-0 items-center justify-center gap-2">
+          <p className="text-sm font-medium leading-tight">Toodles</p>
+          {/* While reading an answer, what is pending stays one tap away. */}
+          {hasChat && belowTop && !!pending.items?.length && (
+            <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending} className="flex min-w-0 max-w-[9rem] cursor-pointer items-center gap-1.5 rounded-full bg-light/[0.08] px-2.5 py-1 text-xs">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-error" />
+              <span className="truncate">{pending.items.length === 1 ? pending.items[0].title : `${pending.items.length} por revisar`}</span>
+            </button>
+          )}
+        </div>
         <div className="flex justify-end gap-2">
           <InstallButton />
           <PushToggle />
@@ -247,19 +256,6 @@ export default function HomeChatPage() {
           )}
         </div>
       </header>
-
-      {/* While reading an answer, what is pending stays one tap away. */}
-      {hasChat && belowTop && !!pending.items?.length && (
-        <button
-          type="button"
-          onClick={() => setShowPending((v) => !v)}
-          aria-expanded={showPending}
-          className="mx-auto mb-1 flex max-w-[calc(100%-2rem)] shrink-0 cursor-pointer items-center gap-2 rounded-full bg-light/[0.08] px-3.5 py-1.5 text-xs"
-        >
-          <span className="h-2 w-2 rounded-full bg-error" />
-          <span className="truncate">{pending.items.length === 1 ? pending.items[0].title : `${pending.items.length} cosas por revisar`}</span>
-        </button>
-      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
       <Modal isOpen={showPending && !!pending.items?.length} onOpenChange={setShowPending} placement="auto" scrollBehavior="inside" backdrop="blur" classNames={{ base: "bg-layer-3 max-sm:m-0 max-sm:rounded-b-none" }}>
