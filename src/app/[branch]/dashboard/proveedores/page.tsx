@@ -166,6 +166,7 @@ export default function ProvidersPage() {
         <CardTitle Icon={IconUserDollar} title="Proveedores" />
         <div className="w-full overflow-y-auto h-full flex justify-center">
           <DynamicTable<Provider>
+            bottomSpace
             columns={tableColumns}
             data={data}
             topContent={

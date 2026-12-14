@@ -1,3 +1,4 @@
+import { EMPLOYEE_SELF_SERVICE } from "@/utils/payroll";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { loginWithEmailAndPassword } from "@/services/auth.service";
@@ -158,6 +159,7 @@ const LoginForm = ({ users }: Props) => {
           {email ? (
             <Input
               label="Contraseña"
+              type="password"
               variant="bordered"
               size="sm"
               radius="lg"
@@ -182,7 +184,7 @@ const LoginForm = ({ users }: Props) => {
       </section>
 
       {/* Outside the user list, bottom-right of the screen, in the same neutral style as the cards. */}
-      {!email && postBranch && (
+      {EMPLOYEE_SELF_SERVICE && !email && postBranch && (
         <Button
           as={Link}
           href={`/asistencia/${postBranch}`}
@@ -192,7 +194,7 @@ const LoginForm = ({ users }: Props) => {
           className="fixed bottom-6 right-6 border border-soft-light/10 bg-layer-2 font-medium text-light shadow-[0px_8px_12px_#12121255]"
           startContent={<IconClockCheck size={22} />}
         >
-          Mi jornada
+          Marcar asistencia
         </Button>
       )}
     </>

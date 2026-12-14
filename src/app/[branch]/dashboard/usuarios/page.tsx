@@ -203,6 +203,7 @@ export default function UsersPage() {
         {/* <Button onPress={handleMigration}>Migrar</Button> */}
         <div className="w-full overflow-y-auto h-full flex justify-center">
           <DynamicTable<User>
+            bottomSpace
             columns={tableColumns}
             data={data}
             topContent={

@@ -342,6 +342,7 @@ export default function EmployeesPage() {
           </Modal>
 
           <DynamicTable<Employee>
+            bottomSpace
             columns={tableColumns}
             data={data}
             topContent={

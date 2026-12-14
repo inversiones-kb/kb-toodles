@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayValue, isLate, minutesLate, quincenaDates, quincenaPay } from "./payroll";
+import { dayValue, effectiveSalary, isLate, minutesLate, quincenaDates, quincenaPay } from "./payroll";
 
 test("day value is the monthly salary over 30", () => assert.equal(dayValue(600_000), 20_000));
 
@@ -49,4 +49,10 @@ test("someone who started inside the quincena is paid only the days from their f
   assert.equal(paidDays(dates, "2026-12-10"), 6);
   assert.equal(paidDays(quincenaDates(2026, 12, 2), "2026-12-17"), 15);
   assert.equal(quincenaPay(600_000, dates, [], 0, 0, "2026-12-10").base, 120_000);
+});
+
+test("salary defaults to the shift base unless the person has their own", () => {
+  assert.equal(effectiveSalary(0, "MORNING"), 600_000);
+  assert.equal(effectiveSalary(undefined, "FULL"), 1_400_000);
+  assert.equal(effectiveSalary(650_000, "MORNING"), 650_000);
 });

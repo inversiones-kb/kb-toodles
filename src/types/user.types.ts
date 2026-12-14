@@ -6,6 +6,9 @@ export const USER_ROLE_MAP: Record<UserRole, { title: string }> = {
   ADMIN: { title: "Administrador" },
   STORE_ADMIN: { title: "Administrador de tienda" },
 };
+/** Every power a user has: their main role plus the extra ones (a cashier who also runs the store's payroll). */
+export const rolesOf = (user: { role: string; extra_roles?: string[] | null }) => [user.role, ...(user.extra_roles ?? [])] as UserRole[];
+
 export const USER_ROLE_OPTIONS = USER_ROLES.map((key) => ({
   key, // Lo usaremos para el 'key' y 'value' del SelectItem
   ...USER_ROLE_MAP[key], // Extraemos el title (y futuros iconos)

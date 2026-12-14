@@ -3,6 +3,7 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { adminUidOf } from "@/lib/require-admin";
 import { SHIFTS } from "@/types/employee.types";
+import { effectiveSalary, type PayShift } from "@/utils/payroll";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export async function GET(request: Request) {
         branch: e.branch,
         status: e.status ?? "ACTIVE",
         salary: Number(e.salary) || 0,
+        effective: effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift),
         salary_note: String(e.salary_note ?? ""),
         position: String(e.position ?? ""),
         phone: String(e.phone ?? ""),
@@ -45,7 +47,7 @@ const body = z.object({
   approve: z.boolean().optional(),
 });
 
-// PUT — change what the payroll uses of one employee. Approving needs a salary, so nobody is paid by accident at 0.
+// PUT — change what the payroll uses of one employee. A salary of 0 means the base of their shift.
 export async function PUT(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
   const parsed = body.safeParse(await request.json().catch(() => null));
@@ -54,7 +56,6 @@ export async function PUT(request: Request) {
   const ref = adminDb.collection("employees").doc(id);
   const current = (await ref.get()).data();
   if (!current || current.is_deleted) return fail("Ese empleado ya no existe.", 404);
-  if (approve && !(fields.salary ?? current.salary)) return fail("Pon su sueldo antes de aprobarlo.", 400);
   await ref.update({ ...fields, ...(approve ? { status: "ACTIVE" } : {}), updated_at: new Date() });
   return NextResponse.json({ success: true });
 }

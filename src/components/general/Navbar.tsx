@@ -39,6 +39,7 @@ import {
   IconSelector,
 } from "@tabler/icons-react";
 import clsx from "clsx";
+import { rolesOf } from "@/types/user.types";
 import { NAVBAR_DATA as ALL_NAVBAR, storeAdminNavbar } from "@/data/navbarData";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useNavbarStore } from "@/store/navbarStore";
@@ -55,14 +56,22 @@ import {
   BusinessBranch,
 } from "@/types/businessBranch.types";
 
+// First name and first surname only: the full names do not fit the card.
+const shortName = (u?: { name?: string; last_name?: string } | null) => `${(u?.name ?? "").split(" ")[0]} ${(u?.last_name ?? "").split(" ")[0]}`.trim();
+
+// Only the app's admin sees the assistant, the panel and the store switch; a store administrator sees just their own store's day sheet.
+const useIsAdmin = () => useAuthStore((s) => !!s.user && rolesOf(s.user).includes("ADMIN"));
+
 const useNavData = () => {
-  const role = useAuthStore((s) => s.user?.role);
-  return role === "STORE_ADMIN" ? storeAdminNavbar(ALL_NAVBAR) : ALL_NAVBAR;
+  const user = useAuthStore((s) => s.user);
+  const roles = user ? rolesOf(user) : [];
+  return roles.includes("ADMIN") || !roles.includes("STORE_ADMIN") ? ALL_NAVBAR : storeAdminNavbar(ALL_NAVBAR, roles.includes("CASHIER"));
 };
 
 const Content = () => {
   const pathname = usePathname();
   const NAVBAR_DATA = useNavData();
+  const isAdmin = useIsAdmin();
   const { isCollapsed, setIsCollapsed } = useNavbarStore();
   const { user, isLoading, clearAuth } = useAuthStore((store) => store);
   const [deleteLoading, setDeleteLoading] = useState<boolean>(false);
@@ -140,7 +149,7 @@ const Content = () => {
         </ModalContent>
       </Modal>
 
-      <BranchLink href={"/dashboard/hoy"} className="flex items-center gap-3">
+      <BranchLink href={isAdmin ? "/dashboard/hoy" : "/dashboard/nomina/dia"} className="flex items-center gap-3">
         <Image
           width={120}
           height={120}
@@ -172,6 +181,8 @@ const Content = () => {
             { "opacity-0 z-0 overflow-hidden": isCollapsed },
           ])}
         >
+          {isAdmin && (
+            <>
           <BranchLink
             className={clsx([
               "flex items-center gap-3 p-2 hover:bg-layer-3 transition-colors rounded-2xl",
@@ -196,6 +207,8 @@ const Content = () => {
               Panel
             </span>
           </BranchLink>
+            </>
+          )}
           <div className="h-px" />
           <Accordion
             className="px-0 flex flex-col"
@@ -248,6 +261,8 @@ const Content = () => {
             { "opacity-100 z-10": isCollapsed },
           ])}
         >
+          {isAdmin && (
+            <>
           <li>
             <Tooltip content="Asistente" placement="right" color="secondary">
               <Button isIconOnly as={BranchLink} href={"/dashboard/hoy"} color="secondary" className="text-soft-light" variant="light">
@@ -275,6 +290,8 @@ const Content = () => {
               </Button>
             </Tooltip>
           </li>
+            </>
+          )}
           {NAVBAR_DATA.map((route) => (
             <li key={route.items[0].href}>
               <Tooltip content={route.name} placement="right" color="secondary">
@@ -322,11 +339,14 @@ const Content = () => {
           {(item) => <SelectItem key={item.key}>{item.title}</SelectItem>}
         </Select> */}
 
-        <div className="flex justify-start px-0 items-center gap-2 w-full rounded-2xl max-w-full min-w-0">
+        <BranchLink
+          href={`/dashboard/usuarios/${user?.uid}`}
+          className="flex justify-start px-0 items-center gap-2 w-full rounded-2xl max-w-full min-w-0 hover:bg-layer-3 transition-colors cursor-pointer"
+        >
           <Avatar
             showFallback
             color="primary"
-            className="rounded-2xl bg-primary/20 text-primary"
+            className="shrink-0 rounded-2xl bg-primary/20 text-primary"
             fallback={
               <p className="text-lg">
                 {user?.name[0]}
@@ -337,14 +357,15 @@ const Content = () => {
 
           <p
             className={clsx([
-              "text-xs transition-opacity text-light",
+              "min-w-0 truncate text-xs transition-opacity text-light",
               { "opacity-0": isCollapsed },
             ])}
           >
-            {user?.name} {user?.last_name}
+            {shortName(user)}
           </p>
-        </div>
+        </BranchLink>
 
+        {isAdmin && (
         <Tabs
           selectedKey={branch}
           onSelectionChange={
@@ -363,6 +384,7 @@ const Content = () => {
             <Tab key={item.key} title={item.title} className="flex-1" />
           )}
         </Tabs>
+        )}
 
         <Button
           variant="flat"
@@ -389,7 +411,7 @@ const Content = () => {
                 <Avatar
                   showFallback
                   color="primary"
-                  className="rounded-2xl bg-primary/20 text-primary"
+                  className="shrink-0 rounded-2xl bg-primary/20 text-primary"
                   fallback={
                     <p className="text-lg">
                       {user?.name[0]}
@@ -400,11 +422,11 @@ const Content = () => {
               </Tooltip>
               <p
                 className={clsx([
-                  "text-xs transition-opacity text-light",
+                  "min-w-0 truncate text-xs transition-opacity text-light",
                   { "opacity-0": isCollapsed },
                 ])}
               >
-                {user?.name} {user?.last_name}
+                {shortName(user)}
               </p>
             </Button>
           </PopoverTrigger>
@@ -440,6 +462,7 @@ const Content = () => {
 
 const CustomNavbar = () => {
   const NAVBAR_DATA = useNavData();
+  const isAdmin = useIsAdmin();
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const { menuOpen: isOpen, setMenuOpen } = useNavbarStore();
   const pathname = usePathname();
@@ -481,6 +504,8 @@ const CustomNavbar = () => {
           { "max-sm:flex": !isChat },
         ])}
       >
+        {isAdmin && (
+          <>
         <Button
           as={BranchLink}
           href="/dashboard/hoy"
@@ -505,6 +530,9 @@ const CustomNavbar = () => {
         >
           <IconDashboard />
         </Button>
+
+          </>
+        )}
 
         {NAVBAR_DATA.filter((e) => e.mobile).map((item) => (
           <Button

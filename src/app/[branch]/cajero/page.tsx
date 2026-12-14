@@ -10,6 +10,7 @@ import {
   IconPennant,
   IconPrinter,
   IconStatusChange,
+  IconHours24,
 } from "@tabler/icons-react";
 
 import {
@@ -51,6 +52,8 @@ import { useParams, useRouter } from "next/navigation";
 import { logoutUser } from "@/services/auth.service";
 import BranchLink from "@/components/general/BranchLink";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
+import { rolesOf } from "@/types/user.types";
+import { EMPLOYEE_SELF_SERVICE } from "@/utils/payroll";
 import { BRANCH_CHECKOUT_COUNT, BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay, closeReminderDue } from "@/utils/checkout.utils";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
@@ -258,6 +261,19 @@ export default function CashierPage() {
 
   return (
     <main className="h-dvh max-h-full bg-background flex justify-center items-center">
+      {EMPLOYEE_SELF_SERVICE && (
+      <Button
+        as={Link}
+        href={`/asistencia/${branch}`}
+        variant="flat"
+        radius="full"
+        size="lg"
+        className="fixed bottom-6 right-6 z-20 border border-soft-light/10 bg-layer-2 font-medium text-light shadow-[0px_8px_12px_#12121255]"
+        startContent={<IconHours24 size={22} />}
+      >
+        Marcar asistencia
+      </Button>
+      )}
       <Modal isOpen={isOpen} onClose={onClose}>
         <ModalContent>
           <ModalHeader>¿Cerrar sesión?</ModalHeader>
@@ -295,9 +311,11 @@ export default function CashierPage() {
           </div>
 
           <div className="flex gap-2">
-            <Button as={Link} href={`/asistencia/${branch}`} variant="flat">
-              Mi jornada
-            </Button>
+            {user && rolesOf(user).includes("STORE_ADMIN") && (
+              <Button as={Link} href={`/${branch}/dashboard/nomina/dia`} variant="flat">
+                Nómina
+              </Button>
+            )}
             <Button color="danger" variant="flat" onPress={onOpen}>
               Salir
             </Button>

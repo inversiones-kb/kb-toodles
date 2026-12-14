@@ -4,11 +4,19 @@ export type PayShift = "MORNING" | "AFTERNOON" | "FULL";
 
 /** What a shift pays per month when nothing else was agreed. A person's own `salary` overrides it (experience, role...). */
 export const SHIFT_BASE_SALARY: Record<PayShift, number> = { MORNING: 600_000, AFTERNOON: 700_000, FULL: 1_400_000 };
+/** The monthly salary the payroll uses: the person's own agreed amount if there is one, otherwise the base of their shift. */
+export const effectiveSalary = (own: number | null | undefined, shift: PayShift) => (Number(own) > 0 ? Number(own) : SHIFT_BASE_SALARY[shift] ?? 0);
 /** When each shift starts (Caracas time). The end of a shift is the store's closing, not their exit. */
 export const SHIFT_START: Record<PayShift, string> = { MORNING: "07:20", AFTERNOON: "13:50", FULL: "07:20" };
 /** The hours of each shift as people say them (the owner's schedule), for screens. */
 export const SHIFT_HOURS: Record<PayShift, string> = { MORNING: "7:20 am – 2:00 pm", AFTERNOON: "1:50 pm – 9:00 pm", FULL: "7:20 am – 9:00 pm" };
 export const LATE_TOLERANCE_MIN = 30;
+
+/**
+ * Interim mode (owner decision 2026-12-13): the store administrator takes attendance herself (arrivals, money, expenses, lunch, exits) from the day
+ * sheet; employees have no self-service post until the control station (tablet + fingerprint reader) exists. Flip to true to bring the post back.
+ */
+export const EMPLOYEE_SELF_SERVICE = false;
 
 /** One day is worth the monthly salary over 30; a quincena pays 15 of them. */
 export const dayValue = (salary: number) => salary / 30;
@@ -56,6 +64,13 @@ export function quincenaPay(salary: number, dates: string[], marks: DayMark[], b
 
 /** The clock time (HH:mm) in Caracas, where the stores are. */
 export const caracasTime = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Caracas", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+
+/** "19:05" as people say it in Colombia: "7:05 pm". */
+export const to12h = (hhmm?: string | null) => {
+  if (!hhmm) return "";
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+};
 
 /** Their own money for the day: what they came with, minus what they spent, is what they must leave with. */
 export function cashDiff(cashIn: number, expenses: number[], cashOut: number) {

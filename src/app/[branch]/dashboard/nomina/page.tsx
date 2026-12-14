@@ -15,12 +15,12 @@ import { toast } from "sonner";
 
 // Payroll, first step: what each person is paid and who still has to be approved. Only the admin sees this.
 
-type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; salary_note: string; position: string; phone: string; doc: string };
+type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; effective: number; salary_note: string; position: string; phone: string; doc: string };
 
 const FILTERS: ["all" | "nosalary" | "pending" | "former", string, (rows: Row[]) => number][] = [
   ["all", "Activos", (r) => r.filter((x) => x.status !== "TERMINATED").length],
   ["pending", "Por aprobar", (r) => r.filter((x) => x.status === "PENDING").length],
-  ["nosalary", "Sin sueldo", (r) => r.filter((x) => x.status !== "TERMINATED" && !x.salary).length],
+  ["nosalary", "Con adicional", (r) => r.filter((x) => x.status !== "TERMINATED" && x.salary > 0).length],
   ["former", "Anteriores", (r) => r.filter((x) => x.status === "TERMINATED").length],
 ];
 
@@ -92,17 +92,17 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
         </Select>
         <Input label="Puesto (portero, vendedor...)" size="sm" value={position} onValueChange={setPosition} maxLength={60} />
         <MoneyInput
-          label="Sueldo mensual (COP)"
+          label="Sueldo propio (COP), solo si es distinto a la base"
           size="sm"
           value={salary}
           onValueChange={setSalary}
-          description={"Base del turno " + SHIFT_MAP[shift].title + ": " + money(base) + gap}
+          description={"Si lo dejas vacío gana la base del turno " + SHIFT_MAP[shift].title + ": " + money(base) + gap}
         />
         <Input label="Motivo si es distinto a la base" size="sm" value={note} onValueChange={setNote} maxLength={200} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="flat" onPress={() => setSalary(String(base))}>
-          Usar la base del turno
+        <Button size="sm" variant="flat" onPress={() => setSalary("")}>
+          Volver a la base del turno
         </Button>
         <Button size="sm" variant="flat" isDisabled={step > 0} onPress={enroll}>
           {step > 0 ? `Pon el dedo (${step} de 3)…` : enrolled ? "Volver a registrar huella" : "Registrar huella"}
@@ -113,7 +113,7 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
           </Button>
         )}
         {pending ? (
-          <Button size="sm" color="primary" isLoading={busy} isDisabled={!amount} onPress={() => save(true)}>
+          <Button size="sm" color="primary" isLoading={busy} onPress={() => save(true)}>
             Aprobar
           </Button>
         ) : (
@@ -129,7 +129,7 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
 // Accordion: one line per person (name, shift, position, salary, flags); the fields open under it with a smooth height transition.
 function EmployeeRow({ row, onSaved, enrolled, open, onToggle }: { row: Row; onSaved: () => void; enrolled: boolean; open: boolean; onToggle: () => void }) {
   const pending = row.status === "PENDING";
-  const noSalary = !row.salary;
+  const noSalary = false;
   return (
     <div className="rounded-2xl bg-layer-3">
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left">
@@ -150,7 +150,7 @@ function EmployeeRow({ row, onSaved, enrolled, open, onToggle }: { row: Row; onS
           {SHIFT_MAP[row.shift]?.title}
           {row.position && " · " + row.position}
         </span>
-        <span className={"w-28 text-right text-sm tabular-nums " + (noSalary ? "text-warning" : "")}>{noSalary ? "Sin sueldo" : money(row.salary)}</span>
+        <span className={"w-28 text-right text-sm tabular-nums " + (noSalary ? "text-warning" : "")}>{money(row.effective)}{row.salary > 0 ? " *" : ""}</span>
         <span className="w-4 text-center text-xs" title={enrolled ? "Tiene huella registrada" : "Sin huella"}>
           {enrolled ? "☝" : ""}
         </span>
@@ -201,10 +201,10 @@ export default function PayrollPage() {
 
   const mine = (rows ?? []).filter((r) => r.branch === branch);
   const q = search.trim().toLowerCase();
-  const rank = (r: Row) => (r.status === "PENDING" ? 0 : r.status === "TERMINATED" ? 3 : r.salary ? 2 : 1);
+  const rank = (r: Row) => (r.status === "PENDING" ? 0 : r.status === "TERMINATED" ? 3 : r.salary ? 1 : 2);
   const shown = mine
     .filter((r) => (filter === "former" ? r.status === "TERMINATED" : r.status !== "TERMINATED"))
-    .filter((r) => (filter === "pending" ? r.status === "PENDING" : filter === "nosalary" ? !r.salary : true))
+    .filter((r) => (filter === "pending" ? r.status === "PENDING" : filter === "nosalary" ? r.salary > 0 : true))
     .filter((r) => !q || `${r.name} ${r.last_name} ${r.doc} ${r.position}`.toLowerCase().includes(q))
     .sort((a, b) => rank(a) - rank(b) || `${a.name} ${a.last_name}`.localeCompare(`${b.name} ${b.last_name}`));
 

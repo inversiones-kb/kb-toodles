@@ -1,8 +1,10 @@
 import { adminDb } from "@/config/firebase-admin";
 import type { BusinessBranch } from "@/types/businessBranch.types";
+import { caracasTime, cashDiff } from "@/utils/payroll";
 
 // One document per employee per day (`{employeeId}_{YYYY-MM-DD}`): what the attendance post recorded (arrival, their own money, expenses,
 // exit) and what the admin decided for the day (absence, rest). Server only.
+export type ExitRequest = { kind: "END" | "LUNCH_OUT" | "LUNCH_BACK"; at: string; cash: number | null };
 export type Expense = { amount: number; concept: string; at: string };
 export type Attendance = {
   employee_id: string;
@@ -26,6 +28,14 @@ export type Attendance = {
   cash_diff?: number;
   /** The admin looked at a difference in their money. */
   cash_reviewed?: boolean;
+  /** The store administrator saw them and confirmed their money before they left. */
+  exit_approved?: { by: string; at: string } | null;
+  /** Someone asked to leave (end of shift) or to go to lunch / come back; it stays here until the store administrator counts their money and approves. */
+  exit_request?: ExitRequest | null;
+  /** Lunch breaks (full shift), each with the money verified when going out and when coming back. */
+  breaks?: { out_at: string; out_cash?: number; back_at?: string; back_cash?: number }[];
+  /** What the person said they carried when they asked to leave, before the administrator's count (`cash_out` holds the counted one). */
+  cash_declared?: number;
   /** How they identified themselves at the post. */
   method_in?: "huella" | "cedula";
   method_out?: "huella" | "cedula";
@@ -36,3 +46,31 @@ export type Attendance = {
 
 export const attendanceRef = (employeeId: string, date: string) => adminDb!.collection("attendance").doc(`${employeeId}_${date}`);
 export const readAttendance = async (employeeId: string, date: string) => (await attendanceRef(employeeId, date).get()).data() as Attendance | undefined;
+
+/** On lunch right now: the last break has no return yet. */
+export const onLunch = (a?: Pick<Attendance, "breaks"> | null) => !!a?.breaks?.length && !a.breaks[a.breaks.length - 1].back_at;
+
+/**
+ * The store administrator counted the money and approves what the person asked for. `counted` is her count; the figure the person gave is
+ * kept. An end of shift closes the day (the difference is measured against the count); lunch out/back record the verified money.
+ */
+export async function settleRequest(employeeId: string, date: string, counted: number | null, by: string): Promise<Attendance | null> {
+  const ref = attendanceRef(employeeId, date);
+  const a = (await ref.get()).data() as Attendance | undefined;
+  const r = a?.exit_request;
+  if (!a || !r) return null;
+  const patch: Partial<Attendance> = { exit_request: null };
+  if (r.kind === "END") {
+    // Without a count (interim mode: she verified the money on paper) the exit is just recorded and approved: no difference is measured.
+    const counts = counted === null ? {} : { cash_out: counted, cash_diff: cashDiff(a.cash_in ?? 0, (a.expenses ?? []).map((x) => x.amount), counted).diff };
+    Object.assign(patch, { leave: caracasTime(new Date(r.at)), out_at: r.at, cash_declared: r.cash, ...counts, exit_approved: { by, at: new Date().toISOString() } });
+  } else if (r.kind === "LUNCH_OUT") {
+    patch.breaks = [...(a.breaks ?? []), { out_at: r.at, ...(counted === null ? {} : { out_cash: counted }) }];
+  } else {
+    const breaks = [...(a.breaks ?? [])];
+    if (breaks.length) breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], back_at: r.at, ...(counted === null ? {} : { back_cash: counted }) };
+    patch.breaks = breaks;
+  }
+  await ref.set(patch, { merge: true });
+  return { ...a, ...patch } as Attendance;
+}

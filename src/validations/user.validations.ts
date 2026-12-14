@@ -21,6 +21,8 @@ export const createUserSchema = z.object({
     .string()
     .min(1, "Debes vincular este usuario a un empleado real"),
   is_active: z.boolean().default(true),
+  /** Powers on top of `role` (the rules of Firestore only look at `role`): e.g. a cashier who is also the store administrator. */
+  extra_roles: z.array(z.enum(["ADMIN", "CASHIER", "VENDOR", "STORE_ADMIN"])).optional(),
   branch: z.enum(BUSINESS_BRANCHES, { message: "Sucursal inválida" }),
 });
 

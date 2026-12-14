@@ -2,7 +2,7 @@ import { adminDb } from "@/config/firebase-admin";
 import type { Attendance } from "@/lib/attendance";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { type DayMark, quincenaDates, quincenaPay } from "@/utils/payroll";
+import { type DayMark, quincenaDates, quincenaPay, effectiveSalary, type PayShift } from "@/utils/payroll";
 
 // A quincena of one store, worked out from attendance and events with the rules of utils/payroll.ts. Closing saves the result as it was,
 // so a later change of salary never alters a closed quincena.
@@ -46,7 +46,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
     const e = doc.data();
     if (e.status !== "ACTIVE") continue;
     const name = `${e.name ?? ""} ${e.last_name ?? ""}`.trim();
-    const salary = Number(e.salary) || 0;
+    const salary = effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift);
     if (!salary) {
       noSalary.push(name);
       continue;

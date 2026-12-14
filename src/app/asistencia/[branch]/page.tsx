@@ -10,14 +10,14 @@ import { Button, Chip, Input } from "@heroui/react";
 import { useParams, useRouter } from "next/navigation";
 import { IconAlertTriangle, IconCash, IconCheck, IconLogin2, IconLogout, IconReceipt2, IconUsers } from "@tabler/icons-react";
 import { MoneyInput } from "@/components/forms/MoneyInput";
-import { hoursMinutes, SHIFT_HOURS } from "@/utils/payroll";
+import { hoursMinutes, SHIFT_HOURS, to12h } from "@/utils/payroll";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // The store's attendance post: one defined computer. They identify with their ID number (a fingerprint reader will replace this), mark
 // their arrival with the money they came with, note their own expenses, and confirm their exit with the money they leave with.
 // The admin authorizes the computer once, from Nómina; without that key nothing here works.
 
-type Day = { arrival: string; late_min: number; cash_in: number; expenses: { amount: number; concept: string }[]; leave: string | null; cash_out: number | null };
+type Day = { arrival: string; late_min: number; cash_in: number; expenses: { amount: number; concept: string }[]; leave: string | null; cash_out: number | null; request: { kind: "END" | "LUNCH_OUT" | "LUNCH_BACK"; at: string } | null; lunch: boolean; breaks: number };
 type Person = { name: string; pending: boolean; shift: Shift; doc_number?: number };
 type Answer = {
   success: boolean;
@@ -71,6 +71,8 @@ export default function AttendancePost() {
     setConcept("");
     setMessage(null);
     setNotice(null);
+    setReg({ name: "", last_name: "" });
+    setShift("");
     setMethod("cedula");
   }, []);
   // After a result or a minute without touching anything, back to the start so the next person never sees someone else's data.
@@ -243,7 +245,7 @@ export default function AttendancePost() {
                     ))}
                   </div>
                 )}
-                <h1 className="text-2xl font-medium">Mi jornada</h1>
+                <h1 className="text-2xl font-medium">Marcar asistencia</h1>
                 {reader && <p className="rounded-2xl bg-layer-2 p-4 text-lg">Pon tu dedo en el lector, o escribe tu cédula.</p>}
                 <MoneyInput autoFocus label="Tu cédula" size="lg" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} onKeyDown={(e) => e.key === "Enter" && doc && !busy && identify()} />
                 {message && <p className="text-error">{message}</p>}
@@ -263,7 +265,7 @@ export default function AttendancePost() {
                 {present?.map((x, i) => (
                   <div key={i} className={"flex flex-col rounded-xl bg-layer-3 px-3 py-2 " + (x.leave ? "text-soft-light" : "")}>
                     <span className="truncate font-medium">{x.name}</span>
-                    <span className="text-xs text-soft-light">{x.leave ? `${x.arrival} – ${x.leave}` : `llegó ${x.arrival}`}</span>
+                    <span className="text-xs text-soft-light">{x.leave ? `${to12h(x.arrival)} – ${to12h(x.leave)}` : `llegó ${to12h(x.arrival)}`}</span>
                   </div>
                 ))}
               </div>
@@ -351,7 +353,7 @@ export default function AttendancePost() {
                     <IconLogin2 className="shrink-0 text-soft-light" />
                     <div className="flex-1">
                       <p className="text-sm text-soft-light">Llegada</p>
-                      <p className="text-lg">{day.arrival}</p>
+                      <p className="text-lg">{to12h(day.arrival)}</p>
                     </div>
                     {day.late_min > 30 && (
                       <Chip size="sm" color="warning" variant="flat" startContent={<IconAlertTriangle size={14} />}>
@@ -391,7 +393,7 @@ export default function AttendancePost() {
                       <span>{money(e.amount)}</span>
                     </p>
                   ))}
-                  {!day.leave && (
+                  {!day.leave && !day.lunch && (
                     <div className="flex flex-col gap-3 border-t border-soft-light/10 pt-3">
                       <div className="grid grid-cols-2 gap-3">
                         <MoneyInput label="Monto" value={amount} onValueChange={setAmount} />
@@ -419,11 +421,9 @@ export default function AttendancePost() {
               </Button>
             )}
             {day && !day.leave && (
-              <>
-                <Button className={big} color="primary" startContent={<IconLogout />} onPress={() => (setAmount(""), setConcept(""), setMessage(null), setNotice(null), setStep("leave"))}>
-                  Terminé mi turno
-                </Button>
-              </>
+              <p className="text-center text-sm text-soft-light">
+                {day.lunch ? "Estás en tu almuerzo: avisa a la administradora cuando vuelvas." : "Para almorzar o al terminar tu turno, avisa a la administradora: ella cuenta tu dinero y registra tu salida."}
+              </p>
             )}
             <Button variant="light" onPress={reset}>
               Salir

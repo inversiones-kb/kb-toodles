@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
-import { type Attendance, attendanceRef, readAttendance } from "@/lib/attendance";
+import { type Attendance, attendanceRef, onLunch, readAttendance } from "@/lib/attendance";
 import { templatesOf } from "@/lib/fingerprints";
 import { postBranch } from "@/lib/payroll-kiosk";
 import { SHIFTS } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { caracasTime, cashDiff, minutesLate, type PayShift } from "@/utils/payroll";
+import { caracasTime, EMPLOYEE_SELF_SERVICE, minutesLate, type PayShift } from "@/utils/payroll";
 
 export const dynamic = "force-dynamic";
 
@@ -31,13 +31,14 @@ const reply = (data: object, status = 200) => NextResponse.json({ success: statu
 
 const summary = (a?: Attendance) =>
   a?.in_at
-    ? { arrival: a.arrival, late_min: a.late_min ?? 0, cash_in: a.cash_in ?? 0, expenses: a.expenses ?? [], leave: a.leave ?? null, cash_out: a.cash_out ?? null }
+    ? { arrival: a.arrival, late_min: a.late_min ?? 0, cash_in: a.cash_in ?? 0, expenses: a.expenses ?? [], leave: a.leave ?? null, cash_out: a.cash_out ?? null, request: a.exit_request ? { kind: a.exit_request.kind, at: a.exit_request.at } : null, lunch: onLunch(a), breaks: (a.breaks ?? []).length }
     : null;
 
 export async function POST(request: Request) {
   if (!adminDb) return reply({ message: "No disponible" }, 503);
   const branch = await postBranch(request);
   if (!branch) return reply({ message: "Este computador no está autorizado como puesto de asistencia." }, 401);
+  if (!EMPLOYEE_SELF_SERVICE) return reply({ message: "Por ahora la administradora toma la asistencia: avísale a ella." }, 403);
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply({ message: "Revisa los datos." }, 400);
   const input = parsed.data;
@@ -91,7 +92,7 @@ export async function POST(request: Request) {
       role: "VENDOR",
       salary: 0,
       position: "",
-      status: "PENDING",
+      status: "ACTIVE",
       email: "",
       address: "",
       phone: "",
@@ -126,13 +127,12 @@ export async function POST(request: Request) {
   if (day.out_at) return reply({ employee: person, day: summary(day), message: "Ya registraste tu salida." }, 409);
 
   if (input.action === "expense") {
+    if (onLunch(day)) return reply({ employee: person, day: summary(day), message: "Primero marca que ya volviste del almuerzo." }, 409);
     const expenses = [...(day.expenses ?? []), { amount: input.amount, concept: input.concept ?? "", at: now.toISOString() }];
     await ref.update({ expenses });
     return reply({ employee: person, day: summary({ ...day, expenses }), message: "Gasto anotado." });
   }
 
-  const { diff } = cashDiff(day.cash_in ?? 0, (day.expenses ?? []).map((x) => x.amount), input.cash_out);
-  const done = { leave: caracasTime(now), out_at: now.toISOString(), cash_out: input.cash_out, cash_diff: diff, method_out: input.method ?? "cedula" };
-  await ref.update(done);
-  return reply({ employee: person, day: summary({ ...day, ...done }), message: "Salida registrada." });
+  // Leaving (lunch or end of shift) is registered by the store administrator from her sheet, after counting their money.
+  return reply({ employee: person, day: summary(day), message: "Tu salida la registra la administradora: avísale cuando termines." }, 403);
 }

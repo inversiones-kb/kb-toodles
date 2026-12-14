@@ -8,6 +8,7 @@ import {
   Select,
   SelectItem,
   Spinner,
+  Switch,
 } from "@heroui/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect } from "react";
@@ -19,7 +20,7 @@ import {
   UserInput,
   userSchema,
 } from "@/validations/user.validations";
-import { USER_ROLE_OPTIONS, USER_ROLES } from "@/types/user.types";
+import { USER_ROLE_MAP, USER_ROLE_OPTIONS, USER_ROLES } from "@/types/user.types";
 import { IconInfoCircle, IconUserPlus } from "@tabler/icons-react";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { Employee } from "@/validations/employee.validations";
@@ -35,9 +36,11 @@ import { where } from "firebase/firestore";
 interface Props {
   onSubmit: SubmitHandler<UserInput>;
   initialData?: User;
+  /** Extra blocks under the form, in the same column (the change-password block on the edit page). */
+  children?: React.ReactNode;
 }
 
-const UserForm = ({ onSubmit, initialData }: Props) => {
+const UserForm = ({ onSubmit, initialData, children }: Props) => {
   const branch = useParams().branch as BusinessBranch;
 
   const { data: employees, isLoading: employeesLoading } =
@@ -75,19 +78,26 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
     }
   }, [employeesLoading]);
 
-  console.log(watch("employee_id"));
-
   /* const selectedEmployee = employees.find((e) => e.id === watch("employee_id")); */
 
   return (
     <div className="w-full overflow-y-auto h-full flex justify-center">
+      <div className="flex w-full max-w-md flex-col gap-6 pb-6">
       <Form onSubmit={handleSubmit(onSubmit)} className="max-w-md w-full">
-        <h2 className="text-2xl text-center w-full font-semibold mb-4">
-          Completa el formulario
+        <h2 className="text-2xl text-center w-full font-semibold">
+          {initialData ? `${initialData.name} ${initialData.last_name}` : "Completa el formulario"}
         </h2>
+        {initialData && (
+          <p className="mb-4 w-full text-center text-sm text-soft-light">
+            {USER_ROLE_MAP[initialData.role]?.title} · {initialData.email}
+          </p>
+        )}
+        {!initialData && <div className="mb-4" />}
 
         <InputGroupSection title="Datos de identificación">
-          {employeesLoading ? (
+          {initialData && !initialData.employee_id ? (
+            <p className="text-sm text-soft-light">Este usuario no está ligado a ningún empleado: es una cuenta de gestión.</p>
+          ) : employeesLoading ? (
             <div className="h-12 w-full justify-center flex">
               <Spinner />
             </div>
@@ -99,8 +109,8 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
               size="sm"
               radius="lg"
               selectionMode="single"
-              defaultSelectedKeys={[employees.length ? employees[0].id : ""]}
-              disallowEmptySelection={true}
+              defaultSelectedKeys={initialData ? (initialData.employee_id ? [initialData.employee_id] : []) : [employees.length ? employees[0].id : ""]}
+              disallowEmptySelection={!initialData}
               {...register("employee_id")}
               isInvalid={Boolean(errors.employee_id?.message)}
               errorMessage={errors.employee_id?.message}
@@ -115,8 +125,6 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
                 })
               }
               onChange={(e) => {
-                console.log("Hello", e);
-
                 const selected = employees.find(
                   (employee) => employee.id === e.target.value,
                 );
@@ -129,7 +137,7 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
               }}
             >
               {(item) => (
-                <SelectItem key={item.id}>
+                <SelectItem key={item.id} textValue={`${item.name.split(" ")[0]} ${item.last_name.split(" ")[0]}`}>
                   {item.name.split(" ")[0]} {item.last_name.split(" ")[0]}
                 </SelectItem>
               )}
@@ -175,7 +183,9 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
             {...register("role")}
             isInvalid={Boolean(errors.role?.message)}
             errorMessage={errors.role?.message}
-            items={[USER_ROLE_OPTIONS[0], USER_ROLE_OPTIONS[1]]}
+            // The app's own admin is never offered when creating; an existing one still shows its role (and cannot change it here).
+            isDisabled={initialData?.role === "ADMIN"}
+            items={USER_ROLE_OPTIONS.filter((r) => r.key !== "ADMIN" || initialData?.role === "ADMIN")}
           >
             {(role) => <SelectItem key={role.key}>{role.title}</SelectItem>}
           </Select>
@@ -186,6 +196,15 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
               negocio
             </p>
           </div>
+          {/* A cashier who also runs the store: same user, both powers (the day sheet and payroll of their own store). */}
+          <Switch
+            size="sm"
+            isDisabled={initialData?.role === "ADMIN"}
+            isSelected={(watch("extra_roles") ?? []).includes("STORE_ADMIN")}
+            onValueChange={(on) => setValue("extra_roles", on ? ["STORE_ADMIN"] : [])}
+          >
+            También administra la tienda (hoja del día y asistencia)
+          </Switch>
         </InputGroupSection>
 
         <InputGroupSection title="Datos de ingreso">
@@ -216,15 +235,18 @@ const UserForm = ({ onSubmit, initialData }: Props) => {
           </div>
         </InputGroupSection>
 
-        <Button
+        {!(initialData && !initialData.employee_id) && (
+<Button
           type="submit"
           color="primary"
           className="w-full mt-4"
           isLoading={isSubmitting}
         >
           {initialData ? "Actualizar usuario" : "Crear usuario"}
-        </Button>
+        </Button>)}
       </Form>
+      {children}
+      </div>
     </div>
   );
 };

@@ -5,14 +5,17 @@ import { MoneyInput } from "@/components/forms/MoneyInput";
 import { authFetch } from "@/lib/auth-fetch";
 import type { Attendance } from "@/lib/attendance";
 import type { BusinessBranch } from "@/types/businessBranch.types";
+import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { hoursMinutes, LATE_TOLERANCE_MIN } from "@/utils/payroll";
-import { Button, Chip, Input, Select, SelectItem, Switch } from "@heroui/react";
-import { IconHours24 } from "@tabler/icons-react";
+import { caracasTime, to12h, hoursMinutes, LATE_TOLERANCE_MIN, quincenaDates, SHIFT_HOURS } from "@/utils/payroll";
+import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Switch, Tab, Tabs } from "@heroui/react";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClockHour4, IconFileCheck, IconHours24, IconMoon, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/app/context/AuthProvider";
+import { rolesOf } from "@/types/user.types";
 
 // The notebook, on screen: for each person of the store, what the attendance post recorded that day and what the admin decides
 // (present, absence with or without justification, rest). An absence is unjustified, and takes the day off the pay, unless justified here.
@@ -27,7 +30,7 @@ const STATUS: Record<Attendance["status"], string> = { PRESENT: "Presente", ABSE
 type Fix = { arrival: string; cash_in: string; leave: string; cash_out: string; expenses: { amount: string; concept: string }[] };
 
 // Fixes what the person wrote at the post, or records a day they forgot. The old values stay in the record (who changed it and when).
-function CorrectForm({ p, date, branch, onDone }: { p: Person; date: string; branch: BusinessBranch; onDone: () => void }) {
+function CorrectForm({ p, date, branch, onDone, simple }: { p: Person; date: string; branch: BusinessBranch; onDone: () => void; simple?: boolean }) {
   const d = p.day;
   const [f, setF] = useState<Fix>({
     arrival: d?.arrival ?? "",
@@ -53,11 +56,11 @@ function CorrectForm({ p, date, branch, onDone }: { p: Person; date: string; bra
     <div className="flex flex-col gap-2 rounded-xl bg-layer-2 p-3">
       <div className="grid grid-cols-2 gap-2">
         <Input size="sm" type="time" label="Hora de llegada" value={f.arrival} onValueChange={(v) => setF({ ...f, arrival: v })} />
-        <MoneyInput size="sm" label="Llegó con (pesos)" value={f.cash_in} onValueChange={(v) => setF({ ...f, cash_in: v })} />
+        <MoneyInput size="sm" label="Dinero inicial (pesos)" value={f.cash_in} onValueChange={(v) => setF({ ...f, cash_in: v })} />
         <Input size="sm" type="time" label="Hora de salida" value={f.leave} onValueChange={(v) => setF({ ...f, leave: v })} />
-        <MoneyInput size="sm" label="Salió con (pesos)" value={f.cash_out} onValueChange={(v) => setF({ ...f, cash_out: v })} />
+        {!simple && <MoneyInput size="sm" label="Salió con (pesos)" value={f.cash_out} onValueChange={(v) => setF({ ...f, cash_out: v })} />}
       </div>
-      {f.expenses.map((e, i) => (
+      {!simple && f.expenses.map((e, i) => (
         <div key={i} className="flex items-center gap-2">
           <MoneyInput size="sm" label="Gasto" value={e.amount} onValueChange={(v) => setExpense(i, { amount: v })} />
           <Input size="sm" label="Concepto" value={e.concept} maxLength={80} onValueChange={(v) => setExpense(i, { concept: v })} />
@@ -66,9 +69,11 @@ function CorrectForm({ p, date, branch, onDone }: { p: Person; date: string; bra
           </button>
         </div>
       ))}
-      <Button size="sm" variant="light" className="self-start" onPress={() => setF({ ...f, expenses: [...f.expenses, { amount: "", concept: "" }] })}>
-        + Gasto
-      </Button>
+      {!simple && (
+        <Button size="sm" variant="light" className="self-start" onPress={() => setF({ ...f, expenses: [...f.expenses, { amount: "", concept: "" }] })}>
+          + Gasto
+        </Button>
+      )}
       <div className="flex gap-2">
         <Button size="sm" color="primary" isDisabled={!f.arrival || f.cash_in === ""} onPress={save}>
           Guardar corrección
@@ -81,7 +86,7 @@ function CorrectForm({ p, date, branch, onDone }: { p: Person; date: string; bra
   );
 }
 
-function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void }) {
+function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; defaultOpen?: boolean }) {
   const d = p.day;
   const [absence, setAbsence] = useState(false);
   const [justified, setJustified] = useState(!!d?.justified);
@@ -94,6 +99,8 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
     setAbsence(false);
     onSaved();
   };
+  const user = useAuthStore((st) => st.user);
+  const isAdmin = !!user && rolesOf(user).includes("ADMIN");
   const [fixing, setFixing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [type, setType] = useState<Event["type"]>("INCIDENT");
@@ -120,32 +127,62 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
   const late = (d?.late_min ?? 0) > LATE_TOLERANCE_MIN;
   const noMatch = d?.cash_diff != null && d.cash_diff !== 0;
 
-  return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="font-medium">{p.name}</p>
-        <span className="text-xs text-soft-light">{SHIFT_MAP[p.shift]?.title}</span>
-        {p.pending && (
-          <Chip size="sm" color="warning" variant="flat">
-            Por aprobar
-          </Chip>
-        )}
-        {d ? (
-          <Chip size="sm" variant="flat" color={d.status === "ABSENT" && !d.justified ? "danger" : d.status === "ABSENT" ? "warning" : "success"}>
-            {STATUS[d.status]}
-            {d.status === "ABSENT" && d.justified && (d.paid ? " justificada, pagada" : " justificada, sin pago")}
-          </Chip>
-        ) : (
-          <Chip size="sm" variant="flat">
-            Sin marcar
-          </Chip>
-        )}
-      </div>
+  const [open, setOpen] = useState(!!defaultOpen);
+  const onShift = !!d?.in_at && !d.leave;
+  const expected = (d?.cash_in ?? 0) - (d?.expenses ?? []).reduce((t, e) => t + e.amount, 0);
+  // What matters of this person, in one line.
+  const summary = !d
+    ? "Aún no marcó su llegada"
+    : d.status === "ABSENT"
+      ? d.justified ? (d.paid ? "Falta justificada, pagada" : "Falta justificada, sin pago") : "Falta sin justificar"
+      : d.status === "REST"
+        ? "Descanso"
+        : onShift
+          ? `Llegó ${to12h(d.arrival)} · debería tener ${money(expected)}`
+          : d.in_at
+            ? `${to12h(d.arrival)} – ${to12h(d.leave!)}${noMatch ? ` · ${d.cash_diff! > 0 ? "le sobran" : "le faltan"} ${money(Math.abs(d.cash_diff!))}` : " · cuadra"}`
+            : d.status === "PRESENT" ? "Presente, marcado a mano (sin hora de llegada)" : STATUS[d.status];
+  const needsLook = noMatch && !d?.cash_reviewed;
 
+  return (
+    <div className={"flex flex-col rounded-2xl bg-layer-3 " + (needsLook ? "ring-1 ring-danger/40" : "")}>
+      <div className="flex cursor-pointer items-center gap-3 p-3" role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen(!open)} onKeyDown={(e) => e.key === "Enter" && setOpen(!open)}>
+        <div className="flex min-w-0 flex-1 items-center gap-3 text-left">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-layer-2 font-medium">{p.name.charAt(0)}</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="truncate font-medium">{p.name}</span>
+              {p.pending && (
+                <Chip size="sm" color="warning" variant="flat">
+                  Por aprobar
+                </Chip>
+              )}
+              {late && (
+                <Chip size="sm" color="warning" variant="flat">
+                  {hoursMinutes(d!.late_min!)} tarde
+                </Chip>
+              )}
+            </span>
+            <span className={"truncate text-sm " + (needsLook ? "text-danger" : "text-soft-light")}>
+              {SHIFT_MAP[p.shift]?.title} · {summary}
+            </span>
+          </span>
+        </div>
+        {/* The one action that matters now; everything else is inside. */}
+        {needsLook && (
+          <span onClick={(e) => e.stopPropagation()}>
+            <Button size="sm" color="danger" variant="flat" onPress={review}>
+              Revisado
+            </Button>
+          </span>
+        )}
+        <IconChevronDown className={"shrink-0 text-soft-light transition-transform " + (open ? "rotate-180" : "")} size={20} />
+      </div>
+      {open && <div className="flex flex-col gap-2 border-t border-soft-light/10 p-4">
       {d?.in_at && (
         <div className="flex flex-col gap-0.5 text-sm">
           <p>
-            Llegó {d.arrival}
+            Llegó {to12h(d.arrival)}
             {late && <span className="text-warning"> · {hoursMinutes(d.late_min!)} tarde</span>}
             {d.leave ? ` · salió ${d.leave}` : " · aún no ha salido"}
           </p>
@@ -154,6 +191,12 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
             {(d.expenses ?? []).length > 0 && ` · gastos: ${(d.expenses ?? []).map((e) => `${money(e.amount)} (${e.concept})`).join(", ")}`}
             {d.cash_out != null && ` · salió con ${money(d.cash_out)}`}
           </p>
+          {!d.leave && (
+            <p className="font-medium">
+              Debería tener ahora: {money((d.cash_in ?? 0) - (d.expenses ?? []).reduce((t, e) => t + e.amount, 0))}
+              <span className="font-normal text-soft-light"> (lo que trajo menos sus gastos)</span>
+            </p>
+          )}
           {noMatch && (
             <div className="flex flex-wrap items-center gap-2">
               <p className={d.cash_reviewed ? "text-soft-light" : "text-error"}>No cuadra: {d.cash_diff! > 0 ? "le sobran " : "le faltan "}{money(Math.abs(d.cash_diff!))}</p>
@@ -177,8 +220,8 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
           }}
         />
       ) : (
-        <Button size="sm" variant="light" className="self-start" onPress={() => setFixing(true)}>
-          {d?.in_at ? "Corregir llegada, salida o gastos" : "Registrar llegada (no marcó)"}
+        (isAdmin && d?.in_at) && <Button size="sm" variant="light" className="self-start" onPress={() => setFixing(true)}>
+          {d?.in_at ? "Corregir llegada, salida o gastos" : d ? "Agregar hora de llegada y dinero" : "Registrar llegada a mano"}
         </Button>
       )}
 
@@ -204,16 +247,16 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="flat" onPress={() => mark("PRESENT")}>
-            Presente
-          </Button>
-          <Button size="sm" variant="flat" color="danger" onPress={() => setAbsence(true)}>
-            Falta
-          </Button>
-          {p.shift === "FULL" && (
+          {/* The store administrator only notes who did not come; the pay-related marks are the app admin's. */}
+          {isAdmin && !d?.in_at && d?.status !== "ABSENT" && (
+            <Button size="sm" variant="flat" color="danger" onPress={() => (isAdmin ? setAbsence(true) : mark("ABSENT", { justified: false, paid: false }))}>
+              No vino
+            </Button>
+          )}
+          {isAdmin && p.shift === "FULL" && (
             <>
               <Button size="sm" variant="flat" onPress={() => mark("REST")}>
-                Descanso
+                Es su descanso
               </Button>
               <Button size="sm" variant="flat" onPress={() => mark("WORKED_REST")}>
                 Trabajó su descanso
@@ -254,10 +297,490 @@ function PersonRow({ p, date, branch, onSaved }: { p: Person; date: string; bran
           </div>
         </div>
       ) : (
-        <Button size="sm" variant="light" className="self-start" onPress={() => setAdding(true)}>
+        isAdmin && <Button size="sm" variant="light" className="self-start" onPress={() => setAdding(true)}>
           + Incidente, exaltación, bono o descuento
         </Button>
       )}
+      </div>}
+    </div>
+  );
+}
+
+const WEEKDAYS = ["D", "L", "M", "M", "J", "V", "S"];
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** The days of the quincena that holds `date`, one tap each; the arrows move one quincena back or forward (never past today). */
+function QuincenaStrip({ date, onPick, compact }: { date: string; onPick: (d: string) => void; compact?: boolean }) {
+  const y = +date.slice(0, 4);
+  const m = +date.slice(5, 7);
+  const half: 1 | 2 = +date.slice(8, 10) <= 15 ? 1 : 2;
+  const today = caracasDay(new Date());
+  const days = quincenaDates(y, m, half);
+  const nextFirst = half === 2 ? quincenaDates(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1)[0] : quincenaDates(y, m, 2)[0];
+  const move = (dir: -1 | 1) => {
+    let ny = y, nm = m, nh = half + dir;
+    if (nh === 0) { nh = 2; nm--; if (nm === 0) { nm = 12; ny--; } }
+    if (nh === 3) { nh = 1; nm++; if (nm === 13) { nm = 1; ny++; } }
+    const first = quincenaDates(ny, nm, nh as 1 | 2)[0];
+    if (first <= today) onPick(first);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <Button isIconOnly size="sm" variant="light" aria-label="Quincena anterior" onPress={() => move(-1)}>
+          <IconChevronLeft size={20} />
+        </Button>
+        <p className="font-medium">
+          {half === 1 ? "Primera" : "Segunda"} quincena de {MONTHS[m - 1]} {y}
+        </p>
+        <Button isIconOnly size="sm" variant="light" aria-label="Quincena siguiente" onPress={() => move(1)} isDisabled={nextFirst > today}>
+          <IconChevronRight size={20} />
+        </Button>
+      </div>
+      {!compact && <div className="flex gap-1 overflow-x-auto pb-1">
+        {days.map((d) => {
+          const on = d === date;
+          const future = d > today;
+          return (
+            <button key={d} type="button" disabled={future} onClick={() => onPick(d)} aria-pressed={on}
+              className={"flex min-w-12 flex-1 cursor-pointer flex-col items-center rounded-xl py-2 transition-colors " + (on ? "bg-primary text-primary-foreground" : "bg-layer-3 hover:bg-layer-3/70") + (future ? " cursor-not-allowed opacity-30" : "") + (d === today && !on ? " ring-1 ring-primary/50" : "")}>
+              <span className="text-xs opacity-70">{WEEKDAYS[new Date(d + "T12:00:00").getDay()]}</span>
+              <span className="text-lg font-medium">{+d.slice(8, 10)}</span>
+            </button>
+          );
+        })}
+      </div>}
+    </div>
+  );
+}
+
+type Cell = { s: Attendance["status"]; in: boolean; on: boolean; late: boolean; j: boolean; rv: boolean; lunch: boolean };
+type Sheet = { employees: { id: string; name: string; shift: Shift; pending: boolean }[]; days: Record<string, Record<string, Cell>> };
+
+/** The attendance notebook on screen: one sheet per shift, people in rows, the days of the quincena in columns; the post fills the ticks. */
+function Notebook({ sheet, shift, date, onOpen }: { sheet: Sheet | null; shift: Shift; date: string; onOpen: (id: string, d: string) => void }) {
+  const user = useAuthStore((st) => st.user);
+  const isAdmin = !!user && rolesOf(user).includes("ADMIN");
+  const dates = quincenaDates(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8, 10) <= 15 ? 1 : 2);
+  const today = caracasDay(new Date());
+  // Row and column under the pointer are tinted so the eye can follow from a name to a day.
+  const [hov, setHov] = useState<{ r: number; c: number } | null>(null);
+
+  const people = (sheet?.employees ?? []).filter((e) => e.shift === shift);
+  const mark = (c?: Cell) =>
+    !c ? null : c.s === "ABSENT" ? (c.j ? <IconFileCheck size={20} className="mx-auto text-warning" /> : <IconX size={20} className="mx-auto" />) : c.s === "REST" ? <IconMoon size={20} className="mx-auto text-soft-light" /> : c.lunch ? <IconToolsKitchen2 size={20} className="mx-auto text-warning" /> : c.on ? <IconClockHour4 size={20} className="mx-auto text-primary" /> : <IconCheck size={20} className="mx-auto text-success" />;
+  const tint = (r: number, c: number) => (hov?.r === r && hov.c === c ? "bg-primary/30" : hov && (hov.r === r || hov.c === c) ? "bg-layer-2" : "");
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft-light">
+          <span className="flex items-center gap-1"><IconCheck size={16} className="text-success" /> Vino</span>
+          <span className="flex items-center gap-1"><IconClockHour4 size={16} className="text-primary" /> En turno</span>
+          <span className="flex items-center gap-1"><IconToolsKitchen2 size={16} className="text-warning" /> Almorzando</span>
+          <span className="flex items-center gap-1"><IconX size={16} className="text-danger" /> Falta</span>
+          <span className="flex items-center gap-1"><IconFileCheck size={16} className="text-warning" /> Falta justificada</span>
+          <span className="flex items-center gap-1"><IconMoon size={16} /> Descanso</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-warning" /> Llegó tarde</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-danger" /> Dinero por revisar</span>
+        </div>
+        <Button size="sm" variant="flat" className="print:hidden" onPress={() => window.print()}>
+          Imprimir
+        </Button>
+      </div>
+      {sheet === null && <p className="text-sm text-soft-light">Cargando…</p>}
+      {sheet && people.length === 0 && <p className="text-sm text-soft-light">No hay nadie de este turno.</p>}
+      {sheet && people.length > 0 && (
+        <div className="overflow-x-auto rounded-2xl bg-layer-3">
+          <table className="w-full border-collapse text-center text-sm" onMouseLeave={() => setHov(null)}>
+            <thead>
+              <tr className="text-soft-light">
+                <th className="sticky left-0 z-10 min-w-40 bg-layer-3 p-2 text-left font-normal">Empleado</th>
+                {dates.map((d, ci) => (
+                  <th key={d} className={"min-w-9 p-1 font-normal " + (d > today ? "opacity-30 " : "") + (hov?.c === ci ? "bg-layer-2 text-light" : d === today ? "bg-primary/10 text-primary" : "")}>
+                    {+d.slice(8, 10)}
+                  </th>
+                ))}
+                <th className="min-w-12 p-1 font-normal">Días</th>
+                <th className="min-w-12 p-1 font-normal">Faltas</th>
+                <th className="min-w-12 p-1 font-normal">Tarde</th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((e, ri) => {
+                const mine = Object.values(sheet.days[e.id] ?? {});
+                const rowOn = hov?.r === ri;
+                return (
+                  <tr key={e.id} className={"border-t border-soft-light/10 " + (rowOn ? "bg-layer-2" : "")}>
+                    <td className={"sticky left-0 z-10 p-2 text-left font-medium " + (rowOn ? "bg-layer-2" : "bg-layer-3")}>{e.name}{e.pending && <span className="ml-2 text-xs font-normal text-warning">por aprobar</span>}</td>
+                    {dates.map((d, ci) => {
+                      const c = sheet.days[e.id]?.[d];
+                      const future = d > today;
+                                            const open = !future && (isAdmin || d === today || !!c);
+                      return (
+                        <td
+                          key={d}
+                          onMouseEnter={() => open && setHov({ r: ri, c: ci })}
+                          onClick={() => open && onOpen(e.id, d)}
+                          className={"relative h-10 p-0 " + (future ? "cursor-not-allowed opacity-30 " : open ? "cursor-pointer " : "") + (future ? "" : tint(ri, ci) || (d === today ? "bg-primary/10" : "")) + (c?.s === "ABSENT" && !c.j ? " text-danger" : "")}
+                        >
+                          {mark(c)}
+                          {c?.late && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-warning" />}
+                          {c?.rv && <span className="absolute left-1 top-1 size-1.5 rounded-full bg-danger" />}
+                        </td>
+                      );
+                    })}
+                    <td className="p-1 font-medium">{mine.filter((c) => c.s === "PRESENT" || c.s === "WORKED_REST").length}</td>
+                    <td className="p-1">{mine.filter((c) => c.s === "ABSENT").length}</td>
+                    <td className="p-1">{mine.filter((c) => c.late).length}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Interim mode: the administrator records someone's arrival (hour now, the money they bring). */
+function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; absent: boolean }) {
+  const isToday = date === caracasDay(new Date());
+  const [time, setTime] = useState("");
+  const [cash, setCash] = useState("");
+  const [busy, setBusy] = useState(false);
+  const call = async (body: object, fail: string) => {
+    setBusy(true);
+    const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, ...body }) });
+    setBusy(false);
+    if (!res.ok) return toast.error(fail);
+    onSaved();
+  };
+  return (
+    <div className="flex flex-col gap-5">
+      {absent && <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">Este día está marcado como falta. Si llegó, registra su llegada.</p>}
+      <div className="flex flex-col gap-3">
+        {isToday ? (
+          <p className="flex items-center gap-2 text-sm text-soft-light">
+            <IconClockHour4 size={18} /> Llegada: <span className="font-medium text-light">ahora, {to12h(caracasTime(new Date()))}</span>
+          </p>
+        ) : (
+          <Input type="time" label="Hora de llegada de ese día" value={time} onValueChange={setTime} />
+        )}
+        <MoneyInput size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={!isToday && !time} onPress={() => call({ correct: { arrival: isToday ? caracasTime(new Date()) : time, cash_in: Number(cash) || 0 } }, "No se pudo registrar")}>
+          Registrar llegada
+        </Button>
+        {!absent && (
+          <Button variant="light" color="danger" isLoading={busy} onPress={() => call({ status: "ABSENT", justified: false, paid: false }, "No se pudo guardar")}>
+            No vino hoy
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The administrator counts a person's money in front of her and records the exit with her figure: to lunch, back from it, or the end of the shift. */
+function ExitPanel({ title, hint, button, busy, onGo }: { title: string; hint: string; button: string; busy: boolean; onGo: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl bg-layer-3 p-4">
+      <p className="font-medium">{title}</p>
+      <p className="text-sm text-soft-light">{hint}</p>
+      <Button color="primary" size="lg" isLoading={busy} onPress={onGo}>
+        {button}
+      </Button>
+    </div>
+  );
+}
+
+/** What a person did on a day, read-only, and the one thing the store administrator decides: that they may leave because their money is right. */
+function DaySummary({ p, date, branch, onSaved, readOnly }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; readOnly: boolean }) {
+  const d = p.day;
+  const [busy, setBusy] = useState(false);
+  const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
+  const [fixing, setFixing] = useState(false);
+  // The store administrator records only today; earlier days are read-only for her (the app admin can still fix them).
+  const locked = readOnly || (!isAdmin && date !== caracasDay(new Date()));
+  if (!d?.in_at) return locked ? <p className="rounded-2xl bg-layer-3 p-4 text-soft-light">{p.name} no tiene registro este día.</p> : <ArrivalPanel p={p} date={date} branch={branch} onSaved={onSaved} absent={d?.status === "ABSENT"} />;
+  const spent = (d.expenses ?? []).reduce((t, e) => t + e.amount, 0);
+  const expected = (d.cash_in ?? 0) - spent;
+  const onShift = !!d.in_at && !d.leave && !locked;
+  const time = (iso?: string) => (iso ? to12h(caracasTime(new Date(iso))) : "");
+  const put = async (patch: object) => {
+    setBusy(true);
+    const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, date, ...patch }) });
+    setBusy(false);
+    if (!res.ok) return toast.error("No se pudo guardar");
+    onSaved();
+  };
+  const Row = ({ label, value, strong }: { label: string; value: React.ReactNode; strong?: boolean }) => (
+    <div className={"flex items-baseline justify-between gap-4 " + (strong ? "font-medium" : "")}>
+      <span className="text-soft-light">{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
+        <p className="text-sm text-soft-light">{SHIFT_MAP[p.shift]?.title}</p>
+        {d.status === "ABSENT" ? (
+          <Row label="Estado" value={d.justified ? "Falta justificada" : "Falta sin justificar"} />
+        ) : d.status === "REST" ? (
+          <Row label="Estado" value="Descanso" />
+        ) : (
+          <>
+            <Row label="Llegó" value={d.arrival ? `${to12h(d.arrival)}${(d.late_min ?? 0) > LATE_TOLERANCE_MIN ? ` · ${hoursMinutes(d.late_min!)} tarde` : ""}` : "sin hora"} />
+            <Row label="Dinero con el que llegó" value={money(d.cash_in ?? 0)} />
+            {spent > 0 && <Row label={`Gastos del día (${d.expenses!.length})`} value={"− " + money(spent)} />}
+            {(d.expenses ?? []).map((e, i) => (
+              <p key={i} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
+                <span>{e.concept || "Sin concepto"}</span>
+                <span>{money(e.amount)}</span>
+              </p>
+            ))}
+            {spent > 0 && <Row label="Debería tener" value={money(expected)} strong />}
+            {(d.breaks ?? []).map((b, i) => (
+              <Row key={i} label="Almuerzo" value={`${time(b.out_at)} – ${b.back_at ? `${time(b.back_at)} (${Math.round((new Date(b.back_at).getTime() - new Date(b.out_at).getTime()) / 60000)} min)` : "sin volver"} ${b.out_cash != null ? ` · ${money(b.out_cash)}${b.back_cash != null ? ` → ${money(b.back_cash)}` : ""}` : ""}`} />
+            ))}
+            {d.leave && (
+              <>
+                <Row label="Salió" value={to12h(d.leave)} />
+                {d.cash_out != null && <Row label="Dinero con el que salió" value={money(d.cash_out)} />}
+                {d.cash_out != null && <Row label="Diferencia" value={d.cash_diff ? `${d.cash_diff > 0 ? "le sobran" : "le faltan"} ${money(Math.abs(d.cash_diff))}` : "cuadra"} strong />}
+              </>
+            )}
+          </>
+        )}
+        {d.note && <p className="text-sm text-soft-light">Nota: {d.note}</p>}
+      </div>
+      {onShift && p.shift === "FULL" && (d.breaks ?? []).length === 0 && (
+        <ExitPanel key="out" title="Salida a almorzar" hint="Confirma su dinero en la hoja antes de que se vaya." button="Salió a almorzar" busy={busy} onGo={() => put({ lunch_cash: null })} />
+      )}
+      {onShift && (d.breaks ?? []).length > 0 && !d.breaks![d.breaks!.length - 1].back_at && (
+        <ExitPanel key="back" title="Regreso del almuerzo" hint="Ya está de vuelta en la tienda." button="Volvió del almuerzo" busy={busy} onGo={() => put({ lunch_cash: null })} />
+      )}
+      {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && (
+        <ExitPanel key="end" title={`Salida de ${p.name.split(" ")[0]}`} hint="Al marcarla, se da por verificado su dinero con la hoja de gastos." button="Marcar salida del local" busy={busy} onGo={() => put({ end_cash: null })} />
+      )}
+      {!isAdmin && !locked && (fixing ? (
+        <CorrectForm simple p={p} date={date} branch={branch} onDone={() => { setFixing(false); onSaved(); }} />
+      ) : (
+        <Button size="sm" variant="light" className="self-start" onPress={() => setFixing(true)}>
+          Corregir llegada o salida
+        </Button>
+      ))}
+      {!locked && d.leave && d.cash_diff != null && d.cash_diff !== 0 && !d.cash_reviewed && (
+        <Button color="danger" variant="flat" isLoading={busy} onPress={() => put({ cash_reviewed: true })}>
+          Marcar diferencia como revisada
+        </Button>
+      )}
+      {d.leave && d.exit_approved && <p className="text-sm text-soft-light">Salida verificada a las {time(d.exit_approved.at)}.</p>}
+    </div>
+  );
+}
+
+/** Registers someone who is not in the system yet (name, surname, cédula, shift). They are paid the base of their shift. */
+function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessBranch; isOpen: boolean; onClose: () => void; onCreated: (shift: Shift) => void }) {
+  const [name, setName] = useState("");
+  const [last, setLast] = useState("");
+  const [doc, setDoc] = useState("");
+  const [shift, setShift] = useState<Shift>("MORNING");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    const res = await authFetch("/api/payroll/employee", { method: "POST", body: JSON.stringify({ branch, doc_number: doc, name, last_name: last, shift }) });
+    const data = await res.json().catch(() => null);
+    setBusy(false);
+    if (!res.ok) return toast.error(data?.message ?? "No se pudo registrar");
+    toast.success(`${name} registrado`);
+    setName("");
+    setLast("");
+    setDoc("");
+    onCreated(shift);
+    onClose();
+  };
+  return (
+    <Modal isOpen={isOpen} onClose={onClose}>
+      <ModalContent>
+        <ModalHeader>Registrar un empleado nuevo</ModalHeader>
+        <ModalBody className="gap-3 pb-6">
+          <div className="grid grid-cols-2 gap-2">
+            <Input label="Nombre" value={name} onValueChange={setName} maxLength={60} />
+            <Input label="Apellido" value={last} onValueChange={setLast} maxLength={60} />
+          </div>
+          <MoneyInput label="Cédula" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} />
+          <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ tabList: "w-full", tab: "h-14 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
+            {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
+              <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span><span className="text-xs font-normal opacity-70">{SHIFT_HOURS[k]}</span></span>} />
+            ))}
+          </Tabs>
+          <Button color="primary" size="lg" isLoading={busy} isDisabled={!name.trim() || !last.trim() || doc.length < 5} onPress={save}>
+            Registrar
+          </Button>
+          <p className="text-xs text-soft-light">Gana el sueldo base de su turno. Si tiene un adicional, el administrador de la app lo pone.</p>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+/** One person's day in a window opened from the notebook: a summary for everyone, the full controls below it for the app admin. */
+function ModalSummaryTitle({ name }: { name: string }) {
+  return <p className="text-xl font-medium">{name}</p>;
+}
+
+function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { target: { id: string; date: string; act?: boolean } | null; readOnly: boolean; preload: string; branch: BusinessBranch; onClose: () => void; onSaved: () => void }) {
+  const user = useAuthStore((st) => st.user);
+  const isAdmin = !!user && rolesOf(user).includes("ADMIN");
+  // The request brings the whole day, so it is kept per date: opening another person of the same day is instant; saving refreshes it.
+  const [day, setDay] = useState<{ date: string; people: Person[] } | null>(null);
+  const date = target?.date ?? preload;
+  const load = useCallback(async () => {
+    if (!date) return;
+    const res = await authFetch(`/api/payroll/day?branch=${branch}&date=${date}`);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) return toast.error("No se pudo cargar el día");
+    setDay({ date, people: data.employees as Person[] });
+  }, [branch, date]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const person = day && day.date === date ? (day.people.find((p) => p.id === target?.id) ?? null) : null;
+  const when = target ? new Date(target.date + "T12:00:00").toLocaleDateString("es-VE", { weekday: "long", day: "numeric", month: "long" }) : "";
+  return (
+    <Modal isOpen={!!target} onClose={onClose} size="2xl" scrollBehavior="inside">
+      <ModalContent>
+        <ModalHeader className="flex flex-col gap-1">
+          <span className="text-xl">{person?.name ?? "Cargando…"}</span>
+          <span className="text-sm font-normal capitalize text-soft-light">
+            {when}
+            {person && " · " + (SHIFT_MAP[person.shift as Shift]?.title ?? "")}
+          </span>
+        </ModalHeader>
+        <ModalBody className="pb-6">
+          {target && person ? (
+            <>
+              <DaySummary key={JSON.stringify(person.day)} readOnly={readOnly} p={person} date={target.date} branch={branch} onSaved={() => { load(); onSaved(); }} />
+              {isAdmin && (
+                <PersonRow
+                  key={person.id + (person.day?.status ?? "") + (person.day?.corrections?.length ?? 0) + person.events.length + (person.day?.cash_reviewed ? "r" : "")}
+                  p={person}
+                  date={target.date}
+                  branch={branch}
+                  onSaved={() => { load(); onSaved(); }}
+                />
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-soft-light">Cargando…</p>
+          )}
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+/** Today's pending people of a shift, marked in one tap each without opening anything: the money they come with + ✓, or ✗ if they did not come. */
+function TodayQuick({ people, branch, onSaved }: { people: { id: string; name: string }[]; branch: BusinessBranch; onSaved: () => void }) {
+  const [cash, setCash] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const date = caracasDay(new Date());
+  const send = async (id: string, body: object) => {
+    setBusy(id);
+    const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: id, branch, date, ...body }) });
+    setBusy(null);
+    if (!res.ok) return toast.error("No se pudo guardar");
+    onSaved();
+  };
+  if (!people.length) return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-3 print:hidden">
+      <p className="px-1 text-sm font-medium">Por marcar hoy <span className="font-normal text-soft-light">· {people.length}</span></p>
+      {people.map((e) => (
+        <div key={e.id} className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate">{e.name}</span>
+          <MoneyInput size="sm" className="w-40" label="Dinero inicial" placeholder="0" value={cash[e.id] ?? ""} onValueChange={(v) => setCash({ ...cash, [e.id]: v })} />
+          <Button isIconOnly size="lg" color="success" variant="flat" aria-label={"Llegó " + e.name} isLoading={busy === e.id} onPress={() => send(e.id, { correct: { arrival: caracasTime(new Date()), cash_in: Number(cash[e.id]) || 0 } })}>
+            <IconCheck size={22} />
+          </Button>
+          <Button isIconOnly size="lg" color="danger" variant="flat" aria-label={"No vino " + e.name} isDisabled={busy === e.id} onPress={() => send(e.id, { status: "ABSENT", justified: false, paid: false })}>
+            <IconX size={22} />
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Today's people already working (or with money to review): the one place to act on them (expenses, lunch, exit). The notebook below only reads. */
+function TodayActive({ people, onOpen }: { people: { id: string; name: string; note: string }[]; onOpen: (id: string) => void }) {
+  if (!people.length) return null;
+  return (
+    <div className="flex flex-col gap-1 rounded-2xl bg-layer-3 p-3 print:hidden">
+      <p className="px-1 text-sm font-medium">En turno hoy <span className="font-normal text-soft-light">· {people.length}</span></p>
+      {people.map((e) => (
+        <button key={e.id} type="button" onClick={() => onOpen(e.id)} className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-layer-2">
+          <span className="min-w-0 flex-1 truncate">{e.name}</span>
+          <span className="text-xs text-soft-light">{e.note}</span>
+          <IconChevronRight size={18} className="text-soft-light" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What comes out of the printer: plain black on white, landscape, one page per shift like the paper notebook. Only visible when printing. */
+function PrintSheet({ sheet, dates, branch }: { sheet: Sheet | null; dates: string[]; branch: BusinessBranch }) {
+  const mark = (c?: Cell) => (!c ? "" : c.s === "ABSENT" ? (c.j ? "J" : "X") : c.s === "REST" ? "D" : c.late ? "✓ t" : "✓");
+  return (
+    <div className="hidden bg-white text-black print:block">
+      <style>{"@media print { @page { size: landscape; margin: 12mm; } }"}</style>
+      {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((sh) => {
+        const people = (sheet?.employees ?? []).filter((e) => e.shift === sh);
+        return (
+          <section key={sh} className="break-after-page text-sm last:break-after-auto">
+            <h1 className="text-lg font-bold">
+              Asistencia · {BUSINESS_BRANCH_MAP[branch]?.title} · {SHIFT_MAP[sh].title} ({SHIFT_HOURS[sh]})
+            </h1>
+            <p className="mb-3 text-xs">
+              Quincena del {dates[0].slice(8)} al {dates[dates.length - 1].slice(8)} de {new Date(dates[0] + "T12:00:00").toLocaleDateString("es-VE", { month: "long", year: "numeric" })} · ✓ vino · t llegó tarde · X falta · J falta justificada · D descanso
+            </p>
+            <table className="w-full border-collapse">
+              <thead>
+                <tr>
+                  <th className="border border-black p-1 text-left">Empleado</th>
+                  {dates.map((d) => (
+                    <th key={d} className="w-9 border border-black p-1">{+d.slice(8)}</th>
+                  ))}
+                  {["Días", "Faltas", "Tarde"].map((t) => (
+                    <th key={t} className="w-12 border border-black p-1">{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {people.map((e) => (
+                  <tr key={e.id}>
+                    <td className="whitespace-nowrap border border-black p-1">{e.name}</td>
+                    {dates.map((d) => (
+                      <td key={d} className="border border-black p-1 text-center">{mark(sheet?.days[e.id]?.[d])}</td>
+                    ))}
+                    {(() => {
+                      const mine = Object.values(sheet?.days[e.id] ?? {});
+                      return [mine.filter((c) => c.s === "PRESENT" || c.s === "WORKED_REST").length, mine.filter((c) => c.s === "ABSENT").length, mine.filter((c) => c.late).length].map((n, i) => (
+                        <td key={i} className="border border-black p-1 text-center font-medium">{n}</td>
+                      ));
+                    })()}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -266,33 +789,68 @@ export default function DayPage() {
   const branch = useParams().branch as BusinessBranch;
   const asked = useSearchParams().get("date");
   const [date, setDate] = useState(() => (asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : caracasDay(new Date())));
-  const [people, setPeople] = useState<Person[] | null>(null);
+  const [shift, setShift] = useState<Shift>("MORNING");
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [picked, setPicked] = useState<{ id: string; date: string; act?: boolean } | null>(null);
+  const [adding, setAdding] = useState(false);
 
+  const dates = quincenaDates(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8, 10) <= 15 ? 1 : 2);
+  const from = dates[0];
+  const to = dates[dates.length - 1];
   const load = useCallback(async () => {
-    const res = await authFetch(`/api/payroll/day?branch=${branch}&date=${date}`);
+    const res = await authFetch(`/api/payroll/sheet?branch=${branch}&from=${from}&to=${to}`);
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.success) return toast.error("No se pudo cargar el día");
-    setPeople(data.employees);
-  }, [branch, date]);
+    if (!res.ok || !data?.success) return toast.error("No se pudo cargar el cuaderno");
+    setSheet(data);
+  }, [branch, from, to]);
   useEffect(() => {
-    setPeople(null);
+    setSheet(null);
     load();
   }, [load]);
 
-  const unmarked = (people ?? []).filter((p) => !p.day).length;
-
+  const toReview = (sheet?.employees ?? []).filter((e) => e.shift === shift && Object.values(sheet?.days[e.id] ?? {}).some((c) => c.rv)).length;
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5">
-      <CardTitle Icon={IconHours24} title="Nómina · hoja del día" />
-      <div className="flex flex-wrap items-center gap-3">
-        <Input type="date" size="sm" className="max-w-44" value={date} onValueChange={setDate} />
-        {people && <p className="text-sm text-soft-light">{unmarked ? `${unmarked} sin marcar` : "Todos marcados"}</p>}
+    <>
+    <PrintSheet sheet={sheet} dates={dates} branch={branch} />
+    <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5 print:hidden">
+      <div className="flex items-center justify-between gap-2">
+        <CardTitle Icon={IconHours24} title="Nómina · cuaderno de asistencia" />
+        <Button size="sm" variant="flat" startContent={<IconUserPlus size={18} />} className="print:hidden" onPress={() => setAdding(true)}>
+          Registrar empleado
+        </Button>
       </div>
-      {people === null && <p className="text-sm text-soft-light">Cargando…</p>}
-      {people?.length === 0 && <p className="text-sm text-soft-light">No hay empleados en esta tienda.</p>}
-      {people?.map((p) => (
-        <PersonRow key={p.id + date + (p.day?.status ?? "") + (p.day?.corrections?.length ?? 0) + p.events.length + (p.day?.cash_reviewed ? "r" : "")} p={p} date={date} branch={branch} onSaved={load} />
-      ))}
+      <QuincenaStrip date={date} onPick={setDate} compact />
+      <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ base: "w-full", tabList: "w-full", tab: "h-12 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
+        {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
+          <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span><span className="text-xs font-normal opacity-70">{(sheet?.employees ?? []).filter((p) => p.shift === k).length} personas</span></span>} />
+        ))}
+      </Tabs>
+      {toReview > 0 && (
+        <Chip color="danger" variant="flat">
+          {toReview} con dinero por revisar
+        </Chip>
+      )}
+      {dates.includes(caracasDay(new Date())) && (
+        <TodayQuick
+          branch={branch}
+          onSaved={() => { load(); }}
+          people={(sheet?.employees ?? []).filter((e) => e.shift === shift && !sheet?.days[e.id]?.[caracasDay(new Date())])}
+        />
+      )}
+      {dates.includes(caracasDay(new Date())) && (
+        <TodayActive
+          onOpen={(id) => setPicked({ id, date: caracasDay(new Date()), act: true })}
+          people={(sheet?.employees ?? []).flatMap((e) => {
+            const c = sheet?.days[e.id]?.[caracasDay(new Date())];
+            if (e.shift !== shift || !c || !(c.on || c.lunch || c.rv)) return [];
+            return [{ id: e.id, name: e.name, note: c.lunch ? "Almorzando" : c.on ? "En turno" : "Dinero por revisar" }];
+          })}
+        />
+      )}
+      <Notebook sheet={sheet} shift={shift} date={date} onOpen={(id, d) => setPicked({ id, date: d })} />
+      <NewEmployee branch={branch} isOpen={adding} onClose={() => setAdding(false)} onCreated={(sh) => { setShift(sh); load(); }} />
+      <DayModal target={picked} readOnly={!picked?.act} preload={caracasDay(new Date())} branch={branch} onClose={() => setPicked(null)} onSaved={load} />
     </div>
+    </>
   );
 }

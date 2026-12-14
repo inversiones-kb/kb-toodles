@@ -49,6 +49,7 @@ export async function createUserAction(
       last_name: parsedData.last_name,
       name: parsedData.name,
       role: parsedData.role,
+      extra_roles: parsedData.extra_roles ?? [],
       branch: parsedData.branch,
 
       created_at: now,

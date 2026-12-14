@@ -20,6 +20,7 @@ export function transformUser(
     branch_data:
       BUSINESS_BRANCH_MAP[data.branch as keyof typeof BUSINESS_BRANCH_MAP],
     role: data.role,
+    extra_roles: data.extra_roles ?? [],
     role_data: USER_ROLE_MAP[data.role as keyof typeof USER_ROLE_MAP],
     created_at: data.created_at.toDate(),
     is_deleted: data.is_deleted,

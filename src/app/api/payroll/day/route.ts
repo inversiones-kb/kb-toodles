@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
-import { type Attendance, attendanceRef, readAttendance } from "@/lib/attendance";
+import { type Attendance, attendanceRef, onLunch, readAttendance, settleRequest } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
+import { caracasDay } from "@/utils/checkout.utils";
 import { cashDiff, minutesLate, type PayShift } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ success: true, employees });
 }
 
-const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean() });
+const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean().optional(), approve_cash: z.number().min(0).max(1e9).optional(), end_cash: z.number().min(0).max(1e9).nullable().optional(), lunch_cash: z.number().min(0).max(1e9).nullable().optional() }).refine((r) => r.cash_reviewed !== undefined || r.approve_cash !== undefined || r.end_cash !== undefined || r.lunch_cash !== undefined);
 const body = z.object({
   employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
   branch: z.enum(BUSINESS_BRANCHES),
@@ -59,17 +60,45 @@ export async function PUT(request: Request) {
   const staff = await payrollStaffOf(request);
   if (!staff || !adminDb) return fail("No autorizado", 401);
   const raw = await request.json().catch(() => null);
+  // Interim mode: the store administrator records the day (arrival, money, expenses, exits); the app admin also justifies absences and marks rest days.
+  const isAdmin = staff.role === "ADMIN" || staff.extra.includes("ADMIN");
+  // The store administrator records only today; earlier days are read-only for her.
+  const when = (raw as { date?: unknown } | null)?.date;
+  if (!isAdmin && typeof when === "string" && when !== caracasDay(new Date())) return fail("Solo puedes registrar el día de hoy.", 403);
   const corrected = correction.safeParse(raw);
   if (corrected.success) return correct(staff, corrected.data);
   const reviewed = review.safeParse(raw);
   if (reviewed.success && !("status" in (raw ?? {}))) {
     const mine = (await attendanceRef(reviewed.data.employee_id, reviewed.data.date).get()).data();
     if (!mine || !mayUseBranch(staff, mine.branch)) return fail("No autorizado", 403);
+    // The administrator counted the money of someone who asked to leave / go to lunch / come back: approve it with her count.
+    // The administrator sends someone to lunch or welcomes them back: she counted their money, it is recorded with her figure.
+    if (reviewed.data.lunch_cash !== undefined) {
+      const back = onLunch(mine as Attendance);
+      if (!mine.in_at || mine.leave || mine.shift !== "FULL" || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
+      await attendanceRef(reviewed.data.employee_id, reviewed.data.date).update({ exit_request: { kind: back ? "LUNCH_BACK" : "LUNCH_OUT", at: new Date().toISOString(), cash: reviewed.data.lunch_cash } });
+      await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.lunch_cash, staff.uid);
+      return NextResponse.json({ success: true });
+    }
+    // The administrator ends someone's shift: she counted their money, the exit is now and closes with her count.
+    if (reviewed.data.end_cash !== undefined) {
+      if (!mine.in_at || mine.leave || mine.exit_request || onLunch(mine as Attendance)) return fail("Esa persona no está en turno.", 409);
+      const ref = attendanceRef(reviewed.data.employee_id, reviewed.data.date);
+      await ref.update({ exit_request: { kind: "END", at: new Date().toISOString(), cash: reviewed.data.end_cash } });
+      await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.end_cash, staff.uid);
+      return NextResponse.json({ success: true });
+    }
+    if (reviewed.data.approve_cash !== undefined) {
+      const done = await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.approve_cash, staff.uid);
+      return done ? NextResponse.json({ success: true }) : fail("Esa persona no tiene un pedido pendiente.", 409);
+    }
     await attendanceRef(reviewed.data.employee_id, reviewed.data.date).set({ cash_reviewed: reviewed.data.cash_reviewed }, { merge: true });
     return NextResponse.json({ success: true });
   }
   const parsed = body.safeParse(raw);
   if (!parsed.success) return fail("Datos inválidos", 400);
+  // She can note that someone did not come; justifying it, rest days and extra pay are the app admin's.
+  if (!isAdmin && !(parsed.data.status === "ABSENT" && !parsed.data.justified && !parsed.data.paid)) return fail("Solo el administrador de la app marca ese estado del día.", 403);
   const { employee_id, branch, date: day, status, justified, paid, note } = parsed.data;
   if (!mayUseBranch(staff, branch)) return fail("No autorizado", 403);
   const person = (await adminDb.collection("employees").doc(employee_id).get()).data();
@@ -101,7 +130,7 @@ const correction = z.object({
     .refine((c) => Object.keys(c).length > 0),
 });
 
-async function correct(staff: { uid: string; role: string; branch: string }, input: z.infer<typeof correction>) {
+async function correct(staff: { uid: string; role: string; extra: string[]; branch: string }, input: z.infer<typeof correction>) {
   const { employee_id, branch, date: day, correct: c } = input;
   if (!mayUseBranch(staff, branch)) return fail("No autorizado", 403);
   const person = (await adminDb!.collection("employees").doc(employee_id).get()).data();

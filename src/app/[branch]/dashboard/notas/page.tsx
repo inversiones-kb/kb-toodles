@@ -167,7 +167,7 @@ export default function NotesPage() {
 
         <CardTitle Icon={IconNote} title="Notas" />
 
-        <div className="flex flex-col flex-1 overflow-y-auto w-full">
+        <div className="flex flex-col flex-1 overflow-y-auto w-full pb-20">
           {isLoading ? (
             <div className="flex justify-center w-full h-fit">
               <Spinner label="Cargando notas..." />

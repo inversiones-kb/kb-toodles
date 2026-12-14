@@ -39,6 +39,8 @@ export interface BaseTableProps<T> {
   emptyContent?: string;
   isLoading?: boolean;
   topContent?: React.ReactNode;
+  /** Leaves room under the last row so a floating button never covers it. */
+  bottomSpace?: boolean;
 }
 
 // Usamos <T extends { id: string }> porque HeroUI necesita un ID único para cada fila
@@ -50,6 +52,7 @@ export default function BaseTable<T extends { id: string; name?: string }>({
   topContent,
   isLoading,
   onDeleteAction,
+  bottomSpace,
 }: BaseTableProps<T>) {
   const { isOpen, onOpen, onClose } = useDisclosure();
 
@@ -151,7 +154,7 @@ export default function BaseTable<T extends { id: string; name?: string }>({
         aria-label="Tabla de datos genérica"
         selectionMode="multiple"
         classNames={{
-          wrapper: "p-0 bg-trasparent h-full",
+          wrapper: "p-0 bg-trasparent h-full" + (bottomSpace ? " pb-20" : ""),
 
           th: "bg-layer-3 whitespace-nowrap px-4",
 

@@ -24,7 +24,7 @@ export async function adminUidOf(request: Request): Promise<string | null> {
  */
 export async function payrollStaffOf(request: Request) {
   const user = await userOf(request);
-  return user && (user.role === "ADMIN" || user.role === "STORE_ADMIN") ? user : null;
+  return user && (user.role === "ADMIN" || user.role === "STORE_ADMIN" || user.extra.includes("STORE_ADMIN")) ? user : null;
 }
 export const mayUseBranch = (user: { role: string; branch: string }, branch: string) => user.role === "ADMIN" || user.branch === branch;
 
@@ -48,7 +48,7 @@ async function adminUidFromToken(token: string | undefined): Promise<string | nu
   return user?.role === "ADMIN" ? user.uid : null;
 }
 
-async function userFromToken(token: string | undefined): Promise<{ uid: string; role: string; branch: string } | null> {
+async function userFromToken(token: string | undefined): Promise<{ uid: string; role: string; extra: string[]; branch: string } | null> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   if (!token || !projectId || !adminDb) return null;
   let uid: string | undefined;
@@ -66,5 +66,5 @@ async function userFromToken(token: string | undefined): Promise<{ uid: string; 
   }
   if (!uid) return null;
   const user = (await adminDb.collection("users").doc(uid).get()).data();
-  return user && user.is_active === true && !user.is_deleted ? { uid, role: String(user.role), branch: String(user.branch ?? "") } : null;
+  return user && user.is_active === true && !user.is_deleted ? { uid, role: String(user.role), extra: Array.isArray(user.extra_roles) ? user.extra_roles.map(String) : [], branch: String(user.branch ?? "") } : null;
 }
