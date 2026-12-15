@@ -150,6 +150,8 @@ As of 2026-12-05 the pull model is live on both branches: `adn-agent`, `/api/ing
 pull (00:05 America/Caracas) that forwards the app's alert report to the owner's Telegram, the cashier/admin
 UI, and the Telegram bot (`/cuadre`, `/consulta`). Both ADN servers are meant to stay on at all times.
 
+Register number: each computer saves its register once in `localStorage` (`caja_<branch>`, set from the cashier screen the first time, changed only by the owner clearing it), so the cashier never picks it: the screen says "Abrir/Continuar turno en la caja #N".
+
 Shift rules: a cashier may hold several registers; a physical register holds one open shift per day. Opening
 hints when the register already sold (`src/actions/checkout.actions.ts`); a late close is stamped on the
 opening day (`src/utils/checkout.utils.ts`); alert rules live in `src/utils/alerts.utils.ts`. Pulling

@@ -9,7 +9,6 @@ import {
   IconDeviceMobile,
   IconPennant,
   IconPrinter,
-  IconStatusChange,
   IconHours24,
 } from "@tabler/icons-react";
 
@@ -23,7 +22,6 @@ import {
   ModalFooter,
   ModalHeader,
   Spinner,
-  Tooltip,
   useDisclosure,
 } from "@heroui/react";
 import Link from "next/link";
@@ -63,7 +61,19 @@ export default function CashierPage() {
 
   const user = useAuthStore((store) => store.user);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [checkoutNumber, setCheckoutNumber] = useState<number>(1);
+  // The register this computer sits at, saved once on the device (set up by the owner, never chosen by the cashier):
+  // undefined = not read yet, null = this computer has none yet.
+  const [fixedCaja, setFixedCaja] = useState<number | null | undefined>(undefined);
+  const [setupCaja, setSetupCaja] = useState(1);
+  const checkoutNumber = fixedCaja ?? 0;
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(`caja_${branch}`));
+    setFixedCaja(saved >= 1 && saved <= (BRANCH_CHECKOUT_COUNT[branch] ?? 5) ? saved : null);
+  }, [branch]);
+  const saveCaja = () => {
+    localStorage.setItem(`caja_${branch}`, String(setupCaja));
+    setFixedCaja(setupCaja);
+  };
   const router = useBranchRouter();
   const nextRouter = useRouter();
   const { isOpen, onOpen, onOpenChange, onClose } = useDisclosure();
@@ -91,7 +101,7 @@ export default function CashierPage() {
     useCheckoutStore();
 
   const shift = activeShifts.find(
-    (e) => e.checkout_number === currentShift?.checkout_number,
+    (e) => e.checkout_number === currentShift?.checkout_number && e.checkout_number === checkoutNumber,
   );
 
   const {
@@ -136,7 +146,8 @@ export default function CashierPage() {
       (s.open_at as unknown as { toDate?: () => Date })?.toDate?.() ??
         new Date(s.open_at),
     );
-  const forgotten = activeShifts.filter((s) => openedOn(s) < caracasDay(now));
+  // Open shifts this computer cannot continue: from an earlier day, or from another register.
+  const forgotten = activeShifts.filter((s) => openedOn(s) < caracasDay(now) || (!!fixedCaja && s.checkout_number !== fixedCaja));
   const closeToday =
     closeReminderDue(branch, now) &&
     activeShifts.some((s) => openedOn(s) === caracasDay(now));
@@ -149,7 +160,7 @@ export default function CashierPage() {
   const ownsSelected = activeShifts.some(
     (e) => e.checkout_number === checkoutNumber,
   );
-  const picking = !shiftLoading && !shift && !ownsSelected;
+  const picking = !!fixedCaja && !shiftLoading && !shift && !ownsSelected;
 
   // Hints for the selected register. Kept with its register number so a slow
   // answer for a previous selection is never shown.
@@ -346,7 +357,31 @@ export default function CashierPage() {
 
         {shiftLoading ? <Spinner label="Cargando turno" /> : null}
 
-        {!shiftLoading ? (
+        {fixedCaja === null ? (
+          <div className="flex flex-col gap-3">
+            <p>¿En qué caja está este computador?</p>
+            <div className="flex-1 flex h-full gap-2">
+              {new Array(BRANCH_CHECKOUT_COUNT[branch] ?? 5).fill("").map((_, i) => (
+                <Button
+                  key={i}
+                  variant="faded"
+                  type="button"
+                  onPress={() => setSetupCaja(i + 1)}
+                  className={clsx(["bg-light/10 py-7 flex-1", { "outline-primary outline-1 bg-primary/20": setupCaja === i + 1 }])}
+                  isIconOnly
+                >
+                  #{i + 1}
+                </Button>
+              ))}
+            </div>
+            <p className="text-sm text-warning">Se guarda en este computador y no se puede cambiar desde aquí.</p>
+            <Button color="primary" onPress={saveCaja}>
+              Guardar: este computador es la caja #{setupCaja}
+            </Button>
+          </div>
+        ) : null}
+
+        {fixedCaja && !shiftLoading ? (
           shift ? (
             <>
               <div className="flex justify-between">
@@ -363,17 +398,6 @@ export default function CashierPage() {
 
                 <div className="flex items-center gap-2">
                   <p className="">Caja #{shift.checkout_number}</p>
-                  <Tooltip content={"Cambiar caja"}>
-                    <Button
-                      onPress={() => clearCurrentShift()}
-                      size="sm"
-                      variant="light"
-                      className="text-soft-light"
-                      isIconOnly
-                    >
-                      <IconStatusChange />
-                    </Button>
-                  </Tooltip>
                 </div>
               </div>
 
@@ -498,27 +522,6 @@ export default function CashierPage() {
             </>
           ) : (
             <div className="flex flex-col gap-3">
-              <p>Caja número</p>
-              <div className="flex-1 flex h-full gap-2">
-                {new Array(BRANCH_CHECKOUT_COUNT[branch] ?? 5).fill("").map((_, i) => (
-                  <Button
-                    key={i}
-                    variant="faded"
-                    type="button"
-                    onPress={() => setCheckoutNumber(i + 1)}
-                    className={clsx([
-                      "bg-light/10 py-7 flex-1",
-                      {
-                        "outline-primary outline-1 bg-primary/20":
-                          checkoutNumber === i + 1,
-                      },
-                    ])}
-                    isIconOnly
-                  >
-                    #{i + 1}
-                  </Button>
-                ))}
-              </div>
               {currentHint?.occupant ? (
                 <p className="text-sm text-warning">
                   La caja #{checkoutNumber} tiene un turno abierto de{" "}
@@ -556,7 +559,8 @@ export default function CashierPage() {
                     (e) => e.checkout_number === checkoutNumber,
                   )
                     ? "Continuar turno"
-                    : "Abrir turno"}
+                    : "Abrir turno"}{" "}
+                  en la caja #{checkoutNumber}
                 </p>
               </Button>
             </div>
