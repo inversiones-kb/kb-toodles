@@ -10,7 +10,7 @@ import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { caracasTime, to12h, hoursMinutes, LATE_TOLERANCE_MIN, quincenaDates, SHIFT_HOURS } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Switch, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClockHour4, IconFileCheck, IconHours24, IconMoon, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClockHour4, IconFileCheck, IconHours24, IconMoon, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -487,25 +487,40 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
 /** The administrator counts a person's money in front of her and records the exit with her figure: to lunch, back from it, or the end of the shift. */
 function ExitPanel({ title, hint, button, busy, onGo }: { title: string; hint: string; button: string; busy: boolean; onGo: () => void }) {
   return (
-    <div className="flex flex-col gap-3 rounded-2xl bg-layer-3 p-4">
-      <p className="font-medium">{title}</p>
-      <p className="text-sm text-soft-light">{hint}</p>
-      <Button color="primary" size="lg" isLoading={busy} onPress={onGo}>
+    <div className="flex flex-col gap-2" aria-label={title}>
+      <Button color="primary" size="lg" className="font-medium" isLoading={busy} onPress={onGo}>
         {button}
       </Button>
+      <p className="text-center text-xs text-soft-light">{hint}</p>
     </div>
   );
 }
 
 /** What a person did on a day, read-only, and the one thing the store administrator decides: that they may leave because their money is right. */
-function DaySummary({ p, date, branch, onSaved, readOnly }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; readOnly: boolean }) {
+function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; readOnly: boolean; extra?: React.ReactNode }) {
   const d = p.day;
   const [busy, setBusy] = useState(false);
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   const [fixing, setFixing] = useState(false);
   // The store administrator records only today; earlier days are read-only for her (the app admin can still fix them).
   const locked = readOnly || (!isAdmin && date !== caracasDay(new Date()));
-  if (!d?.in_at) return locked ? <p className="rounded-2xl bg-layer-3 p-4 text-soft-light">{p.name} no tiene registro este día.</p> : <ArrivalPanel p={p} date={date} branch={branch} onSaved={onSaved} absent={d?.status === "ABSENT"} />;
+  // Rare actions live together at the bottom, quiet, so the day and its one main action read first.
+  const canFix = !isAdmin && !locked && !!d?.in_at;
+  const footer = !fixing && (canFix || extra) ? (
+    <div className="flex flex-col gap-2 border-t border-soft-light/10 pt-3">
+      <p className="text-xs text-soft-light">Otras acciones</p>
+      <div className="flex flex-wrap gap-2">
+        {canFix && <Button size="sm" variant="flat" startContent={<IconPencil size={18} />} onPress={() => setFixing(true)}>Corregir llegada o salida</Button>}
+        {extra}
+      </div>
+    </div>
+  ) : null;
+  if (!d?.in_at) return (
+    <div className="flex flex-col gap-4">
+      {locked ? <p className="rounded-2xl bg-layer-3 p-4 text-soft-light">{p.name} no tiene registro este día.</p> : <ArrivalPanel p={p} date={date} branch={branch} onSaved={onSaved} absent={d?.status === "ABSENT"} />}
+      {footer}
+    </div>
+  );
   const spent = (d.expenses ?? []).reduce((t, e) => t + e.amount, 0);
   const expected = (d.cash_in ?? 0) - spent;
   const onShift = !!d.in_at && !d.leave && !locked;
@@ -524,9 +539,8 @@ function DaySummary({ p, date, branch, onSaved, readOnly }: { p: Person; date: s
     </div>
   );
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
-        <p className="text-sm text-soft-light">{SHIFT_MAP[p.shift]?.title}</p>
         {d.status === "ABSENT" ? (
           <Row label="Estado" value={d.justified ? "Falta justificada" : "Falta sin justificar"} />
         ) : d.status === "REST" ? (
@@ -566,19 +580,14 @@ function DaySummary({ p, date, branch, onSaved, readOnly }: { p: Person; date: s
       {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && (
         <ExitPanel key="end" title={`Salida de ${p.name.split(" ")[0]}`} hint="Al marcarla, se da por verificado su dinero con la hoja de gastos." button="Marcar salida del local" busy={busy} onGo={() => put({ end_cash: null })} />
       )}
-      {!isAdmin && !locked && (fixing ? (
-        <CorrectForm simple p={p} date={date} branch={branch} onDone={() => { setFixing(false); onSaved(); }} />
-      ) : (
-        <Button size="sm" variant="light" className="self-start" onPress={() => setFixing(true)}>
-          Corregir llegada o salida
-        </Button>
-      ))}
       {!locked && d.leave && d.cash_diff != null && d.cash_diff !== 0 && !d.cash_reviewed && (
         <Button color="danger" variant="flat" isLoading={busy} onPress={() => put({ cash_reviewed: true })}>
           Marcar diferencia como revisada
         </Button>
       )}
       {d.leave && d.exit_approved && <p className="text-sm text-soft-light">Salida verificada a las {time(d.exit_approved.at)}.</p>}
+      {fixing && <CorrectForm simple p={p} date={date} branch={branch} onDone={() => { setFixing(false); onSaved(); }} />}
+      {footer}
     </div>
   );
 }
@@ -642,26 +651,73 @@ function SheetSkeleton() {
   );
 }
 
-/** Gives the employee their own cashier login (their cédula is the first password), so nobody has to charge with a shared user. */
-function CreateUser({ p, onDone }: { p: Person; onDone: () => void }) {
+const createCashierUser = async (employeeId: string) => {
+  const res = await authFetch("/api/payroll/employee/user", { method: "POST", body: JSON.stringify({ employee_id: employeeId }) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo crear el usuario"), false;
+  return true;
+};
+
+/** Gives an employee their own cashier login (their cédula is the first password), so nobody has to charge with a shared user. Only people without one are listed. */
+function NewCashierUser({ branch, isOpen, onClose }: { branch: BusinessBranch; isOpen: boolean; onClose: () => void }) {
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [id, setId] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!isOpen) return;
+    setPeople(null);
+    setId("");
+    authFetch(`/api/payroll/day?branch=${branch}&date=${caracasDay(new Date())}`)
+      .then((r) => r.json())
+      .then((d) => setPeople(d?.success ? (d.employees as Person[]).filter((p) => !p.has_user && !p.pending) : []))
+      .catch(() => setPeople([]));
+  }, [isOpen, branch]);
   const create = async () => {
     setBusy(true);
-    const res = await authFetch("/api/payroll/employee/user", { method: "POST", body: JSON.stringify({ employee_id: p.id }) });
-    const data = await res.json().catch(() => null);
+    const ok = await createCashierUser(id);
     setBusy(false);
-    if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo crear el usuario");
-    toast.success("Usuario creado: entra con su cédula como clave");
-    onDone();
+    if (!ok) return;
+    toast.success(`Usuario creado para ${people?.find((p) => p.id === id)?.name}: entra con su cédula como clave`);
+    onClose();
   };
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-divider p-3">
-      <p className="text-sm font-medium">No tiene usuario de cajera</p>
-      <p className="text-xs text-soft-light">Se crea con su nombre en la lista de entrada y su cédula como clave.</p>
-      <Button size="sm" color="primary" variant="flat" className="self-start" isLoading={busy} onPress={create}>
-        Crear usuario de cajera
-      </Button>
-    </div>
+    <Modal isOpen={isOpen} onClose={onClose}>
+      <ModalContent>
+        <ModalHeader>Crear usuario de cajera</ModalHeader>
+        <ModalBody className="gap-3 pb-6">
+          {people === null ? (
+            <div className="h-14 animate-pulse rounded-2xl bg-layer-3" />
+          ) : people.length === 0 ? (
+            <p className="text-sm text-soft-light">Todos los empleados de esta tienda ya tienen usuario.</p>
+          ) : (
+            <Select label="Empleado" placeholder="Elige a quién" selectedKeys={id ? [id] : []} onSelectionChange={(k) => setId(String([...k][0] ?? ""))}>
+              {people.map((p) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
+            </Select>
+          )}
+          <Button color="primary" size="lg" isLoading={busy} isDisabled={!id} onPress={create}>
+            Crear usuario
+          </Button>
+          <p className="text-xs text-soft-light">Entra con su nombre en la lista y su cédula como clave.</p>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+/** In a person's window: the same action as the sheet's button, for someone who has no user yet. */
+function CreateUserButton({ p, onDone }: { p: Person; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button size="sm" variant="flat" isLoading={busy} startContent={<IconUserPlus size={18} />} onPress={async () => {
+      setBusy(true);
+      const ok = await createCashierUser(p.id);
+      setBusy(false);
+      if (!ok) return;
+      toast.success(`Usuario creado para ${p.name}: entra con su cédula como clave`);
+      onDone();
+    }}>
+      Crear usuario de cajera
+    </Button>
   );
 }
 
@@ -692,8 +748,8 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
     <Modal isOpen={!!target} onClose={onClose} size="2xl" scrollBehavior="inside">
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1">
-          <span className="text-xl">{person?.name ?? "Cargando…"}</span>
-          <span className="text-sm font-normal capitalize text-soft-light">
+          <span className="text-xl capitalize">{person?.name ?? "Cargando…"}</span>
+          <span className="text-sm font-normal text-soft-light first-letter:uppercase">
             {when}
             {person && " · " + (SHIFT_MAP[person.shift as Shift]?.title ?? "")}
           </span>
@@ -701,8 +757,7 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
         <ModalBody className="pb-6">
           {target && person ? (
             <>
-              <DaySummary key={JSON.stringify(person.day)} readOnly={readOnly} p={person} date={target.date} branch={branch} onSaved={() => { load(); onSaved(); }} />
-              {!person.has_user && !person.pending && <CreateUser p={person} onDone={load} />}
+              <DaySummary key={JSON.stringify(person.day)} readOnly={readOnly} p={person} date={target.date} branch={branch} onSaved={() => { load(); onSaved(); }} extra={!person.has_user && !person.pending ? <CreateUserButton p={person} onDone={load} /> : undefined} />
               {isAdmin && (
                 <PersonRow
                   key={person.id + (person.day?.status ?? "") + (person.day?.corrections?.length ?? 0) + person.events.length + (person.day?.cash_reviewed ? "r" : "")}
@@ -833,6 +888,7 @@ export default function DayPage() {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [picked, setPicked] = useState<{ id: string; date: string; act?: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [cashierUser, setCashierUser] = useState(false);
 
   const dates = quincenaDates(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8, 10) <= 15 ? 1 : 2);
   const from = dates[0];
@@ -855,9 +911,14 @@ export default function DayPage() {
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5 print:hidden">
       <div className="flex items-center justify-between gap-2">
         <CardTitle Icon={IconHours24} title="Nómina · cuaderno de asistencia" />
-        <Button size="sm" variant="flat" startContent={<IconUserPlus size={18} />} className="print:hidden" onPress={() => setAdding(true)}>
-          Registrar empleado
-        </Button>
+        <div className="flex gap-2 print:hidden">
+          <Button size="sm" variant="flat" startContent={<IconUserPlus size={18} />} onPress={() => setAdding(true)}>
+            Registrar empleado
+          </Button>
+          <Button size="sm" variant="flat" startContent={<IconUserPlus size={18} />} onPress={() => setCashierUser(true)}>
+            Crear usuario de cajera
+          </Button>
+        </div>
       </div>
       <QuincenaStrip date={date} onPick={setDate} compact />
       <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ base: "w-full", tabList: "w-full", tab: "h-12 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
@@ -888,6 +949,7 @@ export default function DayPage() {
         />
       )}
       <Notebook sheet={sheet} shift={shift} date={date} onOpen={(id, d) => setPicked({ id, date: d })} />
+      <NewCashierUser branch={branch} isOpen={cashierUser} onClose={() => setCashierUser(false)} />
       <NewEmployee branch={branch} isOpen={adding} onClose={() => setAdding(false)} onCreated={(sh) => { setShift(sh); load(); }} />
       <DayModal target={picked} readOnly={!picked?.act} preload={caracasDay(new Date())} branch={branch} onClose={() => setPicked(null)} onSaved={load} />
     </div>

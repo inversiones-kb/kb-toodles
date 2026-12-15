@@ -146,11 +146,11 @@ export default function CashierPage() {
       (s.open_at as unknown as { toDate?: () => Date })?.toDate?.() ??
         new Date(s.open_at),
     );
-  // Open shifts this computer cannot continue: from an earlier day, or from another register.
-  const forgotten = activeShifts.filter((s) => openedOn(s) < caracasDay(now) || (!!fixedCaja && s.checkout_number !== fixedCaja));
+  // A cashier may charge at two registers at once, each from its own computer: today's shift of the other register is that computer's business.
+  const forgotten = activeShifts.filter((s) => openedOn(s) < caracasDay(now));
   const closeToday =
     closeReminderDue(branch, now) &&
-    activeShifts.some((s) => openedOn(s) === caracasDay(now));
+    activeShifts.some((s) => openedOn(s) === caracasDay(now) && (!fixedCaja || s.checkout_number === fixedCaja));
 
   const closeShift = (s: RegisterBalance) => {
     setCurrentShift({ shift_id: s.id, checkout_number: s.checkout_number });
@@ -339,9 +339,7 @@ export default function CashierPage() {
             className="flex items-center justify-between gap-3 rounded-xl bg-warning/10 p-3"
           >
             <p className="text-sm text-warning">
-              Tienes un turno sin cerrar del{" "}
-              {openedOn(s).split("-").reverse().slice(0, 2).join("-")} (caja #
-              {s.checkout_number}).
+              Tienes un turno sin cerrar del {openedOn(s).split("-").reverse().slice(0, 2).join("-")} (caja #{s.checkout_number}).
             </p>
             <Button size="sm" color="warning" variant="flat" onPress={() => closeShift(s)}>
               Cerrarlo
