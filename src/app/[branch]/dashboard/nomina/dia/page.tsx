@@ -21,7 +21,7 @@ import { rolesOf } from "@/types/user.types";
 // (present, absence with or without justification, rest). An absence is unjustified, and takes the day off the pay, unless justified here.
 
 type Event = { id: string; type: "INCIDENT" | "PRAISE" | "BONUS" | "DEDUCTION"; amount: number; note: string };
-type Person = { id: string; name: string; shift: Shift; pending: boolean; day: Attendance | null; events: Event[] };
+type Person = { id: string; name: string; shift: Shift; pending: boolean; has_user: boolean; day: Attendance | null; events: Event[] };
 const EVENT_TYPES: Record<Event["type"], string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento" };
 const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 
@@ -388,7 +388,7 @@ function Notebook({ sheet, shift, date, onOpen }: { sheet: Sheet | null; shift: 
           Imprimir
         </Button>
       </div>
-      {sheet === null && <p className="text-sm text-soft-light">Cargando…</p>}
+      {sheet === null && <SheetSkeleton />}
       {sheet && people.length === 0 && <p className="text-sm text-soft-light">No hay nadie de este turno.</p>}
       {sheet && people.length > 0 && (
         <div className="overflow-x-auto rounded-2xl bg-layer-3">
@@ -628,6 +628,43 @@ function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessB
   );
 }
 
+/** What the notebook looks like while it loads: the shape of a table, not a word, so the page does not jump when the rows arrive. */
+function SheetSkeleton() {
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-3" aria-label="Cargando el cuaderno">
+      {Array.from({ length: 7 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 animate-pulse" style={{ animationDelay: `${i * 100}ms` }}>
+          <div className="h-9 w-40 shrink-0 rounded-xl bg-layer-2" />
+          <div className="h-9 flex-1 rounded-xl bg-layer-2" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Gives the employee their own cashier login (their cédula is the first password), so nobody has to charge with a shared user. */
+function CreateUser({ p, onDone }: { p: Person; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    const res = await authFetch("/api/payroll/employee/user", { method: "POST", body: JSON.stringify({ employee_id: p.id }) });
+    const data = await res.json().catch(() => null);
+    setBusy(false);
+    if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo crear el usuario");
+    toast.success("Usuario creado: entra con su cédula como clave");
+    onDone();
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border border-divider p-3">
+      <p className="text-sm font-medium">No tiene usuario de cajera</p>
+      <p className="text-xs text-soft-light">Se crea con su nombre en la lista de entrada y su cédula como clave.</p>
+      <Button size="sm" color="primary" variant="flat" className="self-start" isLoading={busy} onPress={create}>
+        Crear usuario de cajera
+      </Button>
+    </div>
+  );
+}
+
 /** One person's day in a window opened from the notebook: a summary for everyone, the full controls below it for the app admin. */
 function ModalSummaryTitle({ name }: { name: string }) {
   return <p className="text-xl font-medium">{name}</p>;
@@ -665,6 +702,7 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
           {target && person ? (
             <>
               <DaySummary key={JSON.stringify(person.day)} readOnly={readOnly} p={person} date={target.date} branch={branch} onSaved={() => { load(); onSaved(); }} />
+              {!person.has_user && !person.pending && <CreateUser p={person} onDone={load} />}
               {isAdmin && (
                 <PersonRow
                   key={person.id + (person.day?.status ?? "") + (person.day?.corrections?.length ?? 0) + person.events.length + (person.day?.cash_reviewed ? "r" : "")}
@@ -676,7 +714,9 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
               )}
             </>
           ) : (
-            <p className="text-sm text-soft-light">Cargando…</p>
+            <div className="flex flex-col gap-3" aria-label="Cargando">
+              {[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-layer-3" style={{ animationDelay: `${i * 120}ms` }} />)}
+            </div>
           )}
         </ModalBody>
       </ModalContent>
@@ -822,7 +862,7 @@ export default function DayPage() {
       <QuincenaStrip date={date} onPick={setDate} compact />
       <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ base: "w-full", tabList: "w-full", tab: "h-12 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
         {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
-          <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span><span className="text-xs font-normal opacity-70">{(sheet?.employees ?? []).filter((p) => p.shift === k).length} personas</span></span>} />
+          <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span>{sheet ? <span className="text-xs font-normal opacity-70">{sheet.employees.filter((p) => p.shift === k).length} personas</span> : <span className="mx-auto mt-1 h-3 w-16 animate-pulse rounded bg-layer-3" />}</span>} />
         ))}
       </Tabs>
       {toReview > 0 && (

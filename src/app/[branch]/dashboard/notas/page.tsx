@@ -18,6 +18,7 @@ import { useMemo, useState } from "react";
 import { ProviderFilters } from "@/components/provider/ProviderTableToolbar";
 import FloatingActionButton from "@/components/general/FloatingActionButton";
 import { toast } from "sonner";
+import { matchesSearch } from "@/utils/text-search";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { QueryConstraint, where } from "firebase/firestore";
 import { Note } from "@/validations/note.validations";
@@ -41,19 +42,17 @@ export default function NotesPage() {
   const queryConstraints = useMemo(() => {
     const constraints: QueryConstraint[] = [where("is_deleted", "==", false)];
 
-    if (filters.search) {
-      constraints.push(where("name", "==", filters.search));
-    }
 
     return constraints;
-  }, [filters]);
+  }, []);
 
-  const { data, isLoading, refetch } = useCollectionQuery<Note>(
+  const { data: all, isLoading, refetch } = useCollectionQuery<Note>(
     "notes",
     queryConstraints,
-    [filters],
+    [],
     transformNote,
   );
+  const data = all?.filter((x) => matchesSearch(filters.search, x.title, x.text));
 
   const [deleteContext, setDeleteContext] = useState<{
     id: string | null;

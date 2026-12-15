@@ -33,6 +33,7 @@ import {
   updateUser,
 } from "@/services/user.service";
 import { toast } from "sonner";
+import { matchesSearch } from "@/utils/text-search";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { QueryConstraint, where } from "firebase/firestore";
 import { transformUser } from "@/utils/normalizers/normalizeUsers";
@@ -60,20 +61,18 @@ export default function UsersPage() {
       where("branch", "==", branch),
     ];
 
-    if (filters.search) {
-      constraints.push(where("name", "==", filters.search));
-    }
     if (filters.role) constraints.push(where("role", "==", filters.role));
 
     return constraints;
-  }, [filters]);
+  }, [filters.role, branch]);
 
-  const { data, isLoading, refetch } = useCollectionQuery<User>(
+  const { data: all, isLoading, refetch } = useCollectionQuery<User>(
     "users",
     queryConstraints,
-    [filters],
+    [filters.role, branch],
     transformUser,
   );
+  const data = all?.filter((x) => matchesSearch(filters.search, x.name, x.email));
 
   const tableColumns = [
     { key: "name", label: "Nombre" },

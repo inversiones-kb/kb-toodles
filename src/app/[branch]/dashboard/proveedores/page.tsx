@@ -30,6 +30,7 @@ import {
   hardDeleteProvider,
   softDeleteProvider,
 } from "@/services/provider.service";
+import { matchesSearch } from "@/utils/text-search";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { QueryConstraint, where } from "firebase/firestore";
 import { transformProvider } from "@/utils/normalizers/normalizeProviders";
@@ -50,23 +51,21 @@ export default function ProvidersPage() {
   const queryConstraints = useMemo(() => {
     const constraints: QueryConstraint[] = [where("is_deleted", "==", false)];
 
-    if (filters.search) {
-      constraints.push(where("name", "==", filters.search));
-    }
     if (filters.country)
       constraints.push(where("country", "==", filters.country));
 
     if (filters.type) constraints.push(where("type", "==", filters.type));
 
     return constraints;
-  }, [filters]);
+  }, [filters.country]);
 
-  const { data, isLoading, refetch } = useCollectionQuery<Provider>(
+  const { data: all, isLoading, refetch } = useCollectionQuery<Provider>(
     "providers",
     queryConstraints,
-    [filters],
+    [filters.country],
     transformProvider,
   );
+  const data = all?.filter((x) => matchesSearch(filters.search, x.name));
 
   const tableColumns = [
     { key: "name", label: "Nombre" },

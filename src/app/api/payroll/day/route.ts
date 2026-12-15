@@ -22,11 +22,13 @@ export async function GET(request: Request) {
   if (!branch.success || !day.success) return fail("Datos inválidos", 400);
   if (!mayUseBranch(staff, branch.data)) return fail("No autorizado", 403);
 
-  const [people, marks, eventDocs] = await Promise.all([
+  const [people, marks, eventDocs, userDocs] = await Promise.all([
     adminDb.collection("employees").where("branch", "==", branch.data).where("is_deleted", "==", false).get(),
     adminDb.collection("attendance").where("branch", "==", branch.data).where("date", "==", day.data).get(),
     adminDb.collection("payroll_events").where("branch", "==", branch.data).where("date", "==", day.data).get(),
+    adminDb.collection("users").where("branch", "==", branch.data).get(),
   ]);
+  const withUser = new Set(userDocs.docs.filter((u) => !u.data().is_deleted && u.data().employee_id).map((u) => u.data().employee_id as string));
   const events = eventDocs.docs.map((d) => ({ id: d.id, ...d.data() }) as { id: string; employee_id: string; type: string; amount: number; note: string });
   const byEmployee = new Map(marks.docs.map((d) => [d.data().employee_id as string, d.data() as Attendance]));
   const employees = people.docs
@@ -36,6 +38,7 @@ export async function GET(request: Request) {
       name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(),
       shift: d.data().shift ?? "FULL",
       pending: d.data().status === "PENDING",
+      has_user: withUser.has(d.id),
       day: byEmployee.get(d.id) ?? null,
       events: events.filter((e) => e.employee_id === d.id),
     }))

@@ -44,7 +44,9 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
 
   for (const doc of people.docs) {
     const e = doc.data();
-    if (e.status !== "ACTIVE") continue;
+    // Someone let go inside (or after) this quincena is still paid the days they worked.
+    const ended = e.status === "TERMINATED" && e.terminated_at?.toDate ? caracasDay(e.terminated_at.toDate()) : undefined;
+    if (e.status !== "ACTIVE" && !(ended && ended >= from)) continue;
     const name = `${e.name ?? ""} ${e.last_name ?? ""}`.trim();
     const salary = effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift);
     if (!salary) {
@@ -56,7 +58,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
     const hired = e.hired_at?.toDate ? caracasDay(e.hired_at.toDate()) : from;
     const mineEvents = evs.filter((x) => x.employee_id === doc.id);
     const sum = (type: string) => mineEvents.filter((x) => x.type === type).reduce((s, x) => s + (x.amount || 0), 0);
-    const pay = quincenaPay(salary, dates, marksOf, sum("BONUS"), sum("DEDUCTION"), hired);
+    const pay = quincenaPay(salary, dates, marksOf, sum("BONUS"), sum("DEDUCTION"), hired, ended);
     lines.push({
       id: doc.id,
       name,
@@ -69,7 +71,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       bonuses: pay.bonuses,
       deductions: pay.deductions,
       net: pay.net,
-      unmarked: pay.unmarked.filter((d) => d >= hired),
+      unmarked: pay.unmarked.filter((d) => d >= hired && (!ended || d <= ended)),
       absences: mine.filter((d) => d.status === "ABSENT").map((d) => ({ date: d.date, paid: !!d.justified && !!d.paid, justified: !!d.justified })).sort((a, b) => a.date.localeCompare(b.date)),
       extras: mine.filter((d) => d.status === "WORKED_REST").map((d) => d.date).sort(),
       events: mineEvents.map((x) => ({ date: x.date, type: x.type, amount: x.amount || 0, note: x.note })).sort((a, b) => a.date.localeCompare(b.date)),

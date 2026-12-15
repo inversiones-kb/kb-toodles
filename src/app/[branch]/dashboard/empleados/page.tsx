@@ -78,9 +78,6 @@ export default function EmployeesPage() {
       where("branch", "==", branch),
     ];
 
-    if (filters.search) {
-      constraints.push(where("name", "==", filters.search));
-    }
     if (filters.role) constraints.push(where("role", "==", filters.role));
 
     if (filters.shift) constraints.push(where("shift", "==", filters.shift));
@@ -88,14 +85,18 @@ export default function EmployeesPage() {
     /* if (!filters.showFired) constraints.push(where("is_fired", "==", false)); */
 
     return constraints;
-  }, [filters]);
+  }, [filters.role, filters.shift, branch]);
 
-  const { data, isLoading, refetch } = useCollectionQuery<Employee>(
+  const { data: all, isLoading, refetch } = useCollectionQuery<Employee>(
     "employees",
     queryConstraints,
-    [filters],
+    [filters.role, filters.shift, branch],
     transformEmployee,
   );
+  // Search by name, surname or cédula, ignoring case and accents (Firestore only matches whole values).
+  const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const q = plain(filters.search ?? "").trim();
+  const data = q ? all?.filter((e) => plain(`${e.name} ${e.last_name} ${e.doc_number}`).includes(q)) : all;
 
   const tableColumns = [
     { key: "role", label: "Rol" },

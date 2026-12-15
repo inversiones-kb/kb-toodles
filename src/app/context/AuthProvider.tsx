@@ -128,8 +128,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             store.getState().setUser(null);
           }
         } catch (error) {
+          // A failed read while the session refreshes (another tab opening the app triggers it) must not throw out someone who is already in.
           console.error("Error al hidratar la sesión:", error);
-          store.getState().setUser(null);
+          if (!store.getState().user) store.getState().setUser(null);
         }
       } else {
         store.getState().setUser(null);

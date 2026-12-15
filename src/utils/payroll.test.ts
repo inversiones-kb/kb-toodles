@@ -56,3 +56,10 @@ test("salary defaults to the shift base unless the person has their own", () => 
   assert.equal(effectiveSalary(undefined, "FULL"), 1_400_000);
   assert.equal(effectiveSalary(650_000, "MORNING"), 650_000);
 });
+
+test("someone let go inside the quincena is paid up to and including their last day", () => {
+  const dates = quincenaDates(2026, 12, 1);
+  assert.equal(paidDays(dates, undefined, "2026-12-03"), 3);
+  assert.equal(paidDays(dates, "2026-12-02", "2026-12-04"), 3);
+  assert.equal(paidDays(dates, undefined, "2026-12-20"), 15);
+});

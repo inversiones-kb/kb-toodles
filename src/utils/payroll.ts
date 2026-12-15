@@ -49,15 +49,16 @@ export function quincenaDates(year: number, month: number, half: 1 | 2): string[
  */
 export type DayMark = { date: string; status: "PRESENT" | "REST" | "ABSENT" | "WORKED_REST"; paid?: boolean };
 
-/** Days a quincena pays: 15, or fewer for someone who started inside it (paid from their first day to the end). */
-export const paidDays = (dates: string[], startedOn?: string) => (startedOn && startedOn > dates[0] ? Math.min(15, dates.filter((d) => d >= startedOn).length) : 15);
+/** Days a quincena pays: 15, or fewer for someone who started inside it (from their first day) or left inside it (up to and including their last day). */
+export const paidDays = (dates: string[], startedOn?: string, endedOn?: string) =>
+  (startedOn && startedOn > dates[0]) || (endedOn && endedOn < dates[dates.length - 1]) ? Math.min(15, dates.filter((d) => (!startedOn || d >= startedOn) && (!endedOn || d <= endedOn)).length) : 15;
 
-export function quincenaPay(salary: number, dates: string[], marks: DayMark[], bonuses = 0, deductions = 0, startedOn?: string) {
+export function quincenaPay(salary: number, dates: string[], marks: DayMark[], bonuses = 0, deductions = 0, startedOn?: string, endedOn?: string) {
   const day = dayValue(salary);
   const byDate = new Map(marks.map((m) => [m.date, m]));
   const absent = marks.filter((m) => dates.includes(m.date) && m.status === "ABSENT" && !m.paid).length;
   const extra = marks.filter((m) => dates.includes(m.date) && m.status === "WORKED_REST").length;
-  const base = day * paidDays(dates, startedOn);
+  const base = day * paidDays(dates, startedOn, endedOn);
   const net = Math.round(base - absent * day + extra * day + bonuses - deductions);
   return { base: Math.round(base), dayValue: Math.round(day), absentDays: absent, extraDays: extra, bonuses, deductions, net, unmarked: dates.filter((d) => !byDate.has(d)) };
 }
