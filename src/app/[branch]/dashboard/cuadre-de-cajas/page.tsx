@@ -143,7 +143,7 @@ export default function RegisterBalancesPage() {
         const status = item.status;
         return (
           <Chip
-            variant="flat"
+            variant="dot"
             size="sm"
             color={
               status === "OPEN"
@@ -152,7 +152,7 @@ export default function RegisterBalancesPage() {
                   ? "warning"
                   : "success"
             }
-            className="whitespace-nowrap"
+            className="text-sm text-soft-light whitespace-nowrap border-none px-0"
             title={
               item.is_adjustment
                 ? "Periodo de ajuste: no cuenta en el neto ni en las diferencias"
