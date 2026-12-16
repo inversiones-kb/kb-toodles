@@ -28,6 +28,7 @@ type Config struct {
 	DVRUser     string `json:"dvr_user"`     // read-only user: playback + live only
 	DVRPassword string `json:"dvr_password"` //
 	FFmpeg      string `json:"ffmpeg"`       // optional full path; default "ffmpeg"
+	MaxJobs     int    `json:"max_jobs"`     // optional: cut only this many per run (for tests); 0 = all
 }
 
 type Job struct {
@@ -70,6 +71,9 @@ func main() {
 	jobs, err := pending(cfg)
 	if err != nil {
 		log.Fatalf("asking the app: %v", err)
+	}
+	if cfg.MaxJobs > 0 && len(jobs) > cfg.MaxJobs {
+		jobs = jobs[:cfg.MaxJobs]
 	}
 	log.Printf("%d clip(s) to cut", len(jobs))
 
