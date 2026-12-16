@@ -20,7 +20,7 @@ import EmployeeTableToolbar, {
 import useRegisterBalances from "@/hooks/registerBalance/useRegisterBalances";
 import { RegisterBalance } from "@/validations/registerBalance.validations";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
-import { Button, Chip, PressEvent } from "@heroui/react";
+import { Button, PressEvent } from "@heroui/react";
 import Link from "next/link";
 import clsx from "clsx";
 import FloatingActionButton from "@/components/general/FloatingActionButton";
@@ -141,31 +141,27 @@ export default function RegisterBalancesPage() {
         );
       case "status":
         const status = item.status;
+        // Just a coloured dot: the state is in its tooltip (and the status tabs above already name them)
+        const statusTitle = REGISTER_BALANCE_STATUS_MAP[status].title;
         return (
-          <Chip
-            variant="dot"
-            size="sm"
-            color={
-              status === "OPEN"
-                ? "default"
-                : status === "PENDING"
-                  ? "warning"
-                  : "success"
-            }
-            className="text-sm text-soft-light whitespace-nowrap border-none px-0"
+          <div
+            className="flex items-center gap-2"
             title={
               item.is_adjustment
-                ? "Periodo de ajuste: no cuenta en el neto ni en las diferencias"
-                : undefined
+                ? `${statusTitle} · Periodo de ajuste: no cuenta en el neto ni en las diferencias`
+                : statusTitle
             }
           >
-            {REGISTER_BALANCE_STATUS_MAP[status].title}
-            {item.is_adjustment && (
-              <span className="ml-1.5 border-l border-soft-light/30 pl-1.5 text-xs opacity-60">
-                Ajuste
-              </span>
-            )}
-          </Chip>
+            <span
+              role="img"
+              aria-label={statusTitle}
+              className={clsx(
+                "size-3 rounded-full",
+                status === "OPEN" ? "bg-default-400" : status === "PENDING" ? "bg-warning" : "bg-success",
+              )}
+            />
+            {item.is_adjustment && <span className="text-xs text-soft-light opacity-70">Ajuste</span>}
+          </div>
         );
         {
           /* <p
