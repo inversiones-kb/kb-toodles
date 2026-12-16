@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { adnQuery } from "@/lib/adn";
+import { ringClipper } from "@/lib/clipper-bell";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { buildCashSummary } from "@/services/cash-summary.service";
 import { applyIngest, markNoAdnData, type IngestMoney } from "@/services/ingest.service";
@@ -272,6 +273,9 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error(`Alert report failed for ${branch} ${date}:`, e);
   }
+
+  // Shifts just judged may have cash mismatches that need their video: ring the store's clipper (best effort, never throws).
+  if (!dryRun && results.some((r) => r.status === "ingested")) await ringClipper(branch);
 
   const failed = results.some((r) => r.status === "error");
   return NextResponse.json(
