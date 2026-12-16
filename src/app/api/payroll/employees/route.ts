@@ -24,6 +24,7 @@ export async function GET(request: Request) {
         shift: e.shift ?? "FULL",
         branch: e.branch,
         status: e.status ?? "ACTIVE",
+        in_payroll: e.in_payroll !== false,
         salary: Number(e.salary) || 0,
         effective: effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift),
         salary_note: String(e.salary_note ?? ""),
@@ -32,7 +33,7 @@ export async function GET(request: Request) {
         doc: e.doc_number ? `${e.doc_type ?? "V"}${e.doc_number}` : "",
       };
     })
-    .filter((e) => e.status !== "TERMINATED")
+    .filter((e) => e.status !== "TERMINATED" && e.in_payroll)
     .sort((a, b) => a.name.localeCompare(b.name));
   return NextResponse.json({ success: true, employees });
 }

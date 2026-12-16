@@ -34,6 +34,7 @@ export function transformEmployee(
     status_data: EMPLOYEE_STATUS_MAP[data.status as EmployeeStatus],
 
     salary: data.salary,
+    in_payroll: data.in_payroll !== false,
     branch: data.branch,
     branch_data:
       BUSINESS_BRANCH_MAP[data.branch as keyof typeof BUSINESS_BRANCH_MAP],

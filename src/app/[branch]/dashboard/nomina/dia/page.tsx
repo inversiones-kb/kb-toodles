@@ -21,7 +21,7 @@ import { rolesOf } from "@/types/user.types";
 // (present, absence with or without justification, rest). An absence is unjustified, and takes the day off the pay, unless justified here.
 
 type Event = { id: string; type: "INCIDENT" | "PRAISE" | "BONUS" | "DEDUCTION"; amount: number; note: string };
-type Person = { id: string; name: string; shift: Shift; pending: boolean; has_user: boolean; day: Attendance | null; events: Event[] };
+type Person = { id: string; name: string; shift: Shift; pending: boolean; has_user: boolean; in_payroll: boolean; day: Attendance | null; events: Event[] };
 const EVENT_TYPES: Record<Event["type"], string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento" };
 const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 
@@ -598,18 +598,22 @@ function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessB
   const [last, setLast] = useState("");
   const [doc, setDoc] = useState("");
   const [shift, setShift] = useState<Shift>("MORNING");
+  const [inPayroll, setInPayroll] = useState(true);
   const [busy, setBusy] = useState(false);
+  const canSkipPayroll = rolesOf(useAuthStore((st) => st.user) ?? { role: "CASHIER" }).includes("ADMIN");
   const save = async () => {
     setBusy(true);
-    const res = await authFetch("/api/payroll/employee", { method: "POST", body: JSON.stringify({ branch, doc_number: doc, name, last_name: last, shift }) });
+    const res = await authFetch("/api/payroll/employee", { method: "POST", body: JSON.stringify({ branch, doc_number: doc, name, last_name: last, ...(inPayroll ? { shift } : { in_payroll: false }) }) });
     const data = await res.json().catch(() => null);
     setBusy(false);
     if (!res.ok) return toast.error(data?.message ?? "No se pudo registrar");
-    toast.success(`${name} registrado`);
+    if (!inPayroll) data?.user_created ? toast.success(`${name} registrado, con su usuario de cajera: entra con su cédula como clave`) : toast.warning(`${name} quedó registrado, pero no se creó su usuario: ${data?.message ?? "inténtalo con Crear usuario de cajera"}`);
+    else toast.success(`${name} registrado`);
     setName("");
     setLast("");
     setDoc("");
-    onCreated(shift);
+    if (inPayroll) onCreated(shift);
+    setInPayroll(true);
     onClose();
   };
   return (
@@ -622,15 +626,26 @@ function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessB
             <Input label="Apellido" value={last} onValueChange={setLast} maxLength={60} />
           </div>
           <MoneyInput label="Cédula" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} />
-          <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ tabList: "w-full", tab: "h-14 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
-            {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
-              <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span><span className="text-xs font-normal opacity-70">{SHIFT_HOURS[k]}</span></span>} />
-            ))}
-          </Tabs>
+          {inPayroll && (
+            <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ tabList: "w-full", tab: "h-14 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
+              {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
+                <Tab key={k} title={<span className="flex flex-col leading-tight"><span>{SHIFT_MAP[k].title}</span><span className="text-xs font-normal opacity-70">{SHIFT_HOURS[k]}</span></span>} />
+              ))}
+            </Tabs>
+          )}
+          {canSkipPayroll && (
+            <Switch isSelected={inPayroll} onValueChange={setInPayroll} size="sm">
+              <span className="text-sm">¿Incluir en la nómina?</span>
+            </Switch>
+          )}
           <Button color="primary" size="lg" isLoading={busy} isDisabled={!name.trim() || !last.trim() || doc.length < 5} onPress={save}>
-            Registrar
+            {inPayroll ? "Registrar" : "Registrar y crear usuario"}
           </Button>
-          <p className="text-xs text-soft-light">Gana el sueldo base de su turno. Si tiene un adicional, el administrador de la app lo pone.</p>
+          <p className="text-xs text-soft-light">
+            {inPayroll
+              ? "Gana el sueldo base de su turno. Si tiene un adicional, el administrador de la app lo pone."
+              : "Solo cobra en caja: no aparece en asistencia, pagos ni quincenas. Se le crea su usuario de cajera, que entra con su cédula como clave."}
+          </p>
         </ModalBody>
       </ModalContent>
     </Modal>

@@ -118,7 +118,14 @@ export default function EmployeesPage() {
   ) => {
     switch (columnKey) {
       case "role":
-        return USER_ROLE_MAP[item.role].title;
+        // Cashiers stand out: they are the ones who charge at a register.
+        return item.role === "CASHIER" ? (
+          <Chip size="sm" variant="flat" color="primary">
+            {USER_ROLE_MAP[item.role].title}
+          </Chip>
+        ) : (
+          USER_ROLE_MAP[item.role].title
+        );
       case "name":
         return `${item.name.split(" ")[0]} ${item.last_name.split(" ")[0]}`;
 

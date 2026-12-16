@@ -16,6 +16,7 @@ import {
   Progress,
   Select,
   SelectItem,
+  Switch,
 } from "@heroui/react";
 import InputGroupSection from "../forms/InputGroupSection";
 import { USER_ROLE_OPTIONS, USER_ROLES } from "@/types/user.types";
@@ -75,6 +76,7 @@ const EmployeeForm = ({
           name: initialData.name,
           role: initialData.role,
           salary: initialData.salary,
+          in_payroll: initialData.in_payroll !== false,
           email: initialData.email,
           phone: initialData.phone,
           address: initialData.address,
@@ -82,6 +84,7 @@ const EmployeeForm = ({
         }
       : {
           doc_type: "V",
+          in_payroll: true,
 
           hired_at: today(getLocalTimeZone()) as any,
           birthdate: today(getLocalTimeZone()) as any,
@@ -236,6 +239,18 @@ const EmployeeForm = ({
         </InputGroupSection>
 
         <InputGroupSection title="Datos de contratación">
+          <Controller
+            control={control}
+            name="in_payroll"
+            render={({ field }) => (
+              <Switch isSelected={field.value !== false} onValueChange={field.onChange} size="sm">
+                <span className="text-sm">¿Incluir en la nómina?</span>
+              </Switch>
+            )}
+          />
+          <p className="-mt-1 text-xs text-soft-light">
+            Si no, solo existe para tener su usuario de cajera: no aparece en asistencia, pagos ni quincenas.
+          </p>
           <Select
             defaultSelectedKeys={
               initialData ? [initialData.shift] : [SHIFTS[0]]

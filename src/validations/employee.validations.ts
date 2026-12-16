@@ -25,7 +25,10 @@ export const createEmployeeSchema = z.object({
   address: z.string().min(1, "Dirección inválida"),
   phone: z.string().min(1, "Teléfono inválido"),
   role: z.enum(USER_ROLES, { message: "Rol inválido" }),
-  salary: z.coerce.number().min(1, "El mínimo es 1"),
+  // 0 = the base salary of their shift (see `effectiveSalary`); an own amount only for an extra.
+  salary: z.coerce.number().min(0, "No puede ser negativo"),
+  /** false = registered only to charge at a register: ignored by attendance, pay and quincenas. */
+  in_payroll: z.boolean().default(true),
   doc_type: z.enum(["V", "J", "E"]),
   doc_number: z.coerce.number().min(1, "Número de documento inválido"),
   birthdate: customDateSchema,

@@ -46,6 +46,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
     const e = doc.data();
     // Someone let go inside (or after) this quincena is still paid the days they worked.
     const ended = e.status === "TERMINATED" && e.terminated_at?.toDate ? caracasDay(e.terminated_at.toDate()) : undefined;
+    if (e.in_payroll === false) continue;
     if (e.status !== "ACTIVE" && !(ended && ended >= from)) continue;
     const name = `${e.name ?? ""} ${e.last_name ?? ""}`.trim();
     const salary = effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift);

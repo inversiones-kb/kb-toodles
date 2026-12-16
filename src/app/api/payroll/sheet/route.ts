@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     (days[a.employee_id] ??= {})[a.date] = { s: a.status, in: !!a.in_at, on: !!a.in_at && !a.leave, lunch: onLunch(a), rv: a.cash_diff != null && a.cash_diff !== 0 && !a.cash_reviewed, late: (a.late_min ?? 0) > LATE_TOLERANCE_MIN, j: !!a.justified };
   }
   const employees = people.docs
-    .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status))
+    .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status) && d.data().in_payroll !== false)
     .map((d) => ({ id: d.id, name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(), shift: d.data().shift ?? "FULL", pending: d.data().status === "PENDING" }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return NextResponse.json({ success: true, employees, days });

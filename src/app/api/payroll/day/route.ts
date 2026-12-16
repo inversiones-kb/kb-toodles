@@ -39,6 +39,7 @@ export async function GET(request: Request) {
       shift: d.data().shift ?? "FULL",
       pending: d.data().status === "PENDING",
       has_user: withUser.has(d.id),
+      in_payroll: d.data().in_payroll !== false,
       day: byEmployee.get(d.id) ?? null,
       events: events.filter((e) => e.employee_id === d.id),
     }))
