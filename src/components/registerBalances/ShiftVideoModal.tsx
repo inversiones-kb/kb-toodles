@@ -26,6 +26,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false); // the browser can start playing
   const [failed, setFailed] = useState(false); // the browser could not play it
+  const [portrait, setPortrait] = useState(0); // width / height when taller than wide, else 0; // some cameras (ceiling ones) record taller than wide
 
   const load = useCallback(async () => {
     try {
@@ -93,7 +94,10 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
             <p className="text-sm text-soft-light">Suele tardar menos de un minuto. Esta ventana se actualiza sola.</p>
           </div>
         ) : (
-          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+          <div
+            className={portrait ? "relative mx-auto h-[72vh] max-w-full rounded-xl overflow-hidden bg-black" : "relative w-full aspect-video rounded-xl overflow-hidden bg-black"}
+            style={portrait ? { width: `calc(72vh * ${portrait})` } : undefined}
+          >
             <video
               key={clip.url}
               src={clip.url}
@@ -102,6 +106,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
               playsInline
               preload="auto"
               className="w-full h-full"
+              onLoadedMetadata={(e) => setPortrait(e.currentTarget.videoHeight > e.currentTarget.videoWidth ? e.currentTarget.videoWidth / e.currentTarget.videoHeight : 0)}
               onCanPlay={() => setReady(true)}
               onError={() => setFailed(true)}
             />
