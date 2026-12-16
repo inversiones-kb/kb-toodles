@@ -82,3 +82,22 @@ Pendiente: el programa del lector (depende del modelo y su SDK) y `FINGERPRINT_K
 - Los empleados terminados no cuentan en puesto ni quincena; el registro (status TERMINATED) se conserva como historial.
 - El personal que falta se registra solo en el puesto de asistencia (cédula, nombre, apellido, turno) y queda "Por aprobar".
 - "Cajero Prueba" se eliminará cuando el chat pueda crear un usuario de cajero para un empleado de prueba y desactivarlo si no pasa la prueba; mientras tanto no cobra (dejar su sueldo vacío lo saca de la quincena).
+
+## Decisiones y estado 2026-12-15 / 16 (modo interino: Verónica toma la asistencia)
+- **Sin autoservicio** (`EMPLOYEE_SELF_SERVICE = false`): la administradora de tienda (Verónica) registra llegada, almuerzo, salida, "No vino" y empleados nuevos desde el cuaderno `/nomina/dia`. Los gastos siguen en la hoja de papel hasta que exista la estación.
+- **Turno del día lo decide el sistema por las horas** (`shiftOnArrival`/`shiftOnExit`); toda anomalía pide nota de la administradora; solo el admin de la app fija `worked_shift`. Sueldo por turno en `employees.shift_salaries`.
+- **Primera quincena visible: 2ª de diciembre 2026** (`FIRST_QUINCENA`); las anteriores no tienen datos y el servidor las rechaza.
+- **Anotaciones de Verónica (4 tipos, `utils/payroll-notes.ts`):** `JUSTIFICATION_SUGGESTION`, `BONUS_SUGGESTION`, `INCIDENT`, `PRAISE`. La admin las lee en Quincena agrupadas y por importancia y decide; bonos y descuentos son solo del admin de la app. Vocabulario: "anotación", no "novedad". Los textos de Verónica nunca hablan de pagos.
+- **Un solo camino por acción:** columna "Hoy" del cuaderno (llegó con dinero, No vino con motivo opcional, almuerzo ida/vuelta en un toque, gastos y salida, revisar dinero) y "+ Anotación" bajo cada nombre. Ya no existen "Por marcar hoy" ni "En turno hoy".
+- **Cuaderno (`/nomina/dia`):** dos pestañas (quién puede llegar a esta hora: Mañana y Completo hasta las 12:30, luego Tarde; y Todos), filas con rayas, color por turno compartido (`components/payroll/shift-tone.ts`), tooltip con el nombre completo, la quincena actual NO muestra cuadrícula de días anteriores (solo "Hoy" y un botón rojo "Dinero por revisar · día" para pendientes), otra quincena sí muestra sus días, y "Ver toda la quincena" abre una vista amplia de solo lectura por turno. Decisión: Verónica solo trabaja el día; el calendario es de la admin.
+- **Quincena (`/nomina/quincena`):** hoja tipo cuaderno con acordeón por turno, "Total proyectado" (días por marcar cuenta solo hasta hoy), modal de detalle con "cómo se arma el neto", motivos sugeridos para bonos (últimos 8), fechas "mié 16 dic", locale es-VE (DD/MM/YYYY).
+- **Datos reales tocados:** se borró la asistencia equivocada de Deisy del 16-dic (copia en scratchpad de esa sesión). Cajero Prueba (empleado de prueba, id `CCtlrA42zUViG5XER7hx`) quedó con `in_payroll: false` y sin asistencia (2026-12-16).
+
+### Para seguir
+- Confirmar con Verónica si las ausencias del 15-dic de Yoneiker y Franyerlin son reales.
+- Sus cajas abiertas del 15-dic (caja 2 `KeNjk0n7fF9smrSTP70f`, caja 1 `LKL00rSiWRhEFpwnZmXl`).
+- Decidir si una anotación necesita estado "revisada" y un resumen de sugerencias de bono en Hoy (no construido).
+- Buscador de Sueldos (`nomina/page.tsx`) aún distingue acentos.
+- Si un toque de "Fue a almorzar" por error molesta: confirmación o deshacer.
+- Estación de asistencia (tableta + ZK9500) en `docs/plan-estacion-asistencia.md`; permisos por módulo en `docs/plan-permisos-por-modulo.md` (sesión limpia, tiendas cerradas).
+- Colón: conciliación cuando vuelva el agente.

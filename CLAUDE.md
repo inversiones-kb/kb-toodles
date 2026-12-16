@@ -161,6 +161,8 @@ opening day (`src/utils/checkout.utils.ts`); alert rules live in `src/utils/aler
 yesterday also catches up non-adjustment PENDING shifts of the 6 days before. Tests:
 `npx tsx --test src/utils/*.test.ts`.
 
+Payroll status (2026-12-16, pushed in `fc5b3aa`): quincena notebook, annotations, day-sheet "Hoy" column and shift colors are live in the code; decisions and the open list are in `docs/plan-nomina.md` (last section). Working rules for sessions here: push to main ONLY when the owner says "sube a main" (run tsc, `npx eslint src --ext .ts,.tsx` and `npx tsx --test src/utils/*.test.ts` first; Vercel fails on ESLint errors); localhost uses the SAME Firestore as production (writes are real: show the exact list before touching cashiers' real data, back up first); do not commit `graphify-out/`; answer the owner in simple Spanish; never mention pay on the store administrator's screens; no dev-server restarts or `.next` deletion (verify with tsc). "Cajero Prueba" is a TEST employee: `in_payroll: false`, no attendance.
+
 Cleanup, only when the owner asks (after a stable week): legacy `/api/ingest` + `/api/ingest/shifts`, the Bs
 Cash Guard workflow and `N8N_BS_CASH_WEBHOOK_URL`, old agent folders/tasks on the servers, the old n8n
 healthcheck, slow `/consulta`. Also n8n v2 migration before 31-01-2027. Dropped by the owner: read-only DB
