@@ -46,6 +46,11 @@ function Row({ l, branch, month }: { l: Line; branch: string; month: string }) {
               {!(a.justified && a.paid) && ` · −${money(l.dayValue)}`}
             </p>
           ))}
+          {(l.partials ?? []).map((x) => (
+            <p key={x.date} className="text-soft-light">
+              Turno {SHIFT_MAP[x.shift as Shift]?.title?.toLowerCase()} {short(x.date)} · {money(x.value)} ese día en lugar de {money(l.dayValue)}
+            </p>
+          ))}
           {l.extras.map((d) => (
             <p key={d} className="text-success">
               Trabajó su descanso {short(d)} · +{money(l.dayValue)}

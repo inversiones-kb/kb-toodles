@@ -11,6 +11,8 @@ export const SHIFT_START: Record<PayShift, string> = { MORNING: "07:20", AFTERNO
 /** The hours of each shift as people say them (the owner's schedule), for screens. */
 export const SHIFT_HOURS: Record<PayShift, string> = { MORNING: "7:20 am – 2:00 pm", AFTERNOON: "1:50 pm – 9:00 pm", FULL: "7:20 am – 9:00 pm" };
 export const LATE_TOLERANCE_MIN = 30;
+/** When each shift ends (HH:mm, Caracas). Leaving more than the tolerance before it is an early exit. */
+export const SHIFT_END: Record<PayShift, string> = { MORNING: "14:00", AFTERNOON: "21:00", FULL: "21:00" };
 
 /**
  * Interim mode (owner decision 2026-12-13): the store administrator takes attendance herself (arrivals, money, expenses, lunch, exits) from the day
@@ -27,6 +29,48 @@ const minutes = (hhmm: string) => {
 };
 /** Minutes after the shift's start (0 if on time or early). */
 export const minutesLate = (shift: PayShift, arrival: string) => Math.max(0, minutes(arrival) - minutes(SHIFT_START[shift]));
+/**
+ * Which shift's start an arrival is measured against. People must arrive at their hour: a shift that starts LATER than their own, chosen by the store
+ * administrator, never forgives lateness (a morning person arriving at 12:40 is still 5 h late); only the app admin can. Earlier or equal starts count as chosen.
+ */
+export const lateRefShift = (usual: PayShift, worked: PayShift | null, byAppAdmin: boolean): PayShift =>
+  !worked || byAppAdmin || SHIFT_START[worked] <= SHIFT_START[usual] ? (worked ?? usual) : usual;
+
+/**
+ * The hours that tell the shifts apart (HH:mm, Caracas): arriving from AFTERNOON_FROM is an afternoon arrival, from NO_SHIFT_FROM it fits no shift;
+ * leaving by MORNING_EXIT_UNTIL is a morning day, later is a full one. The system decides the shift of a day from them: nobody picks it.
+ */
+export const AFTERNOON_FROM = "12:30";
+export const NO_SHIFT_FROM = "16:00";
+export const MORNING_EXIT_UNTIL = "16:00";
+
+/** Minutes before the shift's end that someone leaves (0 if at or after it). */
+export const minutesEarly = (shift: PayShift, exit: string) => Math.max(0, minutes(SHIFT_END[shift]) - minutes(exit));
+
+/**
+ * The shift an arrival belongs to. Only a full-time person arriving in the afternoon window enters as afternoon; a morning person arriving that late is
+ * simply very late (never re-labelled); from NO_SHIFT_FROM it fits no shift and counts as late for their own.
+ */
+export function shiftOnArrival(usual: PayShift, arrival: string): { shift: PayShift; outside: boolean } {
+  const m = minutes(arrival);
+  if (m >= minutes(NO_SHIFT_FROM)) return { shift: usual, outside: true };
+  return { shift: m >= minutes(AFTERNOON_FROM) && usual === "FULL" ? "AFTERNOON" : usual, outside: false };
+}
+
+/** What is odd about an arrival and must come with the store administrator's note: another shift than theirs, a time that fits no shift, or lateness. */
+export function arrivalAnomaly(usual: PayShift, arrival: string): { worked: PayShift; late: number; kind: "outside" | "shift" | "late" | null } {
+  const { shift, outside } = shiftOnArrival(usual, arrival);
+  const late = minutesLate(shift, arrival);
+  return { worked: shift, late, kind: outside ? "outside" : shift !== usual ? "shift" : late > LATE_TOLERANCE_MIN ? "late" : null };
+}
+
+/** The shift of the whole day, decided when they leave: an afternoon arrival is an afternoon day; a morning arrival is a morning day if they leave by MORNING_EXIT_UNTIL, else a full one. */
+export function shiftOnExit(usual: PayShift, arrival: string, exit: string): PayShift {
+  const m = minutes(arrival);
+  if (m >= minutes(NO_SHIFT_FROM)) return usual;
+  if (m >= minutes(AFTERNOON_FROM)) return usual === "MORNING" ? usual : "AFTERNOON";
+  return minutes(exit) <= minutes(MORNING_EXIT_UNTIL) ? "MORNING" : "FULL";
+}
 /** 411 -> "6 h 51 min", 45 -> "45 min", 120 -> "2 h". */
 export const hoursMinutes = (min: number) => {
   const h = Math.floor(min / 60);
@@ -47,20 +91,29 @@ export function quincenaDates(year: number, month: number, half: 1 | 2): string[
  * PRESENT: worked. REST: weekly rest day (only the full shift has one; it is paid). ABSENT: did not come; it takes a day off the pay
  * unless the admin justified it as paid (`paid`). WORKED_REST: worked its rest day in a busy season: paid one extra day.
  */
-export type DayMark = { date: string; status: "PRESENT" | "REST" | "ABSENT" | "WORKED_REST"; paid?: boolean };
+export type DayMark = { date: string; status: "PRESENT" | "REST" | "ABSENT" | "WORKED_REST"; paid?: boolean; /** Shift worked that day when it is not their usual one (exceptional weeks). */ shift?: PayShift };
 
 /** Days a quincena pays: 15, or fewer for someone who started inside it (from their first day) or left inside it (up to and including their last day). */
 export const paidDays = (dates: string[], startedOn?: string, endedOn?: string) =>
   (startedOn && startedOn > dates[0]) || (endedOn && endedOn < dates[dates.length - 1]) ? Math.min(15, dates.filter((d) => (!startedOn || d >= startedOn) && (!endedOn || d <= endedOn)).length) : 15;
 
-export function quincenaPay(salary: number, dates: string[], marks: DayMark[], bonuses = 0, deductions = 0, startedOn?: string, endedOn?: string) {
+/** Own monthly salary of a person for the shifts other than their usual one (e.g. 700.000 when they work only mornings); empty or 0 = the base of that shift. */
+export type ShiftSalaries = Partial<Record<PayShift, number>>;
+
+/** The pay of a day worked in a shift that is not the person's usual one: their own salary for THAT shift when they have one, else the base of that shift, over 30. */
+export const otherShiftDayValue = (shift: PayShift, own?: ShiftSalaries) => dayValue(Number(own?.[shift]) || SHIFT_BASE_SALARY[shift]);
+
+export function quincenaPay(salary: number, dates: string[], marks: DayMark[], bonuses = 0, deductions = 0, startedOn?: string, endedOn?: string, usual?: PayShift, own?: ShiftSalaries) {
   const day = dayValue(salary);
+  // Days worked in another shift than their usual: they pay the base of that shift, not the usual day. Days they did not come stay absences.
+  const partial = marks.filter((m) => dates.includes(m.date) && (m.status === "PRESENT" || m.status === "WORKED_REST") && m.shift && usual && m.shift !== usual);
+  const partialAdjust = partial.reduce((t, m) => t + otherShiftDayValue(m.shift!, own) - day, 0);
   const byDate = new Map(marks.map((m) => [m.date, m]));
   const absent = marks.filter((m) => dates.includes(m.date) && m.status === "ABSENT" && !m.paid).length;
   const extra = marks.filter((m) => dates.includes(m.date) && m.status === "WORKED_REST").length;
   const base = day * paidDays(dates, startedOn, endedOn);
-  const net = Math.round(base - absent * day + extra * day + bonuses - deductions);
-  return { base: Math.round(base), dayValue: Math.round(day), absentDays: absent, extraDays: extra, bonuses, deductions, net, unmarked: dates.filter((d) => !byDate.has(d)) };
+  const net = Math.round(base - absent * day + extra * day + partialAdjust + bonuses - deductions);
+  return { base: Math.round(base), dayValue: Math.round(day), absentDays: absent, extraDays: extra, partialDays: partial.length, partialAdjust: Math.round(partialAdjust), bonuses, deductions, net, unmarked: dates.filter((d) => !byDate.has(d)) };
 }
 
 /** The clock time (HH:mm) in Caracas, where the stores are. */

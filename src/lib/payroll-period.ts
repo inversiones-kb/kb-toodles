@@ -2,7 +2,7 @@ import { adminDb } from "@/config/firebase-admin";
 import type { Attendance } from "@/lib/attendance";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { type DayMark, quincenaDates, quincenaPay, effectiveSalary, type PayShift } from "@/utils/payroll";
+import { type DayMark, quincenaDates, quincenaPay, effectiveSalary, type PayShift, otherShiftDayValue } from "@/utils/payroll";
 
 // A quincena of one store, worked out from attendance and events with the rules of utils/payroll.ts. Closing saves the result as it was,
 // so a later change of salary never alters a closed quincena.
@@ -22,6 +22,8 @@ export type Line = {
   unmarked: string[];
   absences: { date: string; paid: boolean; justified: boolean }[];
   extras: string[];
+  /** Days worked in another shift than their usual, with what each one paid (their own salary for that shift, or its base, over 30). */
+  partials?: { date: string; shift: string; value: number }[];
   events: { date: string; type: string; amount: number; note: string }[];
 };
 
@@ -55,11 +57,12 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       continue;
     }
     const mine = days.filter((d) => d.employee_id === doc.id);
-    const marksOf: DayMark[] = mine.map((d) => ({ date: d.date, status: d.status, paid: d.status === "ABSENT" && !!d.justified && !!d.paid }));
+    const usual = (e.shift ?? "FULL") as PayShift;
+    const marksOf: DayMark[] = mine.map((d) => ({ date: d.date, status: d.status, paid: d.status === "ABSENT" && !!d.justified && !!d.paid, shift: d.worked_shift }));
     const hired = e.hired_at?.toDate ? caracasDay(e.hired_at.toDate()) : from;
     const mineEvents = evs.filter((x) => x.employee_id === doc.id);
     const sum = (type: string) => mineEvents.filter((x) => x.type === type).reduce((s, x) => s + (x.amount || 0), 0);
-    const pay = quincenaPay(salary, dates, marksOf, sum("BONUS"), sum("DEDUCTION"), hired, ended);
+    const pay = quincenaPay(salary, dates, marksOf, sum("BONUS"), sum("DEDUCTION"), hired, ended, usual, e.shift_salaries);
     lines.push({
       id: doc.id,
       name,
@@ -75,6 +78,10 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       unmarked: pay.unmarked.filter((d) => d >= hired && (!ended || d <= ended)),
       absences: mine.filter((d) => d.status === "ABSENT").map((d) => ({ date: d.date, paid: !!d.justified && !!d.paid, justified: !!d.justified })).sort((a, b) => a.date.localeCompare(b.date)),
       extras: mine.filter((d) => d.status === "WORKED_REST").map((d) => d.date).sort(),
+      partials: mine
+        .filter((d) => d.worked_shift && d.worked_shift !== usual && dates.includes(d.date) && (d.status === "PRESENT" || d.status === "WORKED_REST"))
+        .map((d) => ({ date: d.date, shift: d.worked_shift!, value: Math.round(otherShiftDayValue(d.worked_shift!, e.shift_salaries)) }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
       events: mineEvents.map((x) => ({ date: x.date, type: x.type, amount: x.amount || 0, note: x.note })).sort((a, b) => a.date.localeCompare(b.date)),
     });
   }

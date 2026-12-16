@@ -261,7 +261,10 @@ const EmployeeForm = ({
             size="sm"
             radius="lg"
             disallowEmptySelection={true}
-            {...register("shift")}
+            // Chosen only when creating: changing it later moves their salary amounts too, which is done in Nómina → Sueldos.
+            {...(initialData ? {} : register("shift"))}
+            isDisabled={!!initialData}
+            description={initialData ? "Para cambiar el turno ve a Nómina → Sueldos: allí también se ajustan sus montos." : undefined}
             isInvalid={Boolean(errors.shift?.message)}
             errorMessage={errors.shift?.message}
             items={SHIFT_OPTIONS}

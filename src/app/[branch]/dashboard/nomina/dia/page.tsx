@@ -8,9 +8,9 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { caracasTime, to12h, hoursMinutes, LATE_TOLERANCE_MIN, quincenaDates, SHIFT_HOURS } from "@/utils/payroll";
+import { arrivalAnomaly, shiftOnExit, caracasTime, to12h, hoursMinutes, SHIFT_START, LATE_TOLERANCE_MIN, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Switch, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClockHour4, IconFileCheck, IconHours24, IconMoon, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconClockHour4, IconFileCheck, IconHours24, IconMoon, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -102,6 +102,14 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
   const user = useAuthStore((st) => st.user);
   const isAdmin = !!user && rolesOf(user).includes("ADMIN");
   const [fixing, setFixing] = useState(false);
+  // Exceptional weeks: a day worked in another shift than their usual one pays the base of that shift (see quincenaPay).
+  const setWorked = async (shift: Shift) => {
+    const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, worked_shift: shift }) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo guardar");
+    toast.success("Turno del día guardado");
+    onSaved();
+  };
   const [adding, setAdding] = useState(false);
   const [type, setType] = useState<Event["type"]>("INCIDENT");
   const [amount, setAmount] = useState("");
@@ -223,6 +231,21 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
         (isAdmin && d?.in_at) && <Button size="sm" variant="light" className="self-start" onPress={() => setFixing(true)}>
           {d?.in_at ? "Corregir llegada, salida o gastos" : d ? "Agregar hora de llegada y dinero" : "Registrar llegada a mano"}
         </Button>
+      )}
+
+      {d?.in_at && isAdmin && (
+        <Select
+          label="Turno que trabajó este día"
+          description={(d.worked_shift ?? p.shift) === p.shift ? "Su turno de siempre." : "Distinto al suyo: ese día se paga con el sueldo de ese turno entre 30 (el propio de la persona, o el base)."}
+          size="sm"
+          selectedKeys={[d.worked_shift ?? p.shift]}
+          disallowEmptySelection
+          onSelectionChange={(k) => setWorked([...k][0] as Shift)}
+        >
+          {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
+            <SelectItem key={k}>{SHIFT_MAP[k].title + (k === p.shift ? " (el suyo)" : "")}</SelectItem>
+          ))}
+        </Select>
       )}
 
       {absence ? (
@@ -447,9 +470,15 @@ function Notebook({ sheet, shift, date, onOpen }: { sheet: Sheet | null; shift: 
 /** Interim mode: the administrator records someone's arrival (hour now, the money they bring). */
 function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; absent: boolean }) {
   const isToday = date === caracasDay(new Date());
+  const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   const [time, setTime] = useState("");
   const [cash, setCash] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  // The system recognizes the shift from the arrival hour; anything odd (another shift, late, outside every shift) needs the reason written down.
+  const arrivalAt = isToday ? caracasTime(new Date()) : time;
+  const anomaly = arrivalAt ? arrivalAnomaly(p.shift, arrivalAt) : null;
+  const needsNote = !!anomaly?.kind && !isAdmin && !note.trim();
   const call = async (body: object, fail: string) => {
     setBusy(true);
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, ...body }) });
@@ -468,12 +497,14 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
         ) : (
           <Input type="time" label="Hora de llegada de ese día" value={time} onValueChange={setTime} />
         )}
+        {anomaly?.kind && <AnomalyBox title={ARRIVAL_TITLE[anomaly.kind]} lines={arrivalLines(p.shift, arrivalAt, anomaly)} note={note} onNote={setNote} required={!isAdmin} />}
         <MoneyInput size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
       </div>
       <div className="flex flex-col gap-2">
-        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={!isToday && !time} onPress={() => call({ correct: { arrival: isToday ? caracasTime(new Date()) : time, cash_in: Number(cash) || 0 } }, "No se pudo registrar")}>
+        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={(!isToday && !time) || needsNote} onPress={() => call({ correct: { arrival: arrivalAt, cash_in: Number(cash) || 0, ...(anomaly?.kind && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
           Registrar llegada
         </Button>
+        {needsNote && <p className="text-center text-xs text-soft-light">Escribe el motivo para poder registrar la llegada.</p>}
         {!absent && (
           <Button variant="light" color="danger" isLoading={busy} onPress={() => call({ status: "ABSENT", justified: false, paid: false }, "No se pudo guardar")}>
             No vino hoy
@@ -485,10 +516,69 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
 }
 
 /** The administrator counts a person's money in front of her and records the exit with her figure: to lunch, back from it, or the end of the shift. */
-function ExitPanel({ title, hint, button, busy, onGo }: { title: string; hint: string; button: string; busy: boolean; onGo: () => void }) {
+const ARRIVAL_TITLE = { shift: "Hoy entra a otro turno", late: "Llegó tarde", outside: "Llegó fuera de horario" };
+
+/** What is odd about an arrival, in plain words. */
+function arrivalLines(ficha: Shift, arrival: string, a: ReturnType<typeof arrivalAnomaly>): string[] {
+  const at = to12h(arrival);
+  if (a.kind === "shift") return [`Llegó a las ${at}. Su turno es ${SHIFT_MAP[ficha].title.toLowerCase()}, pero a esta hora entra al turno ${SHIFT_MAP[a.worked].title.toLowerCase()}. Hoy se le paga ese turno.`];
+  if (a.kind === "outside") return [`Llegó a las ${at}, fuera de todos los turnos. Queda como tardanza de su turno (${SHIFT_MAP[ficha].title.toLowerCase()}).`];
+  return [`Llegó a las ${at}, ${hoursMinutes(a.late)} después de su hora (${to12h(SHIFT_START[a.worked])}). Queda como tardanza.`];
+}
+
+/** A yellow box that says in plain words what is different today and asks for the reason, which stays in the record of the day. The shift is never chosen here: the system decides it. */
+function AnomalyBox({ title, lines, note, onNote, required }: { title: string; lines: string[]; note: string; onNote: (v: string) => void; required: boolean }) {
+  return (
+    <div role="group" aria-label={title} className="flex flex-col gap-4 rounded-2xl border-2 border-warning/60 bg-warning/15 p-6">
+      <p className="flex items-center gap-3 text-lg font-semibold">
+        <IconAlertTriangle size={26} className="shrink-0 text-warning" /> {title}
+      </p>
+      {lines.map((l) => (
+        <p key={l} className="text-base leading-relaxed">
+          {l}
+        </p>
+      ))}
+      <Input label={required ? "Escribe el motivo (obligatorio)" : "Motivo (opcional)"} placeholder="Ej.: cita médica, permiso del dueño, cubre a un compañero…" value={note} onValueChange={onNote} maxLength={300} />
+    </div>
+  );
+}
+
+/**
+ * The end of the shift. The system decides the shift of the day from the arrival and exit hours; if that is another shift than theirs, or they leave
+ * early, it says so in plain words and asks for the reason (required of the store administrator): it stays in the record of the day.
+ */
+function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]>; busy: boolean; put: (patch: object) => Promise<boolean> }) {
+  const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
+  const [why, setWhy] = useState("");
+  const now = caracasTime(new Date());
+  const current = (d.worked_shift ?? p.shift) as Shift;
+  const final = d.arrival ? shiftOnExit(p.shift, d.arrival, now) : current;
+  const early = minutesEarly(final, now);
+  const leavesEarly = early > LATE_TOLERANCE_MIN;
+  const odd = final !== p.shift || leavesEarly;
+  const needsNote = odd && !isAdmin && !why.trim();
+  const lines: string[] = [];
+  if (final !== p.shift) lines.push(`Llegó a las ${to12h(d.arrival)} y se va a las ${to12h(now)}: hoy cuenta como turno ${SHIFT_MAP[final].title.toLowerCase()} (su turno es ${SHIFT_MAP[p.shift].title.toLowerCase()}). El sueldo de hoy se calcula con ese turno.`);
+  if (leavesEarly) lines.push(`Su turno termina a las ${to12h(SHIFT_END[final])} y se va ${hoursMinutes(early)} antes.`);
+  return (
+    <div className="flex flex-col gap-3">
+      {odd && <AnomalyBox title={final !== p.shift ? "Hoy cuenta como otro turno" : "Se va antes de tiempo"} lines={lines} note={why} onNote={setWhy} required={!isAdmin} />}
+      <ExitPanel
+        title={`Salida de ${p.name.split(" ")[0]}`}
+        hint={needsNote ? "Escribe el motivo para poder marcar la salida." : "Al marcarla, se da por verificado su dinero con la hoja de gastos."}
+        button="Marcar salida del local"
+        busy={busy}
+        disabled={needsNote}
+        onGo={() => put({ end_cash: null, ...(odd && why.trim() ? { exit_note: why.trim() } : {}) })}
+      />
+    </div>
+  );
+}
+
+function ExitPanel({ title, hint, button, busy, disabled, onGo }: { title: string; hint: string; button: string; busy: boolean; disabled?: boolean; onGo: () => void }) {
   return (
     <div className="flex flex-col gap-2" aria-label={title}>
-      <Button color="primary" size="lg" className="font-medium" isLoading={busy} onPress={onGo}>
+      <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={disabled} onPress={onGo}>
         {button}
       </Button>
       <p className="text-center text-xs text-soft-light">{hint}</p>
@@ -529,8 +619,12 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
     setBusy(true);
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, date, ...patch }) });
     setBusy(false);
-    if (!res.ok) return toast.error("No se pudo guardar");
+    if (!res.ok) {
+      toast.error("No se pudo guardar");
+      return false;
+    }
     onSaved();
+    return true;
   };
   const Row = ({ label, value, strong }: { label: string; value: React.ReactNode; strong?: boolean }) => (
     <div className={"flex items-baseline justify-between gap-4 " + (strong ? "font-medium" : "")}>
@@ -548,6 +642,10 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
         ) : (
           <>
             <Row label="Llegó" value={d.arrival ? `${to12h(d.arrival)}${(d.late_min ?? 0) > LATE_TOLERANCE_MIN ? ` · ${hoursMinutes(d.late_min!)} tarde` : ""}` : "sin hora"} />
+            {d.worked_shift && d.worked_shift !== p.shift && <Row label="Turno de este día" value={SHIFT_MAP[d.worked_shift as Shift]?.title + (d.shift_set_by ? ` · lo marcó ${d.shift_set_by.by_name.split(" ")[0]}` : "")} />}
+            {d.arrival_note && <Row label="Nota de llegada" value={d.arrival_note} />}
+            {d.early_exit_min ? <Row label="Salió temprano" value={`${hoursMinutes(d.early_exit_min)} antes`} /> : null}
+            {d.exit_note && <Row label="Nota de salida" value={d.exit_note} />}
             <Row label="Dinero con el que llegó" value={money(d.cash_in ?? 0)} />
             {spent > 0 && <Row label={`Gastos del día (${d.expenses!.length})`} value={"− " + money(spent)} />}
             {(d.expenses ?? []).map((e, i) => (
@@ -571,14 +669,14 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
         )}
         {d.note && <p className="text-sm text-soft-light">Nota: {d.note}</p>}
       </div>
-      {onShift && p.shift === "FULL" && (d.breaks ?? []).length === 0 && (
+      {onShift && (d.worked_shift ?? p.shift) === "FULL" && (d.breaks ?? []).length === 0 && (
         <ExitPanel key="out" title="Salida a almorzar" hint="Confirma su dinero en la hoja antes de que se vaya." button="Salió a almorzar" busy={busy} onGo={() => put({ lunch_cash: null })} />
       )}
       {onShift && (d.breaks ?? []).length > 0 && !d.breaks![d.breaks!.length - 1].back_at && (
         <ExitPanel key="back" title="Regreso del almuerzo" hint="Ya está de vuelta en la tienda." button="Volvió del almuerzo" busy={busy} onGo={() => put({ lunch_cash: null })} />
       )}
       {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && (
-        <ExitPanel key="end" title={`Salida de ${p.name.split(" ")[0]}`} hint="Al marcarla, se da por verificado su dinero con la hoja de gastos." button="Marcar salida del local" busy={busy} onGo={() => put({ end_cash: null })} />
+        <EndPanel key="end" p={p} d={d} busy={busy} put={put} />
       )}
       {!locked && d.leave && d.cash_diff != null && d.cash_diff !== 0 && !d.cash_reviewed && (
         <Button color="danger" variant="flat" isLoading={busy} onPress={() => put({ cash_reviewed: true })}>
@@ -796,8 +894,12 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
 }
 
 /** Today's pending people of a shift, marked in one tap each without opening anything: the money they come with + ✓, or ✗ if they did not come. */
-function TodayQuick({ people, branch, onSaved }: { people: { id: string; name: string }[]; branch: BusinessBranch; onSaved: () => void }) {
+function TodayQuick({ people, shift, branch, onSaved }: { people: { id: string; name: string }[]; shift: Shift; branch: BusinessBranch; onSaved: () => void }) {
   const [cash, setCash] = useState<Record<string, string>>({});
+  const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
+  // An arrival that is not normal (another shift, late, outside every shift) opens a window first: the hour is frozen when it opens, and the reason is required.
+  const [asking, setAsking] = useState<{ id: string; at: string } | null>(null);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const date = caracasDay(new Date());
   const send = async (id: string, body: object) => {
@@ -807,6 +909,13 @@ function TodayQuick({ people, branch, onSaved }: { people: { id: string; name: s
     if (!res.ok) return toast.error("No se pudo guardar");
     onSaved();
   };
+  const arrive = (id: string) => {
+    const at = caracasTime(new Date());
+    if (!arrivalAnomaly(shift, at).kind) return send(id, { correct: { arrival: at, cash_in: Number(cash[id]) || 0 } });
+    setNote("");
+    setAsking({ id, at });
+  };
+  const anomaly = asking ? arrivalAnomaly(shift, asking.at) : null;
   if (!people.length) return null;
   return (
     <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-3 print:hidden">
@@ -815,7 +924,7 @@ function TodayQuick({ people, branch, onSaved }: { people: { id: string; name: s
         <div key={e.id} className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate">{e.name}</span>
           <MoneyInput size="sm" className="w-40" label="Dinero inicial" placeholder="0" value={cash[e.id] ?? ""} onValueChange={(v) => setCash({ ...cash, [e.id]: v })} />
-          <Button isIconOnly size="lg" color="success" variant="flat" aria-label={"Llegó " + e.name} isLoading={busy === e.id} onPress={() => send(e.id, { correct: { arrival: caracasTime(new Date()), cash_in: Number(cash[e.id]) || 0 } })}>
+          <Button isIconOnly size="lg" color="success" variant="flat" aria-label={"Llegó " + e.name} isLoading={busy === e.id} onPress={() => arrive(e.id)}>
             <IconCheck size={22} />
           </Button>
           <Button isIconOnly size="lg" color="danger" variant="flat" aria-label={"No vino " + e.name} isDisabled={busy === e.id} onPress={() => send(e.id, { status: "ABSENT", justified: false, paid: false })}>
@@ -823,6 +932,33 @@ function TodayQuick({ people, branch, onSaved }: { people: { id: string; name: s
           </Button>
         </div>
       ))}
+      <Modal isOpen={asking !== null} onClose={() => setAsking(null)} placement="center" size="xl">
+        <ModalContent>
+          <ModalHeader>{people.find((x) => x.id === asking?.id)?.name}</ModalHeader>
+          <ModalBody className="gap-6 px-6 pb-8">
+            {asking && anomaly?.kind && <AnomalyBox title={ARRIVAL_TITLE[anomaly.kind]} lines={arrivalLines(shift, asking.at, anomaly)} note={note} onNote={setNote} required={!isAdmin} />}
+            <div className="flex gap-2">
+              <Button
+                color="primary"
+                size="lg"
+                className="flex-1 font-medium"
+                isLoading={busy === asking?.id}
+                isDisabled={!isAdmin && !note.trim()}
+                onPress={async () => {
+                  if (!asking) return;
+                  await send(asking.id, { correct: { arrival: asking.at, cash_in: Number(cash[asking.id]) || 0, ...(note.trim() ? { arrival_note: note.trim() } : {}) } });
+                  setAsking(null);
+                }}
+              >
+                Registrar llegada
+              </Button>
+              <Button size="lg" variant="flat" onPress={() => setAsking(null)}>
+                Cancelar
+              </Button>
+            </div>
+          </ModalBody>
+        </ModalContent>
+      </Modal>
     </div>
   );
 }
@@ -949,6 +1085,7 @@ export default function DayPage() {
       )}
       {dates.includes(caracasDay(new Date())) && (
         <TodayQuick
+          shift={shift}
           branch={branch}
           onSaved={() => { load(); }}
           people={(sheet?.employees ?? []).filter((e) => e.shift === shift && !sheet?.days[e.id]?.[caracasDay(new Date())])}

@@ -4,8 +4,10 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, attendanceRef, onLunch, readAttendance, settleRequest } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { caracasDay } from "@/utils/checkout.utils";
-import { cashDiff, minutesLate, type PayShift } from "@/utils/payroll";
+import { arrivalAnomaly, caracasTime, cashDiff, LATE_TOLERANCE_MIN, lateRefShift, minutesEarly, minutesLate, shiftOnExit, type PayShift } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { SHIFTS } from "@/types/employee.types";
+import { FieldValue } from "firebase-admin/firestore";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +49,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ success: true, employees });
 }
 
-const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean().optional(), approve_cash: z.number().min(0).max(1e9).optional(), end_cash: z.number().min(0).max(1e9).nullable().optional(), lunch_cash: z.number().min(0).max(1e9).nullable().optional() }).refine((r) => r.cash_reviewed !== undefined || r.approve_cash !== undefined || r.end_cash !== undefined || r.lunch_cash !== undefined);
+const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean().optional(), approve_cash: z.number().min(0).max(1e9).optional(), end_cash: z.number().min(0).max(1e9).nullable().optional(), lunch_cash: z.number().min(0).max(1e9).nullable().optional(), exit_note: z.string().trim().max(300).optional() }).refine((r) => r.cash_reviewed !== undefined || r.approve_cash !== undefined || r.end_cash !== undefined || r.lunch_cash !== undefined);
 const body = z.object({
   employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
   branch: z.enum(BUSINESS_BRANCHES),
@@ -71,6 +73,8 @@ export async function PUT(request: Request) {
   if (!isAdmin && typeof when === "string" && when !== caracasDay(new Date())) return fail("Solo puedes registrar el día de hoy.", 403);
   const corrected = correction.safeParse(raw);
   if (corrected.success) return correct(staff, corrected.data);
+  const shiftOfDay = workedShiftBody.safeParse(raw);
+  if (shiftOfDay.success) return isAdmin ? setWorkedShift(staff, shiftOfDay.data, isAdmin) : fail("El turno del día lo decide el sistema por las horas; solo el administrador de la app puede cambiarlo.", 403);
   const reviewed = review.safeParse(raw);
   if (reviewed.success && !("status" in (raw ?? {}))) {
     const mine = (await attendanceRef(reviewed.data.employee_id, reviewed.data.date).get()).data();
@@ -79,7 +83,7 @@ export async function PUT(request: Request) {
     // The administrator sends someone to lunch or welcomes them back: she counted their money, it is recorded with her figure.
     if (reviewed.data.lunch_cash !== undefined) {
       const back = onLunch(mine as Attendance);
-      if (!mine.in_at || mine.leave || mine.shift !== "FULL" || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
+      if (!mine.in_at || mine.leave || (mine.worked_shift ?? mine.shift) !== "FULL" || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
       await attendanceRef(reviewed.data.employee_id, reviewed.data.date).update({ exit_request: { kind: back ? "LUNCH_BACK" : "LUNCH_OUT", at: new Date().toISOString(), cash: reviewed.data.lunch_cash } });
       await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.lunch_cash, staff.uid);
       return NextResponse.json({ success: true });
@@ -88,7 +92,24 @@ export async function PUT(request: Request) {
     if (reviewed.data.end_cash !== undefined) {
       if (!mine.in_at || mine.leave || mine.exit_request || onLunch(mine as Attendance)) return fail("Esa persona no está en turno.", 409);
       const ref = attendanceRef(reviewed.data.employee_id, reviewed.data.date);
-      await ref.update({ exit_request: { kind: "END", at: new Date().toISOString(), cash: reviewed.data.end_cash } });
+      // The system decides the shift of the day from the arrival and exit hours (nobody picks it); anything odd needs the store administrator's note.
+      const exitAt = caracasTime(new Date());
+      const ficha = mine.shift as PayShift;
+      const current = (mine.worked_shift ?? ficha) as PayShift;
+      const final = mine.arrival ? shiftOnExit(ficha, mine.arrival, exitAt) : current;
+      const early = minutesEarly(final, exitAt);
+      const odd = final !== ficha || early > LATE_TOLERANCE_MIN;
+      const note = reviewed.data.exit_note?.trim();
+      if (odd && !isAdmin && !note) return fail("Escribe el motivo: la salida tiene algo distinto a lo normal.", 400);
+      const patch: Record<string, unknown> = { exit_request: { kind: "END", at: new Date().toISOString(), cash: reviewed.data.end_cash } };
+      if (odd && note) patch.exit_note = note;
+      if (early > LATE_TOLERANCE_MIN) patch.early_exit_min = early;
+      if (final !== current) {
+        patch.worked_shift = final === ficha ? FieldValue.delete() : final;
+        patch.shift_set_by = final === ficha ? FieldValue.delete() : { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() };
+        if (mine.arrival) patch.late_min = minutesLate(lateRefShift(ficha, final === ficha ? null : final, isAdmin), mine.arrival);
+      }
+      await ref.update(patch);
       await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.end_cash, staff.uid);
       return NextResponse.json({ success: true });
     }
@@ -115,6 +136,30 @@ export async function PUT(request: Request) {
   return NextResponse.json({ success: true });
 }
 
+// The shift someone worked on one day when it is not their usual one (an exceptional week): the store administrator (today only, checked above) or the app admin; it changes the pay (that day
+// pays the base of that shift over 30) and the lateness (measured from that shift's start). Their usual shift clears it.
+const workedShiftBody = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), branch: z.enum(BUSINESS_BRANCHES), date, worked_shift: z.enum(SHIFTS).nullable() });
+
+async function setWorkedShift(staff: { uid: string; role: string; extra: string[]; branch: string }, input: z.infer<typeof workedShiftBody>, byAppAdmin: boolean) {
+  const { employee_id, branch, date: day, worked_shift } = input;
+  if (!mayUseBranch(staff, branch)) return fail("No autorizado", 403);
+  const person = (await adminDb!.collection("employees").doc(employee_id).get()).data();
+  if (!person || person.is_deleted || person.branch !== branch) return fail("Ese empleado ya no existe.", 404);
+  const before = await readAttendance(employee_id, day);
+  if (!before?.in_at) return fail("Primero marca su llegada de ese día.", 409);
+  const usual = (person.shift ?? "FULL") as PayShift;
+  const worked = worked_shift && worked_shift !== usual ? worked_shift : null;
+  const patch: Record<string, unknown> = {
+    worked_shift: worked ?? FieldValue.delete(),
+    shift_set_by: worked ? { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() } : FieldValue.delete(),
+    corrections: [...(before.corrections ?? []), { by: staff.uid, at: new Date().toISOString(), was: { worked_shift: before.worked_shift ?? null, late_min: before.late_min ?? null } }],
+  };
+  // Arrivals must be on time: a later-starting shift chosen by the store administrator does not erase the lateness (see lateRefShift).
+  if (before.arrival) patch.late_min = minutesLate(lateRefShift(usual, worked, byAppAdmin), before.arrival);
+  await attendanceRef(employee_id, day).update(patch);
+  return NextResponse.json({ success: true });
+}
+
 // Fixes what the person wrote at the post (arrival, the money in and out, expenses), or records a day they forgot to mark. Only people
 // who run the day sheet do it; the employee never edits their own. What was there before stays in `corrections`, with who and when.
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -126,6 +171,8 @@ const correction = z.object({
   correct: z
     .object({
       arrival: hhmm.optional(),
+      /** Why the arrival is odd (another shift, late, outside every shift): required of the store administrator, checked below. */
+      arrival_note: z.string().trim().max(300).optional(),
       cash_in: money.optional(),
       leave: hhmm.optional(),
       cash_out: money.optional(),
@@ -133,6 +180,11 @@ const correction = z.object({
     })
     .refine((c) => Object.keys(c).length > 0),
 });
+
+const nameOfUser = async (uid: string) => {
+  const u = (await adminDb!.collection("users").doc(uid).get()).data();
+  return [u?.name, u?.last_name].filter(Boolean).join(" ") || "Administración";
+};
 
 async function correct(staff: { uid: string; role: string; extra: string[]; branch: string }, input: z.infer<typeof correction>) {
   const { employee_id, branch, date: day, correct: c } = input;
@@ -145,7 +197,23 @@ async function correct(staff: { uid: string; role: string; extra: string[]; bran
   if (!before?.in_at && (c.arrival === undefined || c.cash_in === undefined)) return fail("Para registrar su llegada pon la hora y el dinero con que llegó.", 400);
   // Caracas is UTC-4 all year: a time typed there becomes the instant stored.
   const instant = (t: string) => new Date(`${day}T${t}:00-04:00`).toISOString();
-  if (c.arrival !== undefined) Object.assign(next, { arrival: c.arrival, late_min: minutesLate(shift, c.arrival), in_at: instant(c.arrival), status: before?.status === "WORKED_REST" ? "WORKED_REST" : "PRESENT" });
+  // The system decides the shift of an arrival from its hour (nobody picks it) and measures lateness from it; anything odd in a FIRST arrival needs the store administrator's note.
+  const first = !before?.in_at;
+  const anomaly = c.arrival !== undefined ? arrivalAnomaly(shift, c.arrival) : null;
+  const byAppAdmin = staff.role === "ADMIN" || staff.extra.includes("ADMIN");
+  const arrivalNote = c.arrival_note?.trim();
+  if (first && anomaly?.kind && !byAppAdmin && !arrivalNote) return fail("Escribe el motivo: la llegada tiene algo distinto a lo normal.", 400);
+  if (c.arrival !== undefined)
+    Object.assign(next, {
+      arrival: c.arrival,
+      late_min: first ? anomaly!.late : minutesLate((before?.worked_shift ?? shift) as PayShift, c.arrival),
+      in_at: instant(c.arrival),
+      status: before?.status === "WORKED_REST" ? "WORKED_REST" : "PRESENT",
+    });
+  if (first && anomaly) {
+    if (anomaly.worked !== shift) Object.assign(next, { worked_shift: anomaly.worked, shift_set_by: { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() } });
+    if (anomaly.kind && arrivalNote) next.arrival_note = arrivalNote;
+  }
   if (c.cash_in !== undefined) next.cash_in = c.cash_in;
   if (c.expenses) next.expenses = c.expenses.map((e, i) => ({ ...e, at: before?.expenses?.[i]?.at ?? new Date().toISOString() }));
   if (c.leave !== undefined) Object.assign(next, { leave: c.leave, out_at: instant(c.leave) });

@@ -27,6 +27,7 @@ export async function GET(request: Request) {
         in_payroll: e.in_payroll !== false,
         salary: Number(e.salary) || 0,
         effective: effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift),
+        shift_salaries: { MORNING: Number(e.shift_salaries?.MORNING) || 0, AFTERNOON: Number(e.shift_salaries?.AFTERNOON) || 0, FULL: Number(e.shift_salaries?.FULL) || 0 },
         salary_note: String(e.salary_note ?? ""),
         phone: String(e.phone ?? ""),
         doc: e.doc_number ? `${e.doc_type ?? "V"}${e.doc_number}` : "",
@@ -41,6 +42,8 @@ const body = z.object({
   id: z.string().min(1).max(60).regex(/^[\w-]+$/),
   salary: z.number().min(0).max(1e9).optional(),
   salary_note: z.string().max(200).optional(),
+  /** Own monthly salary when they work a shift other than their usual one on an exceptional day; 0 = the base of that shift. */
+  shift_salaries: z.object({ MORNING: z.number().min(0).max(1e9), AFTERNOON: z.number().min(0).max(1e9), FULL: z.number().min(0).max(1e9) }).partial().optional(),
   shift: z.enum(SHIFTS).optional(),
   /** Approving someone who registered themselves. */
   approve: z.boolean().optional(),

@@ -41,7 +41,7 @@ test("cash: what they leave with must be what they came with minus their expense
   assert.equal(cashDiff(50_000, [5_000], 40_000).diff, -5_000);
 });
 
-import { paidDays } from "./payroll";
+import { paidDays, otherShiftDayValue } from "./payroll";
 test("someone who started inside the quincena is paid only the days from their first day", () => {
   const dates = quincenaDates(2026, 12, 1);
   assert.equal(paidDays(dates), 15);
@@ -57,9 +57,68 @@ test("salary defaults to the shift base unless the person has their own", () => 
   assert.equal(effectiveSalary(650_000, "MORNING"), 650_000);
 });
 
+test("a day worked in another shift pays the base of that shift over 30, and days not worked take their day off", () => {
+  const dates = quincenaDates(2026, 12, 1);
+  const marks = [
+    { date: "2026-12-01", status: "PRESENT" as const },
+    { date: "2026-12-02", status: "PRESENT" as const, shift: "MORNING" as const },
+    { date: "2026-12-03", status: "ABSENT" as const },
+  ];
+  const pay = quincenaPay(1_400_000, dates, marks, 0, 0, undefined, undefined, "FULL");
+  assert.equal(pay.partialDays, 1);
+  assert.equal(pay.partialAdjust, -26_667);
+  assert.equal(pay.net, 626_667); // 700.000 base - a day not worked - the half-day difference
+  // The usual shift is never an adjustment, and without a usual shift nothing changes.
+  assert.equal(quincenaPay(1_400_000, dates, [{ date: "2026-12-02", status: "PRESENT", shift: "FULL" }], 0, 0, undefined, undefined, "FULL").partialDays, 0);
+  assert.equal(quincenaPay(1_400_000, dates, [{ date: "2026-12-02", status: "PRESENT", shift: "MORNING" }]).partialDays, 0);
+  // Without an own salary for that shift, the base of the shift is used.
+  assert.equal(otherShiftDayValue("AFTERNOON"), 700_000 / 30);
+  // With their own salary for that shift (Yomary: 1.500.000 full, 700.000 when only mornings) that one is used, not the base 600.000.
+  assert.equal(otherShiftDayValue("MORNING", { MORNING: 700_000 }), 700_000 / 30);
+  assert.equal(otherShiftDayValue("MORNING", { MORNING: 0 }), 600_000 / 30);
+  const own = quincenaPay(1_500_000, dates, [{ date: "2026-12-02", status: "PRESENT", shift: "MORNING" }], 0, 0, undefined, undefined, "FULL", { MORNING: 700_000 });
+  assert.equal(own.partialAdjust, Math.round(700_000 / 30 - 1_500_000 / 30));
+});
+
+import { lateRefShift, minutesEarly, shiftOnArrival, arrivalAnomaly, shiftOnExit } from "./payroll";
+test("changing the shift of the day never forgives lateness unless the app admin does it", () => {
+  // A morning person arriving at 12:40 and labelled afternoon by the store administrator: still measured from 7:20.
+  assert.equal(lateRefShift("MORNING", "AFTERNOON", false), "MORNING");
+  assert.equal(minutesLate(lateRefShift("MORNING", "AFTERNOON", false), "12:40"), 320);
+  // The app admin decides: afternoon counts.
+  assert.equal(lateRefShift("MORNING", "AFTERNOON", true), "AFTERNOON");
+  // A full person doing only the morning (same start) or an afternoon person arriving for a full day (earlier start): the worked shift counts.
+  assert.equal(lateRefShift("FULL", "MORNING", false), "MORNING");
+  assert.equal(lateRefShift("AFTERNOON", "FULL", false), "FULL");
+  // No worked shift: their own.
+  assert.equal(lateRefShift("FULL", null, false), "FULL");
+});
+
 test("someone let go inside the quincena is paid up to and including their last day", () => {
   const dates = quincenaDates(2026, 12, 1);
   assert.equal(paidDays(dates, undefined, "2026-12-03"), 3);
   assert.equal(paidDays(dates, "2026-12-02", "2026-12-04"), 3);
   assert.equal(paidDays(dates, undefined, "2026-12-20"), 15);
+});
+
+test("the system recognizes the shift from the hours, and says what is odd", () => {
+  assert.equal(minutesEarly("MORNING", "13:00"), 60);
+  assert.equal(minutesEarly("FULL", "21:05"), 0);
+  assert.equal(shiftOnArrival("FULL", "13:55").shift, "AFTERNOON"); // a full-time person who only does the afternoon
+  assert.equal(shiftOnArrival("MORNING", "13:00").shift, "MORNING"); // very late, never re-labelled
+  assert.equal(shiftOnArrival("FULL", "22:00").outside, true);
+  assert.equal(arrivalAnomaly("FULL", "07:30").kind, null);
+  assert.equal(arrivalAnomaly("MORNING", "10:00").kind, "late");
+  assert.equal(arrivalAnomaly("MORNING", "10:00").late, 160);
+  assert.equal(arrivalAnomaly("FULL", "13:55").kind, "shift");
+  assert.equal(arrivalAnomaly("MORNING", "22:00").kind, "outside");
+  assert.equal(arrivalAnomaly("AFTERNOON", "14:00").kind, null);
+  assert.equal(shiftOnExit("MORNING", "07:30", "15:00"), "MORNING"); // an hour extra is not a full day
+  assert.equal(shiftOnExit("MORNING", "07:30", "16:00"), "MORNING");
+  assert.equal(shiftOnExit("MORNING", "07:30", "18:00"), "FULL");
+  assert.equal(shiftOnExit("FULL", "07:30", "15:00"), "MORNING");
+  assert.equal(shiftOnExit("FULL", "07:30", "21:00"), "FULL");
+  assert.equal(shiftOnExit("FULL", "13:55", "21:00"), "AFTERNOON");
+  assert.equal(shiftOnExit("MORNING", "13:00", "21:00"), "MORNING");
+  assert.equal(shiftOnExit("FULL", "22:00", "23:00"), "FULL");
 });

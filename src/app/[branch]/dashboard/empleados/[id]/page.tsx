@@ -91,8 +91,10 @@ export default function UpdateEmployeePage() {
       );
     }
 
+    // The shift and the salary are changed only in Nómina → Sueldos (the amounts move with the shift), never from this form.
+    const { shift: _shift, salary: _salary, ...rest } = data;
     let updateData = {
-      ...data,
+      ...rest,
       cv_attachment: initialData?.cv_attachment,
       rif_attachment: initialData?.rif_attachment,
     };

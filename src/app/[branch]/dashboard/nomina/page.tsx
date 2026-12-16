@@ -15,7 +15,7 @@ import { toast } from "sonner";
 
 // Payroll, first step: what each person is paid and who still has to be approved. Only the admin sees this.
 
-type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; effective: number; salary_note: string; phone: string; doc: string };
+type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; effective: number; shift_salaries: Record<Shift, number>; salary_note: string; phone: string; doc: string };
 
 const FILTERS: ["all" | "nosalary" | "pending" | "former", string, (rows: Row[]) => number][] = [
   ["all", "Activos", (r) => r.filter((x) => x.status !== "TERMINATED").length],
@@ -30,19 +30,21 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
   const [shift, setShift] = useState<Shift>(row.shift);
   const [salary, setSalary] = useState(row.salary ? String(row.salary) : "");
   const [note, setNote] = useState(row.salary_note);
+  // Own salary for the days they work another shift than their usual one (exceptional weeks); empty = the base of that shift.
+  const [others, setOthers] = useState<Record<Shift, string>>({ MORNING: row.shift_salaries.MORNING ? String(row.shift_salaries.MORNING) : "", AFTERNOON: row.shift_salaries.AFTERNOON ? String(row.shift_salaries.AFTERNOON) : "", FULL: row.shift_salaries.FULL ? String(row.shift_salaries.FULL) : "" });
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
   const pending = row.status === "PENDING";
   const base = SHIFT_BASE_SALARY[shift];
   const amount = Number(salary) || 0;
-  const dirty = shift !== row.shift || amount !== row.salary || note !== row.salary_note;
+  const dirty = shift !== row.shift || amount !== row.salary || note !== row.salary_note || (Object.keys(others) as Shift[]).some((k) => (Number(others[k]) || 0) !== row.shift_salaries[k]);
   const gap = amount && amount !== base ? " · este empleado " + (amount > base ? "+" : "−") + money(Math.abs(amount - base)) : "";
 
   const save = async (approve = false) => {
     setBusy(true);
     const res = await authFetch("/api/payroll/employees", {
       method: "PUT",
-      body: JSON.stringify({ id: row.id, shift, salary: amount, salary_note: note, ...(approve ? { approve: true } : {}) }),
+      body: JSON.stringify({ id: row.id, shift, salary: amount, salary_note: note, shift_salaries: { MORNING: Number(others.MORNING) || 0, AFTERNOON: Number(others.AFTERNOON) || 0, FULL: Number(others.FULL) || 0 }, ...(approve ? { approve: true } : {}) }),
     });
     const data = await res.json().catch(() => null);
     setBusy(false);
@@ -84,7 +86,14 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
         {row.phone && " · " + row.phone}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Select label="Turno" size="sm" selectedKeys={[shift]} disallowEmptySelection onSelectionChange={(k) => setShift([...k][0] as Shift)}>
+        <Select label="Turno" size="sm" selectedKeys={[shift]} disallowEmptySelection onSelectionChange={(k) => {
+            // The amounts follow the shifts: what they earn in the new usual shift becomes "Sueldo propio", and the old one moves to its own box.
+            const next = [...k][0] as Shift;
+            if (!next || next === shift) return;
+            setOthers((o) => ({ ...o, [shift]: salary, [next]: "" }));
+            setSalary(others[next]);
+            setShift(next);
+          }}>
           {SHIFT_OPTIONS.map((o) => (
             <SelectItem key={o.key}>{o.title}</SelectItem>
           ))}
@@ -97,6 +106,23 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
           description={"Si lo dejas vacío gana la base del turno " + SHIFT_MAP[shift].title + ": " + money(base) + gap}
         />
         <Input label="Motivo si es distinto a la base" size="sm" value={note} onValueChange={setNote} maxLength={200} />
+      </div>
+      <div className="flex flex-col gap-2">
+        <p className="text-xs text-soft-light">Solo para semanas especiales: si un día trabaja otro turno distinto al suyo, ese día vale este sueldo entre 30. Vacío = la base de ese turno.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(["MORNING", "AFTERNOON", "FULL"] as Shift[])
+            .filter((k) => k !== shift)
+            .map((k) => (
+              <MoneyInput
+                key={k}
+                label={"Sueldo si trabaja solo " + (k === "FULL" ? "turno completo" : k === "MORNING" ? "la mañana" : "la tarde")}
+                size="sm"
+                value={others[k]}
+                onValueChange={(v) => setOthers((o) => ({ ...o, [k]: v }))}
+                description={"Vacío: " + money(SHIFT_BASE_SALARY[k])}
+              />
+            ))}
+        </div>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="flat" onPress={() => setSalary("")}>
