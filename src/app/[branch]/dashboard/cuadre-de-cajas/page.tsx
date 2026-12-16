@@ -44,15 +44,17 @@ import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { BaseTableProps } from "@/components/ui/table/BaseTable";
 import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
 import ShiftVideoModal from "@/components/registerBalances/ShiftVideoModal";
+import ShiftExpensesPopover from "@/components/registerBalances/ShiftExpensesPopover";
 import { shiftHasCamera } from "@/utils/clips";
+import { timeAmPm } from "@/utils/clock";
 
-// "1:50 p. m. a 8:10 p. m." in the store's clock; an open shift has no end yet
-const caracasTime = (v: unknown) =>
-  new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).format(
+// Store clock (Caracas): "16/12/26" and "1:50 pm – 8:10 pm"; an open shift has no end yet
+const shortDay = (v: unknown) =>
+  new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", day: "2-digit", month: "2-digit", year: "2-digit" }).format(
     (v as { toDate?: () => Date })?.toDate?.() ?? new Date(v as string),
   );
 const shiftHours = (b: RegisterBalance) =>
-  !b.open_at ? "--" : `${caracasTime(b.open_at)} a ${b.closed_at && b.status !== "OPEN" ? caracasTime(b.closed_at) : "abierto"}`;
+  !b.open_at ? "--" : timeAmPm(b.open_at) + " – " + (b.closed_at && b.status !== "OPEN" ? timeAmPm(b.closed_at) : "abierto");
 
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
@@ -99,8 +101,7 @@ export default function RegisterBalancesPage() {
     { key: "user_snapshot", label: "Cajero" },
     { key: "total_expenses", label: "Gastos" },
     { key: "sales", label: "Venta" },
-    { key: "created_at", label: "Fecha de creación" },
-    { key: "hours", label: "Horario" },
+    { key: "created_at", label: "Fecha y horario" },
     { key: "diff", label: "Diferencia" },
     { key: "status", label: "Estado" },
 
@@ -127,14 +128,17 @@ export default function RegisterBalancesPage() {
         return `$${moneyFormatter.format(item.money.cop.cash + (usd1 + usd2 + usd3) + item.total_expenses)}`;
 
       case "total_expenses":
-        return `$${moneyFormatter.format(item.total_expenses)}`;
+        return <ShiftExpensesPopover shiftId={item.id} total={item.total_expenses} />;
 
       case "user_snapshot":
         return `${item.user_snapshot.name.split(" ")[0]} ${item.user_snapshot.last_name.split(" ")[0]}`;
       case "created_at":
-        return dateToString(item.created_at, "DD/MM/YYYY");
-      case "hours":
-        return <span className="whitespace-nowrap">{shiftHours(item)}</span>;
+        return (
+          <div className="whitespace-nowrap leading-tight">
+            <p>{shortDay(item.open_at ?? item.created_at)}</p>
+            <p className="text-xs text-soft-light">{shiftHours(item)}</p>
+          </div>
+        );
       case "status":
         const status = item.status;
         return (
