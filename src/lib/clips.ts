@@ -4,7 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { getAdminApp } from "@/config/firebase-admin-app";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
-import { isCleanShift } from "@/utils/reconciliation.utils";
+import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
 import { CAMERA_CHANNEL, clipId, clipWindows } from "@/utils/clips";
 
 // Video of the count for shifts that did not match. Clips live under clips/ in the default bucket (the bucket's
@@ -32,7 +32,7 @@ async function planClips(branch: BusinessBranch): Promise<Set<string>> {
   const minClose = Date.now() - SINCE_DAYS * 864e5;
   const bad = all
     .filter((b) => b.status === "CHECKED" && !b.is_adjustment && b.closed_at && toDate(b.closed_at).getTime() >= minClose)
-    .filter((b) => !isCleanShift(b, all))
+    .filter((b) => !computeRegisterBalanceDiff(b).isBalanced) // cash in pesos only: punto / pago móvil / Bs do not get a video
     .map((b) => ({ id: b.id, checkout_number: b.checkout_number, closed_at: toDate(b.closed_at) }));
   for (const w of clipWindows(bad, channels)) {
     const ref = db.collection("clips").doc(clipId(branch, w));
@@ -79,13 +79,15 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
   return true;
 }
 
-/** A short-lived link to watch the clip that covers this shift, or null when there is none (yet). */
-export async function clipUrlFor(balanceId: string): Promise<{ url: string; start: string; end: string } | null> {
+export type ClipInfo = { status: "none" | "pending" | "done"; url?: string; start?: string; end?: string };
+
+/** What the shift's page shows: no clip, one on its way, or a short-lived link to watch it. */
+export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   if (!adminDb) throw new Error("Firestore no disponible");
   const snap = await adminDb.collection("clips").where("balance_ids", "array-contains", balanceId).get();
   const doc = snap.docs.find((d) => d.data().status === "done");
-  if (!doc) return null;
+  if (!doc) return { status: snap.empty ? "none" : "pending" };
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
-  return { url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString() };
+  return { status: "done", url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString() };
 }

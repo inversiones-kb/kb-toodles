@@ -33,6 +33,7 @@ import EmptyState from "@/components/general/EmptyState";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { where } from "firebase/firestore";
 import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
+import ShiftVideo from "@/components/registerBalances/ShiftVideo";
 import { dayPunto } from "@/utils/reconciliation.utils";
 import { caracasDay } from "@/utils/checkout.utils";
 import { Expense } from "@/validations/expense.validations";
@@ -225,6 +226,11 @@ export default function CheckRegisterBalancePage() {
       {/* CHART SECTION */}
       <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-4">
         <CardTitle Icon={IconCashRegister} title="Revisar un cuadre de caja" />
+        {data?.id ? (
+          <div className="max-w-xl w-full mx-auto">
+            <ShiftVideo balanceId={data.id} />
+          </div>
+        ) : null}
 
         <div className="w-full overflow-y-auto h-full flex justify-center">
           <Form
