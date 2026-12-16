@@ -1,0 +1,9 @@
+{
+  "app_url": "https://YOUR-APP.vercel.app",
+  "api_key": "CLIPS_API_KEY",
+  "branch": "la-fria",
+  "dvr_host": "192.168.101.5",
+  "dvr_user": "lector",
+  "dvr_password": "",
+  "ffmpeg": ""
+}

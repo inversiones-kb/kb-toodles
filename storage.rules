@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// Browser access to Cloud Storage (bucket kb-toodles.firebasestorage.app). The server (Admin SDK) ignores
+// these rules. Only an admin touches employees' files (CV / RIF, uploaded from the admin pages); the links
+// already saved in Firestore carry their own download token, so opening them does not depend on this rule.
+// Everything else, clips/ included (count videos), has no rule: closed to browsers, only the server reads
+// it (signed links). Publish by hand in the Firebase console, like firestore.rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      let me = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null && me.role == 'ADMIN' && me.is_active == true && me.is_deleted == false;
+    }
+
+    match /employees/{allPaths=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
