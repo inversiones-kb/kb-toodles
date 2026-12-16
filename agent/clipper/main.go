@@ -29,7 +29,7 @@ type Config struct {
 	DVRPassword string `json:"dvr_password"` //
 	FFmpeg      string `json:"ffmpeg"`       // optional full path; default "ffmpeg"
 	MaxJobs     int    `json:"max_jobs"`     // optional: cut only this many per run (for tests); 0 = all
-	Parallel    int    `json:"parallel"`     // optional: clips cut at the same time (the DVR limits playback sessions); default 2
+	Parallel    int    `json:"parallel"`     // optional: clips cut at the same time (the DVR limits sessions); default 2
 }
 
 type Job struct {
@@ -43,11 +43,11 @@ type Job struct {
 // The DVR's clock is Caracas time (no DST).
 var caracas = time.FixedZone("VET", -4*3600)
 
-const stamp = "2006_01_02_15_04_05"
-
-func rtspURL(c Config, channel int, start, end time.Time) string {
-	u := url.URL{Scheme: "rtsp", User: url.UserPassword(c.DVRUser, c.DVRPassword), Host: c.DVRHost + ":554", Path: "/cam/playback"}
-	u.RawQuery = fmt.Sprintf("channel=%d&starttime=%s&endtime=%s", channel, start.In(caracas).Format(stamp), end.In(caracas).Format(stamp))
+// The DVR's HTTP download hands recorded video over at network speed (a 2 min clip in ~1 s, against real time over RTSP).
+func videoURL(c Config, channel int, start, end time.Time) string {
+	t := func(x time.Time) string { return strings.ReplaceAll(x.In(caracas).Format("2006-01-02 15:04:05"), " ", "%20") }
+	u := url.URL{Scheme: "http", User: url.UserPassword(c.DVRUser, c.DVRPassword), Host: c.DVRHost, Path: "/cgi-bin/loadfile.cgi"}
+	u.RawQuery = fmt.Sprintf("action=startLoad&channel=%d&startTime=%s&endTime=%s", channel, t(start), t(end))
 	return u.String()
 }
 
@@ -82,7 +82,7 @@ func main() {
 	if cfg.Parallel < 1 {
 		cfg.Parallel = 2
 	}
-	sem := make(chan struct{}, cfg.Parallel) // the DVR hands video over in real time and limits playback sessions
+	sem := make(chan struct{}, cfg.Parallel) // the DVR limits simultaneous sessions
 	for _, j := range jobs {
 		wg.Add(1)
 		sem <- struct{}{}
@@ -154,7 +154,7 @@ func handle(cfg Config, j Job) (int64, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), end.Sub(start)+30*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cfg.FFmpeg, "-nostdin", "-y", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", rtspURL(cfg, j.Channel, start, end), "-map", "0:v:0", "-c:v", "copy", "-an", tmp)
+	cmd := exec.CommandContext(ctx, cfg.FFmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", videoURL(cfg, j.Channel, start, end), "-map", "0:v:0", "-c:v", "copy", "-an", tmp)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		// ffmpeg echoes the URL, which holds the password: never log it
 		msg := strings.ReplaceAll(string(out), cfg.DVRPassword, "***")
