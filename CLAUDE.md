@@ -156,14 +156,28 @@ UI, and the Telegram bot (`/cuadre`, `/consulta`). Both ADN servers are meant to
 Register number: each computer saves its register once in `localStorage` (`caja_<branch>`, set from the cashier screen the first time, changed only by the owner clearing it), so the cashier never picks it: the screen says "Abrir/Continuar turno en la caja #N".
 
 Shift rules: a cashier may hold several registers; a physical register holds one open shift per day. Opening
-hints when the register already sold (`src/actions/checkout.actions.ts`); a late close is stamped on the
+on a register that already sold with no shift open is a conscious choice (owner decision 2026-12-16, `src/app/[branch]/cajero/page.tsx`,
+`getUnclaimedSalesStart` in `src/actions/checkout.actions.ts`): "Sí, son mías" opens the shift at the first sale, "No son mías" opens now and the
+answer stays in `register_balances.opening_sales` (the nightly report tells the administrator); if ADN cannot be checked the shift opens
+anyway, flagged `opening_sales.unchecked`. Same-day alert and one-tap "extend shift" for loose sales were proposed and NOT built (layers 2 and 3).
+A late close is stamped on the
 opening day (`src/utils/checkout.utils.ts`); alert rules live in `src/utils/alerts.utils.ts`. Pulling
 yesterday also catches up non-adjustment PENDING shifts of the 6 days before. Tests:
 `npx tsx --test src/utils/*.test.ts`.
 
-Payroll status (2026-12-16, pushed in `fc5b3aa`): quincena notebook, annotations, day-sheet "Hoy" column and shift colors are live in the code; decisions and the open list are in `docs/plan-nomina.md` (last section). Working rules for sessions here: push to main ONLY when the owner says "sube a main" (run tsc, `npx eslint src --ext .ts,.tsx` and `npx tsx --test src/utils/*.test.ts` first; Vercel fails on ESLint errors); localhost uses the SAME Firestore as production (writes are real: show the exact list before touching cashiers' real data, back up first); do not commit `graphify-out/`; answer the owner in simple Spanish; never mention pay on the store administrator's screens; no dev-server restarts or `.next` deletion (verify with tsc). "Cajero Prueba" is a TEST employee: `in_payroll: false`, no attendance.
+**Punto (card terminal) is judged per register-day, not per shift** (owner decision 2026-12-16; `dayPunto` / `computeBankDiffs(balance, sameDay)` in
+`src/utils/reconciliation.utils.ts`, still the one source of the formula): the terminal closes ONE lote a day and the last cashier registers all of it,
+while ADN splits sales by shift window. With several shifts the day's lotes are compared with the day's ADN punto and only the LAST shift carries the
+difference (earlier ones are partial, "involved"); nothing is judged while another shift of that day is OPEN or PENDING (PENDING counts up to 3 days, older
+ones are forgotten phantoms). `PuntoDayChip` explains it in the cuadre detail, daily cuadre, Hoy and the assistant's cajas card; the assistant reads
+`nota_punto`/`posibles_cruces`. The close screen compares the day's punto and skips the punto warning for a shift that registered no lote before the
+store's close hour (`closeReminderDue`). The nightly report alerts a punto mismatch of the last shift naming every shift involved, and
+`bankCrosses` flags a punto shortage and a pago móvil surplus that cancel (possible wrong method, maybe another register). `applyIngest` judges
+`first_check` with the register's other shifts (branch filtered in memory: no composite index). Fixing loose sales already in the data: move the late
+shift's `open_at` back (back up first) and re-run `POST /api/ingest/pull {date, cajas, include_checked: true}` (the nightly n8n pull only takes PENDING).
 
-Cleanup, only when the owner asks (after a stable week): legacy `/api/ingest` + `/api/ingest/shifts`, the Bs
-Cash Guard workflow and `N8N_BS_CASH_WEBHOOK_URL`, old agent folders/tasks on the servers, the old n8n
-healthcheck, slow `/consulta`. Dropped by the owner: read-only DB
+Payroll status (2026-12-16, pushed in `bf08202`; annotations can be marked "revisada" by the app admin, Hoy shows unreviewed bonus suggestions): quincena notebook, annotations, day-sheet "Hoy" column and shift colors are live in the code; decisions and the open list are in `docs/plan-nomina.md` (last section). Working rules for sessions here: push to main ONLY when the owner says "sube a main" (run tsc, `npx eslint src --ext .ts,.tsx` and `npx tsx --test src/utils/*.test.ts` first; Vercel fails on ESLint errors); localhost uses the SAME Firestore as production (writes are real: show the exact list before touching cashiers' real data, back up first); do not commit `graphify-out/`; answer the owner in simple Spanish; never mention pay on the store administrator's screens; no dev-server restarts or `.next` deletion (verify with tsc). "Cajero Prueba" is a TEST employee: `in_payroll: false`, no attendance.
+
+Cleanup, only when the owner asks: legacy `/api/ingest` + `/api/ingest/shifts`, the Bs Cash Guard workflow and
+`N8N_BS_CASH_WEBHOOK_URL`, the old n8n healthcheck, slow `/consulta` (server cleanup and n8n v2 are DONE; Colón's agent has been live since 2026-12-03). Dropped by the owner: read-only DB
 user, Telegram close-shift reminder, per-person ADN users (we only control our own system).

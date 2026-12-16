@@ -83,8 +83,6 @@ export default function EmployeesPage() {
 
     if (filters.shift) constraints.push(where("shift", "==", filters.shift));
 
-    /* if (!filters.showFired) constraints.push(where("is_fired", "==", false)); */
-
     return constraints;
   }, [filters.role, filters.shift, branch]);
 
@@ -97,7 +95,15 @@ export default function EmployeesPage() {
   // Search by name, surname or cédula, ignoring case and accents (Firestore only matches whole values).
   const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const q = plain(filters.search ?? "").trim();
-  const data = q ? all?.filter((e) => plain(`${e.name} ${e.last_name} ${e.doc_number}`).includes(q)) : all;
+  const found = q ? all?.filter((e) => plain(`${e.name} ${e.last_name} ${e.doc_number}`).includes(q)) : all;
+  // Normally only the people who work here; the ones let go come with the filters' "Mostrar despedidos". Ordered by role, then by name.
+  const data = found
+    ?.filter((e) => filters.showFired || e.status !== "TERMINATED")
+    .sort(
+      (x, y) =>
+        USER_ROLE_MAP[x.role].title.localeCompare(USER_ROLE_MAP[y.role].title, "es") ||
+        `${x.name} ${x.last_name}`.localeCompare(`${y.name} ${y.last_name}`, "es", { sensitivity: "base" }),
+    );
 
   const tableColumns = [
     { key: "role", label: "Rol" },
@@ -119,13 +125,11 @@ export default function EmployeesPage() {
   ) => {
     switch (columnKey) {
       case "role":
-        // Cashiers stand out: they are the ones who charge at a register.
-        return item.role === "CASHIER" ? (
-          <Chip size="sm" variant="flat" color="primary">
+        // Every role gets a chip; cashiers (the ones who charge at a register) keep the colored one.
+        return (
+          <Chip size="sm" variant="flat" color={item.role === "CASHIER" ? "primary" : "default"}>
             {USER_ROLE_MAP[item.role].title}
           </Chip>
-        ) : (
-          USER_ROLE_MAP[item.role].title
         );
       case "name":
         return `${item.name.split(" ")[0]} ${item.last_name.split(" ")[0]}`;
@@ -218,18 +222,21 @@ export default function EmployeesPage() {
             >
               <IconEdit />
             </Button>
-            <Button
-              isIconOnly
-              size="sm"
-              color="warning"
-              variant="flat"
-              onPress={(e) => {
-                setSelectedEmployee(item);
-                terminationDisclosure.onOpen();
-              }}
-            >
-              <IconUserOff />
-            </Button>
+            {/* Someone already let go cannot be let go again. */}
+            {item.status !== "TERMINATED" && (
+              <Button
+                isIconOnly
+                size="sm"
+                color="warning"
+                variant="flat"
+                onPress={() => {
+                  setSelectedEmployee(item);
+                  terminationDisclosure.onOpen();
+                }}
+              >
+                <IconUserOff />
+              </Button>
+            )}
 
             <Button
               isIconOnly

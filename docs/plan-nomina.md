@@ -93,11 +93,8 @@ Pendiente: el programa del lector (depende del modelo y su SDK) y `FINGERPRINT_K
 - **Quincena (`/nomina/quincena`):** hoja tipo cuaderno con acordeón por turno, "Total proyectado" (días por marcar cuenta solo hasta hoy), modal de detalle con "cómo se arma el neto", motivos sugeridos para bonos (últimos 8), fechas "mié 16 dic", locale es-VE (DD/MM/YYYY).
 - **Datos reales tocados:** se borró la asistencia equivocada de Deisy del 16-dic (copia en scratchpad de esa sesión). Cajero Prueba (empleado de prueba, id `CCtlrA42zUViG5XER7hx`) quedó con `in_payroll: false` y sin asistencia (2026-12-16).
 
-### Para seguir
-- Confirmar con Verónica si las ausencias del 15-dic de Yoneiker y Franyerlin son reales.
-- Sus cajas abiertas del 15-dic (caja 2 `KeNjk0n7fF9smrSTP70f`, caja 1 `LKL00rSiWRhEFpwnZmXl`).
-- Decidir si una anotación necesita estado "revisada" y un resumen de sugerencias de bono en Hoy (no construido).
-- Buscador de Sueldos (`nomina/page.tsx`) aún distingue acentos.
+### Para seguir (actualizado 2026-12-16)
+- Hecho: anotación "revisada" (PATCH `/api/payroll/events`, solo admin; dar un bono desde una sugerencia la marca sola), línea de Hoy "N sugerencias de bono sin revisar", buscador de Sueldos sin acentos.
+- Confirmar con Verónica la ausencia del 15-dic de Yoneiker (FULL, marcado ABSENT; el 14 vino 07:33). Franyerlin (mañana) quedó TERMINATED el 2026-12-16, así que sus faltas del 14 y 15 son esperables. Desde el 12-dic las cajas de la mañana salen a nombre del usuario compartido "Cajero". Corregir antes de cerrar la quincena.
 - Si un toque de "Fue a almorzar" por error molesta: confirmación o deshacer.
 - Estación de asistencia (tableta + ZK9500) en `docs/plan-estacion-asistencia.md`; permisos por módulo en `docs/plan-permisos-por-modulo.md` (sesión limpia, tiendas cerradas).
-- Colón: conciliación cuando vuelva el agente.
