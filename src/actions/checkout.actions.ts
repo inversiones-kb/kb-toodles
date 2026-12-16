@@ -6,7 +6,7 @@ import { isUserToken } from "@/lib/require-admin";
 import { DAY_SALES_SQL } from "@/lib/adn-queries";
 import { buildCashSummary } from "@/services/cash-summary.service";
 import { BRANCH_CHECKOUT_COUNT, type BusinessBranch } from "@/types/businessBranch.types";
-import { caracasDay, closeWarnings, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
+import { caracasDay, closeReminderDue, closeWarnings, closingTime, firstUnclaimedSale } from "@/utils/checkout.utils";
 
 const TIME_ZONE = "America/Caracas";
 const localTime = new Intl.DateTimeFormat("en-GB", {
@@ -52,13 +52,14 @@ export async function getCheckoutOccupant(
 }
 
 // When the register already sold today outside any shift, the time of that first
-// sale (ISO), so a late opening can still cover it. Only a hint: null on any error.
+// sale (ISO), so a late opening can still cover it. `ok: false` when ADN could not be checked: the
+// shift then opens anyway (never block the store) but is flagged for the administrator.
 export async function getUnclaimedSalesStart(
   branch: BusinessBranch,
   caja: number,
   idToken: string | undefined,
-): Promise<string | null> {
-  if (!valid(branch, caja) || !(await isUserToken(idToken))) return null;
+): Promise<{ from: string | null; ok: boolean }> {
+  if (!valid(branch, caja) || !(await isUserToken(idToken))) return { from: null, ok: false };
   try {
     const date = caracasDay(new Date());
     const [shifts, rows] = await Promise.all([
@@ -71,10 +72,10 @@ export async function getUnclaimedSalesStart(
       .map((d) => localTime.format(d.closed_at.toDate()));
     const sales = rows.filter((r) => Number(r.caja) === caja).map((r) => String(r.hora).slice(0, 8));
     const first = firstUnclaimedSale(sales, closes);
-    return first ? new Date(`${date}T${first}-04:00`).toISOString() : null;
+    return { from: first ? new Date(`${date}T${first}-04:00`).toISOString() : null, ok: true };
   } catch (e) {
     console.error("getUnclaimedSalesStart failed:", e);
-    return null;
+    return { from: null, ok: false };
   }
 }
 
@@ -116,14 +117,29 @@ export async function getCloseWarnings(
       const openAt: Date | undefined = shift?.open_at?.toDate();
       const close = await getClosingTime(shiftId, idToken);
       if (!shift || !openAt || !close || shift.status !== "OPEN") return null;
-      const { money, rowCount } = await buildCashSummary(
-        shift.branch,
-        caracasDay(openAt),
-        String(shift.checkout_number).padStart(2, "0"),
-        localTime.format(openAt),
-        localTime.format(new Date(close)),
+      const day = caracasDay(openAt);
+      const caja = String(shift.checkout_number).padStart(2, "0");
+      // Punto is the day's: ADN from the start of the day to this close against the lotes of this
+      // shift plus the register's earlier shifts. Pago móvil and the sales check stay per shift.
+      const [{ money, rowCount }, { money: dayMoney }, earlier] = await Promise.all([
+        buildCashSummary(shift.branch, day, caja, localTime.format(openAt), localTime.format(new Date(close))),
+        buildCashSummary(shift.branch, day, caja, "00:00:00", localTime.format(new Date(close))),
+        shiftsOf(shift.branch, shift.checkout_number)
+          .where("open_at", ">=", dayStart(day))
+          .where("open_at", "<", openAt)
+          .get(),
+      ]);
+      const earlierPos = earlier.docs
+        .map((d) => d.data())
+        .filter((d) => !d.is_deleted)
+        .reduce((t, d) => t + Number(d.money?.bs?.pos ?? 0), 0);
+      // No lote yet and not the end of the day: most likely a morning shift, the last one registers it.
+      const skipPunto = own.pos === 0 && !closeReminderDue(shift.branch, new Date());
+      return closeWarnings(
+        { rowCount, pos: dayMoney.bs.pos_system, mobile: money.bs.mobile_system },
+        { pos: own.pos + earlierPos, mobile: own.mobile },
+        skipPunto,
       );
-      return closeWarnings({ rowCount, pos: money.bs.pos_system, mobile: money.bs.mobile_system }, own);
     };
     // The cashier is waiting: a slow or unreachable server is "could not check".
     return await Promise.race([check(), new Promise<null>((done) => setTimeout(done, 10_000, null))]);

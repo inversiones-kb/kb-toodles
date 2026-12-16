@@ -33,3 +33,9 @@ test("close warnings never carry ADN amounts", () => {
   assert.doesNotMatch(both.join(), /\d/);
   assert.equal(closeWarnings({ rowCount: 0, pos: 0, mobile: 0 }, { pos: 0, mobile: 0 }).length, 1);
 });
+
+test("an earlier shift without lote gets no punto warning, pago movil still checked", () => {
+  const adn = { rowCount: 3, pos: 73168, mobile: 1000 };
+  assert.deepEqual(closeWarnings(adn, { pos: 0, mobile: 1000 }, true), []);
+  assert.equal(closeWarnings(adn, { pos: 0, mobile: 0 }, true).length, 1);
+});

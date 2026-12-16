@@ -27,6 +27,8 @@ export const openRegisterBalance = async (
     Pick<RegisterBalance, "user_snapshot" | "user_id">,
   // Set when the register already sold before the cashier opened the shift.
   openAt?: Date,
+  // What the cashier answered about those earlier sales (kept for the administrator's alert).
+  openingSales?: RegisterBalance["opening_sales"],
 ): Promise<CustomApiResponse> => {
   const coll = collection(db, "register_balances");
   try {
@@ -37,6 +39,7 @@ export const openRegisterBalance = async (
       closed_at: null,
       total_expenses: 0,
       is_deleted: false,
+      ...(openingSales ? { opening_sales: openingSales } : {}),
     });
     return {
       success: true,

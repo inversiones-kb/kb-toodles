@@ -45,11 +45,15 @@ export function closeReminderDue(branch: string, now: Date): boolean {
 export function closeWarnings(
   adn: { rowCount: number; pos: number; mobile: number },
   own: { pos: number; mobile: number },
+  // The lote is the day's, closed by the last cashier: an earlier shift that registered none is not wrong.
+  skipPunto = false,
 ): string[] {
   if (!adn.rowCount)
     return ["ADN no tiene ventas en el horario de este turno. Revisa que sea la caja correcta y avisa al administrador."];
   const bs = { pos: own.pos, pos_system: adn.pos, mobile: own.mobile, mobile_system: adn.mobile };
-  return computeBankDiffs({ money: { bs } } as RegisterBalance).map(({ label }) =>
+  return computeBankDiffs({ money: { bs } } as RegisterBalance)
+    .filter(({ label }) => !(skipPunto && label === "Punto"))
+    .map(({ label }) =>
     label === "Punto"
       ? "El punto no coincide. Revisa que estén todos los lotes y sus montos."
       : "El pago móvil no coincide. Revisa que estén todos anotados y sus montos.",

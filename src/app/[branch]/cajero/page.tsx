@@ -15,7 +15,8 @@ import {
 import {
   Avatar,
   Button,
-  Checkbox,
+  Radio,
+  RadioGroup,
   Modal,
   ModalBody,
   ModalContent,
@@ -168,20 +169,22 @@ export default function CashierPage() {
     caja: number;
     occupant: string | null;
     salesSince: string | null;
+    salesChecked: boolean;
   } | null>(null);
-  const [useSalesStart, setUseSalesStart] = useState(true);
+  // Earlier sales of the register: the cashier must say whether they were hers (no default).
+  const [salesAnswer, setSalesAnswer] = useState<"mine" | "notmine" | null>(null);
 
   useEffect(() => {
     if (!picking || !branch) return;
     let stale = false;
     setHint(null);
-    setUseSalesStart(true);
+    setSalesAnswer(null);
     auth.currentUser?.getIdToken().then((token) => Promise.all([
       getCheckoutOccupant(branch, checkoutNumber, token),
       getUnclaimedSalesStart(branch, checkoutNumber, token),
     ]))
-      .then(([occupant, salesSince]) => {
-        if (!stale) setHint({ caja: checkoutNumber, occupant, salesSince });
+      .then(([occupant, sales]) => {
+        if (!stale) setHint({ caja: checkoutNumber, occupant, salesSince: sales.from, salesChecked: sales.ok });
       })
       .catch(console.error);
     return () => {
@@ -215,9 +218,17 @@ export default function CashierPage() {
         `La caja #${checkoutNumber} tiene un turno abierto de ${occupant}. Debe cerrarlo antes.`,
       );
     }
+    const hasEarlierSales = Boolean(currentHint?.salesSince);
+    if (hasEarlierSales && !salesAnswer) {
+      setIsLoading(false);
+      return toast.error("Dinos si las ventas anteriores de esta caja fueron tuyas.");
+    }
     const openAt =
-      useSalesStart && currentHint?.salesSince
-        ? new Date(currentHint.salesSince)
+      salesAnswer === "mine" && currentHint?.salesSince ? new Date(currentHint.salesSince) : undefined;
+    const openingSales = hasEarlierSales
+      ? { from: currentHint!.salesSince!, mine: salesAnswer === "mine" }
+      : currentHint && !currentHint.salesChecked
+        ? { unchecked: true }
         : undefined;
     const res = await openRegisterBalance({
       checkout_number: checkoutNumber,
@@ -232,7 +243,7 @@ export default function CashierPage() {
       total_expenses: 0,
       total_mobile_payments: 0,
       branch,
-    }, openAt);
+    }, openAt, openingSales);
     /* const res = await createUser(data); */
 
     setIsLoading(false);
@@ -526,22 +537,23 @@ export default function CashierPage() {
                   {currentHint.occupant}. Debe cerrarlo antes de que abras el tuyo.
                 </p>
               ) : currentHint?.salesSince ? (
-                <Checkbox
-                  size="sm"
-                  isSelected={useSalesStart}
-                  onValueChange={setUseSalesStart}
-                >
-                  <span className="text-warning">
-                    Esta caja vende desde las{" "}
+                <RadioGroup size="sm" value={salesAnswer ?? ""} onValueChange={(v) => setSalesAnswer(v as "mine" | "notmine")}>
+                  <p className="text-sm text-warning">
+                    Esta caja ya vendió desde las{" "}
                     {new Date(currentHint.salesSince).toLocaleTimeString("es-VE", {
                       timeZone: "America/Caracas",
                       hour: "2-digit",
                       minute: "2-digit",
-                    })}
-                    . Abrir el turno desde esa hora. Si no fueron tus ventas,
-                    revisa que sea tu caja.
-                  </span>
-                </Checkbox>
+                    })}{" "}
+                    sin ningún turno abierto. ¿Esas ventas fueron tuyas?
+                  </p>
+                  <Radio value="mine">Sí, son mías: mi turno empieza a esa hora</Radio>
+                  <Radio value="notmine">No son mías: avisar al administrador</Radio>
+                </RadioGroup>
+              ) : currentHint && !currentHint.salesChecked ? (
+                <p className="text-sm text-soft-light">
+                  No pudimos revisar si esta caja ya vendió hoy. Puedes abrir el turno; el administrador lo revisará.
+                </p>
               ) : null}
               <Button
                 type="button"

@@ -100,3 +100,17 @@ test("a punto shortage and a pago movil surplus that cancel are flagged as a pos
   assert.equal(Math.round(crosses[0].gap), 340);
   assert.equal(bankCrosses([s("a", [{ label: "Punto", diff: -50000 }]), s("b", [{ label: "Pago móvil", diff: 30000 }])]).length, 0);
 });
+
+test("punto of a register-day is not judged while another shift is still open or waiting for ADN", async () => {
+  const { computeBankDiffs, dayPunto } = await import("./reconciliation.utils");
+  const mk = (id: string, open: string, status: string, pos: number, sys: number, closed?: string) =>
+    ({ id, branch: "la-fria", checkout_number: 1, status, open_at: new Date(open), closed_at: closed ? new Date(closed) : undefined, money: { bs: { pos, pos_system: sys, mobile: 0, mobile_system: 0 } } }) as never;
+  const now = Date.parse("2026-12-16T20:00:00Z");
+  const am = mk("a", "2026-12-16T11:00:00Z", "CHECKED", 0, 73168);
+  const pmOpen = mk("b", "2026-12-16T18:00:00Z", "OPEN", 0, 0);
+  assert.equal(dayPunto(am, [am, pmOpen], now)?.waiting, true);
+  assert.deepEqual(computeBankDiffs(am, [am, pmOpen]), []);
+  const old = mk("c", "2026-12-05T11:00:00Z", "PENDING", 0, 0, "2026-12-05T12:00:00Z");
+  const amOld = mk("d", "2026-12-05T13:00:00Z", "CHECKED", 0, 500);
+  assert.equal(dayPunto(amOld, [amOld, old], now)?.waiting, false); // a forgotten phantom stops blocking
+});

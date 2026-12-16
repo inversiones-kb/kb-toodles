@@ -98,3 +98,10 @@ test("clean-shift rate uses the first check, from the new screen on", () => {
   assert.match(r, /Turnos limpios, 7 días: 50% \(1 de 2\) · antes 71% ▼/);
   assert.doesNotMatch(report(shift(1, 0)), /Turnos limpios/);
 });
+
+test("cashier's own answer about earlier sales reaches the administrator", () => {
+  const no = report(shift(1, 0, { opening_sales: { from: at("14:23").toISOString(), mine: false } }));
+  assert.match(no, /🟡 Caja 1 .*ventas anteriores de la caja \(desde 14:23\) no eran suyas/);
+  assert.match(report(shift(1, 0, { opening_sales: { unchecked: true } })), /🟡 .*sin poder revisar las ventas anteriores/);
+  assert.doesNotMatch(report(shift(1, 0, { opening_sales: { from: at("14:23").toISOString(), mine: true } })), /🟡/);
+});

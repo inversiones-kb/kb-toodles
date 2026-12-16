@@ -98,4 +98,8 @@ export type RegisterBalance = RegisterBalanceInput & {
   // How the shift came out the first time it met ADN. Written once by the app, so
   // later corrections by the admin do not make the clean-shift rate look better.
   first_check?: { clean: boolean; at: Date };
+
+  // Set when the shift opened on a register that had already sold today: the cashier's answer
+  // (mine = the earlier sales were hers, the shift starts at the first one) or that ADN could not be checked.
+  opening_sales?: { from?: string; mine?: boolean; unchecked?: boolean };
 };

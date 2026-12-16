@@ -40,31 +40,47 @@ const dateOf = (v: unknown): Date =>
 const dayOf = (v: unknown) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(dateOf(v));
 
+const PENDING_WAIT_MS = 3 * 864e5;
+
 /**
  * The card terminal closes ONE batch (lote) per register per day, and the last cashier registers all of
  * it, while ADN splits the sales by shift. So with several shifts the punto only matches for the whole
  * register-day: this returns that day's sums and whether `balance` is the last shift (the one that
- * carries the difference). null when the register had a single shift that day.
+ * carries the difference). `waiting`: another shift of that day is still open or waiting for ADN
+ * (PENDING, up to 3 days: older ones are forgotten phantoms), so the day cannot be judged yet.
+ * null when the register had a single shift that day or no punto at all.
  */
-export function dayPunto(balance: RegisterBalance, sameDay: RegisterBalance[]) {
+export function dayPunto(balance: RegisterBalance, sameDay: RegisterBalance[], now = Date.now()) {
   if (sameDay.length < 2) return null;
   const day = dayOf(balance.open_at);
-  const shifts = sameDay
+  const all = sameDay
     .filter(
       (b) =>
         !b.is_deleted &&
-        b.status === "CHECKED" &&
         b.branch === balance.branch &&
         b.checkout_number === balance.checkout_number &&
         dayOf(b.open_at) === day,
     )
     .sort((a, b) => dateOf(a.open_at).getTime() - dateOf(b.open_at).getTime());
-  if (shifts.length < 2) return null;
+  if (all.length < 2) return null;
+  const shifts = all.filter((b) => b.status === "CHECKED");
+  const waiting = all.some(
+    (b) =>
+      b.status === "OPEN" ||
+      (b.status === "PENDING" && now - dateOf(b.closed_at ?? b.open_at).getTime() <= PENDING_WAIT_MS),
+  );
   const sum = (f: (b: RegisterBalance) => unknown) => shifts.reduce((t, b) => t + Number(f(b) ?? 0), 0);
   const own = sum((b) => b.money.bs.pos);
   const adn = sum((b) => b.money.bs.pos_system);
   if (!own && !adn) return null; // no punto that day: nothing to explain
-  return { shifts: shifts.length, own, adn, diff: own - adn, isLast: shifts[shifts.length - 1].id === balance.id };
+  return {
+    shifts: all.length,
+    own,
+    adn,
+    diff: own - adn,
+    waiting,
+    isLast: shifts[shifts.length - 1]?.id === balance.id,
+  };
 }
 
 /**
@@ -84,7 +100,7 @@ export function computeBankDiffs(balance: RegisterBalance, sameDay: RegisterBala
     let o = Number(own ?? 0);
     let a = Number(adn ?? 0);
     if (label === "Punto" && day) {
-      if (!day.isLast) return [];
+      if (day.waiting || !day.isLast) return []; // judged only once the whole day is in, on its last shift
       [o, a] = [day.own, day.adn];
     }
     const diff = o - a;

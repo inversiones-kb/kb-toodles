@@ -108,6 +108,9 @@ const localDay = (value: unknown) => {
   return date ? caracasDay(date).split("-").reverse().slice(0, 2).join("-") : "?";
 };
 
+const hhmm = (d: Date) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: "America/Caracas", hour: "2-digit", minute: "2-digit" }).format(d);
+
 const forgottenShifts = (shifts: RegisterBalance[]) =>
   shifts
     .filter((b) => b.status === "OPEN" && !b.is_deleted)
@@ -189,6 +192,13 @@ export function buildDayReport(
     const b = s.balance;
     const who = `Caja ${b.checkout_number} · ${esc(shortName(b))}`;
     const diff = diffs.get(s);
+
+    // The cashier's own answer when opening on a register that had already sold (see cajero page).
+    if (b.opening_sales?.mine === false) {
+      const from = b.opening_sales.from ? new Date(b.opening_sales.from) : null;
+      review.push(`${who}: dijo que las ventas anteriores de la caja${from ? ` (desde ${hhmm(from)})` : ""} no eran suyas`);
+    }
+    if (b.opening_sales?.unchecked) review.push(`${who}: abrió sin poder revisar las ventas anteriores de la caja`);
 
     if (b.status === "OPEN") {
       review.push(`${who}: sin cerrar`);
