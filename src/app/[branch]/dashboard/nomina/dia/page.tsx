@@ -607,8 +607,9 @@ function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessB
     const data = await res.json().catch(() => null);
     setBusy(false);
     if (!res.ok) return toast.error(data?.message ?? "No se pudo registrar");
-    if (!inPayroll) data?.user_created ? toast.success(`${name} registrado, con su usuario de cajera: entra con su cédula como clave`) : toast.warning(`${name} quedó registrado, pero no se creó su usuario: ${data?.message ?? "inténtalo con Crear usuario de cajera"}`);
-    else toast.success(`${name} registrado`);
+    if (inPayroll) toast.success(`${name} registrado`);
+    else if (data?.user_created) toast.success(`${name} registrado, con su usuario de cajera: entra con su cédula como clave`);
+    else toast.warning(`${name} quedó registrado, pero no se creó su usuario: ${data?.message ?? "inténtalo con Crear usuario de cajera"}`);
     setName("");
     setLast("");
     setDoc("");
