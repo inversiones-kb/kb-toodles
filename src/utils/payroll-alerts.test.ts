@@ -29,3 +29,11 @@ test("a recent incident alerts, an old one does not", () => {
   assert.equal(payrollAlerts([], [ev("2026-12-11")], "2026-12-12").length, 1);
   assert.equal(payrollAlerts([], [ev("2026-11-20")], "2026-12-12").length, 0);
 });
+
+test("bonus suggestions not yet reviewed show in Hoy; reviewed ones do not", () => {
+  const ev = (reviewed_at?: string) => ({ employee_id: "e1", name: "Ana Pérez", branch: "la-fria", date: "2026-12-10", type: "BONUS_SUGGESTION", note: "Descargó un camión", reviewed_at });
+  const open = payrollAlerts([], [ev()], "2026-12-16").find((i) => i.id === "bonus:la-fria");
+  assert.match(open!.title, /1 sugerencia de bono sin revisar/);
+  assert.match(open!.href, /nomina\/quincena$/);
+  assert.equal(payrollAlerts([], [ev("2026-12-16T10:00:00Z")], "2026-12-16").some((i) => i.id.startsWith("bonus:")), false);
+});

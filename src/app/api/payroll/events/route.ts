@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/config/firebase-admin";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { caracasDay } from "@/utils/checkout.utils";
@@ -80,5 +81,21 @@ export async function DELETE(request: Request) {
   if (!found || !mayUseBranch(staff, found.branch)) return fail("No autorizado", 403);
   if (ADMIN_ONLY.includes(found.type) && !isAppAdmin(staff)) return fail("Solo el administrador de la app quita bonos y descuentos.", 403);
   await ref.delete();
+  return NextResponse.json({ success: true });
+}
+
+// PATCH {id, reviewed} — the app admin marks a store administrator's annotation as reviewed (decided) or puts it back.
+// Money entries (bonus / deduction) are not annotations: they have nothing to review.
+export async function PATCH(request: Request) {
+  const staff = await payrollStaffOf(request);
+  if (!staff || !adminDb) return fail("No autorizado", 401);
+  if (!isAppAdmin(staff)) return fail("Solo el administrador de la app revisa las anotaciones.", 403);
+  const parsed = z.object({ id: z.string().regex(/^[\w-]{1,60}$/), reviewed: z.boolean() }).safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return fail("Datos inválidos", 400);
+  const ref = adminDb.collection("payroll_events").doc(parsed.data.id);
+  const found = (await ref.get()).data();
+  if (!found || !mayUseBranch(staff, found.branch)) return fail("No autorizado", 403);
+  if (ADMIN_ONLY.includes(found.type)) return fail("Un bono o descuento no se revisa.", 400);
+  await ref.update({ reviewed_at: parsed.data.reviewed ? new Date().toISOString() : FieldValue.delete() });
   return NextResponse.json({ success: true });
 }

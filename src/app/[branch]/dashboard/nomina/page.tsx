@@ -1,5 +1,6 @@
 "use client";
 
+import { plain } from "@/utils/text-search";
 import { MoneyInput } from "@/components/forms/MoneyInput";
 import CardTitle from "@/components/home/CardTitle";
 import { authFetch } from "@/lib/auth-fetch";
@@ -223,12 +224,12 @@ export default function PayrollPage() {
   };
 
   const mine = (rows ?? []).filter((r) => r.branch === branch);
-  const q = search.trim().toLowerCase();
+  const q = plain(search.trim());
   const rank = (r: Row) => (r.status === "PENDING" ? 0 : r.status === "TERMINATED" ? 3 : r.salary ? 1 : 2);
   const shown = mine
     .filter((r) => (filter === "former" ? r.status === "TERMINATED" : r.status !== "TERMINATED"))
     .filter((r) => (filter === "pending" ? r.status === "PENDING" : filter === "nosalary" ? r.salary > 0 : true))
-    .filter((r) => !q || `${r.name} ${r.last_name} ${r.doc}`.toLowerCase().includes(q))
+    .filter((r) => !q || plain(`${r.name} ${r.last_name} ${r.doc}`).includes(q))
     .sort((a, b) => rank(a) - rank(b) || `${a.name} ${a.last_name}`.localeCompare(`${b.name} ${b.last_name}`));
 
   return (
@@ -285,7 +286,7 @@ export default function PayrollPage() {
 
       {rows === null && <p className="text-sm text-soft-light">Cargando…</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Input size="sm" className="max-w-64" placeholder="Buscar por nombre, cédula o puesto" value={search} onValueChange={setSearch} isClearable onClear={() => setSearch("")} />
+        <Input size="sm" className="max-w-64" placeholder="Buscar por nombre o cédula" value={search} onValueChange={setSearch} isClearable onClear={() => setSearch("")} />
         {FILTERS.map(([key, label, n]) => (
           <Button key={key} size="sm" variant={filter === key ? "solid" : "flat"} onPress={() => setFilter(key)}>
             {label} ({n(mine)})

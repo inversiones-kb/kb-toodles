@@ -24,7 +24,7 @@ export type Line = {
   extras: string[];
   /** Days worked in another shift than their usual, with what each one paid (their own salary for that shift, or its base, over 30). */
   partials?: { date: string; shift: string; value: number }[];
-  events: { id?: string; date: string; time?: string; type: string; amount: number; note: string }[];
+  events: { id?: string; date: string; time?: string; type: string; amount: number; note: string; reviewed_at?: string }[];
   /** What happened each day of the quincena, for the notebook view: P worked, S worked another shift, A absent, J absent with justification, R rest, W worked its rest day. Missing = nobody marked it. */
   marks?: Record<string, string>;
   /** First and last day they count in this quincena (hired / let go), so days outside are not shown as unmarked. */
@@ -45,7 +45,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
     db.collection("payroll_events").where("date", ">=", from).where("date", "<=", to).get(),
   ]);
   const days = marks.docs.map((d) => d.data() as Attendance).filter((d) => d.branch === branch);
-  const evs = events.docs.map((d) => ({ id: d.id, ...d.data() }) as { id: string; employee_id: string; branch: string; date: string; time?: string; type: string; amount: number; note: string }).filter((x) => x.branch === branch);
+  const evs = events.docs.map((d) => ({ id: d.id, ...d.data() }) as { id: string; employee_id: string; branch: string; date: string; time?: string; type: string; amount: number; note: string; reviewed_at?: string }).filter((x) => x.branch === branch);
   const lines: Line[] = [];
   const noSalary: string[] = [];
 
@@ -92,7 +92,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       ),
       start: hired,
       end: ended ?? null,
-      events: mineEvents.map((x) => ({ id: x.id, date: x.date, time: x.time, type: x.type, amount: x.amount || 0, note: x.note })).sort((a, b) => a.date.localeCompare(b.date)),
+      events: mineEvents.map((x) => ({ id: x.id, date: x.date, time: x.time, type: x.type, amount: x.amount || 0, note: x.note, reviewed_at: x.reviewed_at })).sort((a, b) => a.date.localeCompare(b.date)),
     });
   }
   lines.sort((a, b) => a.name.localeCompare(b.name));

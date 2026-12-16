@@ -9,7 +9,7 @@ export const LATE_REPEATS = 3;
 export const LATE_WINDOW_DAYS = 15;
 
 export type AlertDay = { employee_id: string; name: string; branch: string; date: string; status: string; justified?: boolean; late_min?: number; cash_diff?: number; cash_reviewed?: boolean };
-export type AlertEvent = { employee_id: string; name: string; branch: string; date: string; type: string; note?: string };
+export type AlertEvent = { employee_id: string; name: string; branch: string; date: string; type: string; note?: string; reviewed_at?: string };
 
 const daysAgo = (today: string, n: number) => new Date(Date.parse(today + "T00:00:00Z") - n * 864e5).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -65,6 +65,18 @@ export function payrollAlerts(days: AlertDay[], events: AlertEvent[], today: str
         title: `${title}: ${plural(repeaters.length, "empleado llega tarde seguido", "empleados llegan tarde seguido")}`,
         detail: repeaters.map((r) => `${first(r.name)}: ${r.n} veces en ${LATE_WINDOW_DAYS} días`).join(" · "),
         href: href(repeaters[0].last),
+      });
+
+    // The store administrator's bonus suggestions the app admin has not decided yet (a quincena is ~15 days, so the whole window counts).
+    const bonuses = events.filter((e) => e.branch === b && e.type === "BONUS_SUGGESTION" && !e.reviewed_at && e.date <= today);
+    if (bonuses.length)
+      items.push({
+        id: `bonus:${b}`,
+        area: "nomina",
+        tone: "default",
+        title: `${title}: ${plural(bonuses.length, "sugerencia de bono sin revisar", "sugerencias de bono sin revisar")}`,
+        detail: bonuses.map((e) => `${first(e.name)}${e.note ? `: ${e.note}` : ""}`).join(" · "),
+        href: `/${b}/dashboard/nomina/quincena`,
       });
 
     const incidents = events.filter((e) => e.branch === b && e.type === "INCIDENT" && e.date >= recent);

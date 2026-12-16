@@ -31,7 +31,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const KIND_COLOR: Record<NoteKind, "warning" | "success" | "danger" | "primary"> = { JUSTIFICATION_SUGGESTION: "warning", BONUS_SUGGESTION: "success", INCIDENT: "danger", PRAISE: "primary" };
 /** The store administrator's notes of a person, and the most important kind among them (to color the mark in the sheet). */
 const notesOf = (l: Line) => {
-  const kinds = l.events.map((e) => e.type).filter(isNoteKind);
+  const kinds = l.events.filter((e) => !e.reviewed_at).map((e) => e.type).filter(isNoteKind); // reviewed ones no longer call for attention
   return { n: kinds.length, top: NOTE_ORDER.find((k) => kinds.includes(k)) };
 };
 const SHIFT_ORDER: Shift[] = ["MORNING", "AFTERNOON", "FULL"];
@@ -85,6 +85,8 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
   const [adding, setAdding] = useState<"BONUS" | "DEDUCTION" | null>(null);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [fromSuggestion, setFromSuggestion] = useState<string | null>(null); // the suggestion a bonus comes from: reviewed once given
+  const [showReviewed, setShowReviewed] = useState(false);
   const [saving, setSaving] = useState(false);
   // Only days that already happened can be "sin marcar"; the rest of the quincena is still to come.
   const late = l.unmarked.filter((d) => d <= caracasDay(new Date()));
@@ -114,11 +116,19 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
     setSaving(false);
     if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo anotar");
     toast.success(adding === "BONUS" ? "Bono anotado" : "Descuento anotado");
+    if (fromSuggestion) await authFetch("/api/payroll/events", { method: "PATCH", body: JSON.stringify({ id: fromSuggestion, reviewed: true }) }).catch(() => {});
+    setFromSuggestion(null);
     setAdding(null);
     setAmount("");
     setNote("");
     onChanged();
   };
+  const review = async (id: string, reviewed: boolean) => {
+    const res = await authFetch("/api/payroll/events", { method: "PATCH", body: JSON.stringify({ id, reviewed }) });
+    if (!res.ok) return toast.error("No se pudo marcar");
+    onChanged();
+  };
+  const reviewedCount = l.events.filter((e) => isNoteKind(e.type) && e.reviewed_at).length;
   const remove = async (id: string) => {
     if (!confirm("¿Quitar esta anotación?")) return;
     const res = await authFetch("/api/payroll/events?id=" + id, { method: "DELETE" });
@@ -178,7 +188,7 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
 
           {/* What the store administrator noted, by kind and in order of importance, to decide the pay; then the money already entered. */}
           {NOTE_ORDER.map((k) => {
-            const list = l.events.filter((e) => e.type === k);
+            const list = l.events.filter((e) => e.type === k && (showReviewed || !e.reviewed_at));
             if (!list.length) return null;
             const { title } = NOTE_KINDS[k];
             return (
@@ -190,12 +200,13 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
                   {title}
                 </p>
                 {list.map((e, i) => (
-                  <div key={i} className="flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm">
+                  <div key={i} className={"flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm " + (e.reviewed_at ? "opacity-60" : "")}>
                     <div className="min-w-0 flex-1">
                       <p>{e.note}</p>
                       <p className="text-xs text-soft-light">
                         {short(e.date)}
                         {e.time && ` · ${e.time}`}
+                        {e.reviewed_at && " · revisada"}
                       </p>
                     </div>
                     {k === "BONUS_SUGGESTION" && !closed && (
@@ -205,6 +216,7 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
                         onClick={() => {
                           setAdding("BONUS");
                           setNote(e.note);
+                          setFromSuggestion(e.id ?? null);
                         }}
                       >
                         dar bono
@@ -216,6 +228,11 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
                       </Link>
                     )}
                     {!closed && e.id && (
+                      <button type="button" className="text-xs text-soft-light underline" onClick={() => review(e.id!, !e.reviewed_at)}>
+                        {e.reviewed_at ? "deshacer" : "revisada"}
+                      </button>
+                    )}
+                    {!closed && e.id && (
                       <button type="button" className="text-xs text-soft-light underline" onClick={() => remove(e.id!)}>
                         quitar
                       </button>
@@ -225,6 +242,11 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
               </div>
             );
           })}
+          {reviewedCount > 0 && (
+            <button type="button" className="self-start text-xs text-soft-light underline" onClick={() => setShowReviewed((v) => !v)}>
+              {showReviewed ? "Ocultar las revisadas" : `Ver revisadas (${reviewedCount})`}
+            </button>
+          )}
           {l.events.some((e) => e.type === "BONUS" || e.type === "DEDUCTION") && (
             <div className="flex flex-col gap-1">
               <p className="text-xs font-medium uppercase tracking-wide text-soft-light">Bonos y descuentos aplicados</p>
@@ -252,10 +274,10 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
 
           {!closed && !adding && (
             <div className="flex gap-2">
-              <Button color="success" variant="flat" onPress={() => setAdding("BONUS")}>
+              <Button color="success" variant="flat" onPress={() => { setFromSuggestion(null); setAdding("BONUS"); }}>
                 + Bono
               </Button>
-              <Button color="danger" variant="flat" onPress={() => setAdding("DEDUCTION")}>
+              <Button color="danger" variant="flat" onPress={() => { setFromSuggestion(null); setAdding("DEDUCTION"); }}>
                 − Descuento
               </Button>
             </div>
@@ -278,7 +300,7 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
                 <Button color="primary" isLoading={saving} isDisabled={!Number(amount) || !note.trim()} onPress={add}>
                   Anotar
                 </Button>
-                <Button variant="light" onPress={() => setAdding(null)}>
+                <Button variant="light" onPress={() => { setFromSuggestion(null); setAdding(null); }}>
                   Cancelar
                 </Button>
               </div>
