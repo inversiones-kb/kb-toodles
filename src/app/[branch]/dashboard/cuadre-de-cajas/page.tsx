@@ -46,6 +46,14 @@ import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
 import ShiftVideoModal from "@/components/registerBalances/ShiftVideoModal";
 import { shiftHasCamera } from "@/utils/clips";
 
+// "1:50 p. m. a 8:10 p. m." in the store's clock; an open shift has no end yet
+const caracasTime = (v: unknown) =>
+  new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).format(
+    (v as { toDate?: () => Date })?.toDate?.() ?? new Date(v as string),
+  );
+const shiftHours = (b: RegisterBalance) =>
+  !b.open_at ? "--" : `${caracasTime(b.open_at)} a ${b.closed_at && b.status !== "OPEN" ? caracasTime(b.closed_at) : "abierto"}`;
+
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const [videoFor, setVideoFor] = useState<string | null>(null);
@@ -92,6 +100,7 @@ export default function RegisterBalancesPage() {
     { key: "total_expenses", label: "Gastos" },
     { key: "sales", label: "Venta" },
     { key: "created_at", label: "Fecha de creación" },
+    { key: "hours", label: "Horario" },
     { key: "diff", label: "Diferencia" },
     { key: "status", label: "Estado" },
 
@@ -124,6 +133,8 @@ export default function RegisterBalancesPage() {
         return `${item.user_snapshot.name.split(" ")[0]} ${item.user_snapshot.last_name.split(" ")[0]}`;
       case "created_at":
         return dateToString(item.created_at, "DD/MM/YYYY");
+      case "hours":
+        return <span className="whitespace-nowrap">{shiftHours(item)}</span>;
       case "status":
         const status = item.status;
         return (
