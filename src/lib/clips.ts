@@ -131,3 +131,16 @@ export async function requestShiftClip(balanceId: string, force: boolean): Promi
   );
   return { ok: true, branch: b.branch };
 }
+
+/** Shifts of a branch that have a saved video right now (the bucket deletes clips after 3 days, so older "done" docs do not count). */
+export async function shiftsWithClip(branch: BusinessBranch): Promise<string[]> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const snap = await adminDb.collection("clips").where("branch", "==", branch).where("status", "==", "done").get();
+  const since = Date.now() - 2.9 * 24 * 3600e3;
+  const ids = new Set<string>();
+  for (const d of snap.docs) {
+    const c = d.data();
+    if (c.done_at && toDate(c.done_at).getTime() >= since) for (const id of (c.balance_ids ?? []) as string[]) ids.add(id);
+  }
+  return [...ids];
+}

@@ -10,7 +10,8 @@ import {
   IconVideo,
 } from "@tabler/icons-react";
 import { getLocalTimeZone, today } from "@internationalized/date";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { authFetch } from "@/lib/auth-fetch";
 import { DynamicTable } from "@/components/ui/table/DynamicTable";
 import { dateToString } from "@/utils/dateUtils";
 import { defaultCellValue } from "@/utils/table.utils";
@@ -59,6 +60,19 @@ const shiftHours = (b: RegisterBalance) =>
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const [videoFor, setVideoFor] = useState<string | null>(null);
+  // shifts that already have a saved video (a small mark on their video button)
+  const [withVideo, setWithVideo] = useState<Set<string>>(new Set());
+  const loadWithVideo = useCallback(async () => {
+    try {
+      const j = await (await authFetch(`/api/clips?branch=${branch}`)).json();
+      if (j.success) setWithVideo(new Set<string>(j.ids));
+    } catch {
+      /* the mark is a hint: without it the button still works */
+    }
+  }, [branch]);
+  useEffect(() => {
+    loadWithVideo();
+  }, [loadWithVideo]);
   // adjustment periods (catch-up shifts closed as they were) stay out of sight unless asked for
   const [showAdjustments, setShowAdjustments] = useState(false);
 
@@ -231,8 +245,17 @@ export default function RegisterBalancesPage() {
               {item.status === "PENDING" ? <IconEyeCheck /> : <IconEdit />}
             </Button>
             {shiftHasCamera(item) ? (
-              <Button isIconOnly size="sm" variant="flat" aria-label="Video del cierre" onPress={() => setVideoFor(item.id)}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="flat"
+                className="relative overflow-visible"
+                aria-label={withVideo.has(item.id) ? "Video del cierre (guardado)" : "Video del cierre"}
+                title={withVideo.has(item.id) ? "Video guardado" : "Sin video guardado"}
+                onPress={() => setVideoFor(item.id)}
+              >
                 <IconVideo />
+                {withVideo.has(item.id) ? <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-success ring-2 ring-background" /> : null}
               </Button>
             ) : null}
             <Button
@@ -302,7 +325,12 @@ export default function RegisterBalancesPage() {
           />
         </div>
       </section>
-      {videoFor ? <ShiftVideoModal balanceId={videoFor} isOpen onOpenChange={(open) => !open && setVideoFor(null)} /> : null}
+      {videoFor ? <ShiftVideoModal balanceId={videoFor} isOpen onOpenChange={(open) => {
+          if (!open) {
+            setVideoFor(null);
+            loadWithVideo();
+          }
+        }} /> : null}
     </main>
   );
 }
