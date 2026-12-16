@@ -29,6 +29,7 @@ type Config struct {
 	DVRPassword string `json:"dvr_password"` //
 	FFmpeg      string `json:"ffmpeg"`       // optional full path; default "ffmpeg"
 	MaxJobs     int    `json:"max_jobs"`     // optional: cut only this many per run (for tests); 0 = all
+	Parallel    int    `json:"parallel"`     // optional: clips cut at the same time (the DVR limits playback sessions); default 2
 }
 
 type Job struct {
@@ -78,7 +79,10 @@ func main() {
 	log.Printf("%d clip(s) to cut", len(jobs))
 
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 2) // two at once: the DVR hands video over in real time
+	if cfg.Parallel < 1 {
+		cfg.Parallel = 2
+	}
+	sem := make(chan struct{}, cfg.Parallel) // the DVR hands video over in real time and limits playback sessions
 	for _, j := range jobs {
 		wg.Add(1)
 		sem <- struct{}{}
