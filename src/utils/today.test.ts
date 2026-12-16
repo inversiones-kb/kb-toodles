@@ -80,3 +80,23 @@ test("what to order shows per store with the out-of-stock count, and goes stale"
   const old = new Date(now - 40 * 36e5).toISOString();
   assert.deepEqual(todayItems([], [], "la-fria", now, { "la-fria": { at: old, total: 3, out: 1 } }), []);
 });
+
+test("punto of a register with several shifts is judged for the whole day", async () => {
+  const { computeBankDiffs } = await import("./reconciliation.utils");
+  const mk = (id: string, open: string, pos: number, sys: number) =>
+    ({ id, branch: "la-fria", checkout_number: 1, status: "CHECKED", open_at: new Date(open), money: { bs: { pos, pos_system: sys, mobile: 0, mobile_system: 0 } } }) as never;
+  const am = mk("a", "2026-12-14T11:24:00Z", 0, 73168);
+  const pm = mk("b", "2026-12-14T18:38:00Z", 107848.01, 34680.01);
+  assert.deepEqual(computeBankDiffs(am, [am, pm]), []);
+  assert.deepEqual(computeBankDiffs(pm, [am, pm]), []);
+  assert.equal(computeBankDiffs(am).length, 1); // alone it still shows
+});
+
+test("a punto shortage and a pago movil surplus that cancel are flagged as a possible cross", async () => {
+  const { bankCrosses } = await import("./today");
+  const s = (id: string, bank: { label: "Punto" | "Pago móvil"; diff: number }[]) => ({ id, branch: "la-fria", checkout_number: 1, cashier: "A B", bank }) as never;
+  const crosses = bankCrosses([s("a", [{ label: "Punto", diff: -54740.01 }]), s("b", [{ label: "Pago móvil", diff: 55080.01 }]), s("c", [{ label: "Pago móvil", diff: 900 }])]);
+  assert.equal(crosses.length, 1);
+  assert.equal(Math.round(crosses[0].gap), 340);
+  assert.equal(bankCrosses([s("a", [{ label: "Punto", diff: -50000 }]), s("b", [{ label: "Pago móvil", diff: 30000 }])]).length, 0);
+});

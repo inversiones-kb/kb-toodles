@@ -1,5 +1,6 @@
 "use client";
 
+import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { Card, ProposalState } from "@/utils/assistant";
 import PriceProposal from "@/components/assistant/PriceProposal";
@@ -7,7 +8,7 @@ import PricesProposal from "@/components/assistant/PricesProposal";
 import Proposal from "@/components/assistant/Proposal";
 import { METHODS_OF } from "@/utils/cash-methods";
 import { cleanName } from "@/utils/orders.utils";
-import { type DayShiftSummary, signedBs, signedCop } from "@/utils/today";
+import { bankCrosses, crossText, type DayShiftSummary, signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 import { Chip } from "@heroui/react";
 import { IconCheck, IconChevronDown, IconChevronRight } from "@tabler/icons-react";
@@ -504,6 +505,11 @@ function CashRegisters({ day, shifts }: { day: string; shifts: DayShiftSummary[]
                   <span className="block text-xs text-soft-light">
                     Caja {s.checkout_number}, {s.opened ?? "--"} a {s.closed ?? "sin cerrar"}
                   </span>
+                  {s.punto_day && (
+                    <span className="mt-1 block">
+                      <PuntoDayChip day={s.punto_day} compact />
+                    </span>
+                  )}
                 </span>
                 <span className="flex shrink-0 flex-col gap-1">
                   {s.status !== "CHECKED" ? (
@@ -519,20 +525,27 @@ function CashRegisters({ day, shifts }: { day: string; shifts: DayShiftSummary[]
                 </span>
               </Link>
             ))}
-            {good.length > 0 && (
-              <p className="flex gap-2 border-t border-light/[0.06] py-2.5 text-xs text-soft-light">
-                <IconCheck size={16} className="shrink-0 text-success" />
-                <span>
-                  {good.map((s, i) => (
-                    <span key={s.id}>
-                      {i > 0 && ", "}
-                      <Link href={href(s)}>
-                        {s.short ?? s.cashier} (caja {s.checkout_number})
-                      </Link>
-                    </span>
-                  ))}
-                </span>
+            {bankCrosses(mine).map((x) => (
+              <p key={x.punto.id} className="border-t border-light/[0.06] py-2.5 text-xs text-warning">
+                {crossText(x)}
               </p>
+            ))}
+            {good.length > 0 && (
+              <details className="group border-t border-light/[0.06] py-2.5 text-xs text-soft-light">
+                <summary className="flex cursor-pointer list-none items-center gap-2">
+                  <IconCheck size={16} className="shrink-0 text-success" />
+                  {good.length === 1 ? "1 turno cuadra" : `${good.length} turnos cuadran`}
+                  <IconChevronDown size={14} className="transition-transform group-open:rotate-180" />
+                </summary>
+                {good.map((s) => (
+                  <Link key={s.id} href={href(s)} className="flex justify-between gap-3 pl-6 pt-2">
+                    <span>{s.short ?? s.cashier}</span>
+                    <span>
+                      Caja {s.checkout_number}, {s.opened ?? "--"} a {s.closed ?? "sin cerrar"}
+                    </span>
+                  </Link>
+                ))}
+              </details>
             )}
           </div>
         );

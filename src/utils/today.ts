@@ -35,6 +35,8 @@ export type DayShiftSummary = {
   bs_cop: number;
   /** Card terminal / mobile payment mismatches (Bs). */
   bank: BankDiff[];
+  /** The register had several shifts that day: the punto batch is for all of them (utils/reconciliation.utils dayPunto). */
+  punto_day?: { shifts: number; own: number; adn: number; diff: number } | null;
   branch: BusinessBranch;
   checkout_number: number;
   status: string;
@@ -61,6 +63,33 @@ const RESTOCK_FRESH_HOURS = 36;
 
 export const signedCop = (n: number) => `${n < 0 ? "-" : "+"}$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
 export const signedBs = (n: number) => `${n < 0 ? "-" : "+"}Bs ${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(Math.abs(n))}`;
+export type BankCross = { punto: DayShiftSummary; movil: DayShiftSummary; a: number; b: number; gap: number };
+const bankDiff = (s: DayShiftSummary, label: string) => s.bank.find((x) => x.label === label)?.diff ?? 0;
+
+/**
+ * A punto mismatch and a pago móvil mismatch of one store that cancel each other (opposite signs, within
+ * 2%): most likely one payment rung under the wrong method, maybe on another register. Only a possibility.
+ */
+export function bankCrosses(shifts: DayShiftSummary[]): BankCross[] {
+  const used = new Set<string>();
+  return shifts.flatMap((p) => {
+    const a = bankDiff(p, "Punto");
+    if (!a) return [];
+    const m = shifts.find((s) => {
+      const b = bankDiff(s, "Pago móvil");
+      return !used.has(s.id) && s.branch === p.branch && b * a < 0 && Math.abs(a + b) <= 0.02 * Math.max(Math.abs(a), Math.abs(b));
+    });
+    if (!m) return [];
+    used.add(m.id);
+    const b = bankDiff(m, "Pago móvil");
+    return [{ punto: p, movil: m, a, b, gap: a + b }];
+  });
+}
+
+const who = (s: DayShiftSummary) => `caja ${s.checkout_number}, ${s.short ?? s.cashier.split(" ")[0]}`;
+export const crossText = (c: BankCross) =>
+  `Posible cruce: punto ${signedBs(c.a)} (${who(c.punto)}) y pago móvil ${signedBs(c.b)} (${who(c.movil)}) casi se anulan; diferencia Bs ${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(Math.abs(c.gap))}. Puede ser un pago cobrado con el método equivocado.`;
+
 const daysSince = (iso: string | null | undefined, now: number) => (iso ? Math.floor((now - Date.parse(iso)) / 864e5) : 0);
 const label = (o: OrderSummaryForToday) => (o.ref ? `#${o.ref}` : o.supplier || "sin proveedor");
 const names = (orders: OrderSummaryForToday[]) => orders.slice(0, 3).map(label).join(", ") + (orders.length > 3 ? "…" : "");
@@ -92,6 +121,7 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
             ];
             return `Caja ${s.checkout_number} (${s.short ?? s.cashier.split(" ")[0]}): ${what.join(", ")}`;
           })
+          .concat(bankCrosses(off).map(crossText))
           .join(" · "),
         href,
         shifts: off,

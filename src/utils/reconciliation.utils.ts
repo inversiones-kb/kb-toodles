@@ -30,24 +30,64 @@ export function computeRegisterBalanceDiff(balance: RegisterBalance) {
 }
 
 /** Nothing to correct: cash within the grace interval, and punto and pago móvil match ADN. */
-export const isCleanShift = (balance: RegisterBalance) =>
-  computeRegisterBalanceDiff(balance).isBalanced && !computeBankDiffs(balance).length;
+export const isCleanShift = (balance: RegisterBalance, sameDay: RegisterBalance[] = []) =>
+  computeRegisterBalanceDiff(balance).isBalanced && !computeBankDiffs(balance, sameDay).length;
 
 export type BankDiff = { label: "Punto" | "Pago móvil"; own: number; adn: number; diff: number };
+
+const dateOf = (v: unknown): Date =>
+  (v as { toDate?: () => Date })?.toDate?.() ?? new Date(v as string);
+const dayOf = (v: unknown) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(dateOf(v));
+
+/**
+ * The card terminal closes ONE batch (lote) per register per day, and the last cashier registers all of
+ * it, while ADN splits the sales by shift. So with several shifts the punto only matches for the whole
+ * register-day: this returns that day's sums and whether `balance` is the last shift (the one that
+ * carries the difference). null when the register had a single shift that day.
+ */
+export function dayPunto(balance: RegisterBalance, sameDay: RegisterBalance[]) {
+  if (sameDay.length < 2) return null;
+  const day = dayOf(balance.open_at);
+  const shifts = sameDay
+    .filter(
+      (b) =>
+        !b.is_deleted &&
+        b.status === "CHECKED" &&
+        b.branch === balance.branch &&
+        b.checkout_number === balance.checkout_number &&
+        dayOf(b.open_at) === day,
+    )
+    .sort((a, b) => dateOf(a.open_at).getTime() - dateOf(b.open_at).getTime());
+  if (shifts.length < 2) return null;
+  const sum = (f: (b: RegisterBalance) => unknown) => shifts.reduce((t, b) => t + Number(f(b) ?? 0), 0);
+  const own = sum((b) => b.money.bs.pos);
+  const adn = sum((b) => b.money.bs.pos_system);
+  if (!own && !adn) return null; // no punto that day: nothing to explain
+  return { shifts: shifts.length, own, adn, diff: own - adn, isLast: shifts[shifts.length - 1].id === balance.id };
+}
 
 /**
  * Card terminal and mobile payments (Bs) against ADN. They come from a machine, so they must match
  * exactly: only a few cents of conversion rounding are forgiven. Only the mismatches are returned.
+ * Pass `sameDay` (the register's other shifts) so the punto is judged for the whole day, see dayPunto.
  */
-export function computeBankDiffs(balance: RegisterBalance): BankDiff[] {
+export function computeBankDiffs(balance: RegisterBalance, sameDay: RegisterBalance[] = []): BankDiff[] {
   const bs = balance.money.bs;
+  const day = dayPunto(balance, sameDay);
   return (
     [
       ["Punto", bs.pos, bs.pos_system],
       ["Pago móvil", bs.mobile, bs.mobile_system],
     ] as const
   ).flatMap(([label, own, adn]) => {
-    const diff = Number(own ?? 0) - Number(adn ?? 0);
-    return Math.abs(diff) > 0.05 ? [{ label, own: Number(own ?? 0), adn: Number(adn ?? 0), diff }] : [];
+    let o = Number(own ?? 0);
+    let a = Number(adn ?? 0);
+    if (label === "Punto" && day) {
+      if (!day.isLast) return [];
+      [o, a] = [day.own, day.adn];
+    }
+    const diff = o - a;
+    return Math.abs(diff) > 0.05 ? [{ label, own: o, adn: a, diff }] : [];
   });
 }

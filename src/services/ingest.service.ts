@@ -46,7 +46,19 @@ export async function applyIngest(
       ? { "money.bs.cash_cop_rate": rate }
       : {};
 
-  const before = doc.data() as RegisterBalance;
+  const before = { ...(doc.data() as RegisterBalance), id: docId };
+  // The punto batch is per register and day: judge it with the register's other shifts of that day.
+  const openAt = (before.open_at as unknown as { toDate: () => Date }).toDate();
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(openAt);
+  const sameDay = before.first_check
+    ? []
+    : (
+        await adminDb
+          .collection("register_balances")
+          .where("open_at", ">=", new Date(`${day}T00:00:00-04:00`))
+          .where("open_at", "<=", new Date(`${day}T23:59:59.999-04:00`))
+          .get()
+      ).docs.map((d) => ({ ...(d.data() as RegisterBalance), id: d.id })).filter((b) => b.branch === before.branch); // branch in memory: no composite index
   const firstCheck = before.first_check
     ? {}
     : {
@@ -58,7 +70,7 @@ export async function applyIngest(
               cop: { ...before.money.cop, system: money.cop.system },
               bs: { ...before.money.bs, ...money.bs, cash_cop_rate: before.money.bs.cash_cop_rate || rate },
             },
-          }),
+          }, sameDay.map((b) => (b.id === docId ? { ...b, status: "CHECKED" as const, money: { ...b.money, bs: { ...b.money.bs, pos_system: money.bs.pos_system } } } : b))),
           at: new Date(),
         },
       };

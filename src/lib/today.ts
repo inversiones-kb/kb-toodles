@@ -3,7 +3,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { computeBankDiffs, computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
+import { computeBankDiffs, computeRegisterBalanceDiff, dayPunto } from "@/utils/reconciliation.utils";
 import { type DayShiftSummary, type OrderSummaryForToday, type RestockNotice, todayItems } from "@/utils/today";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 
@@ -32,8 +32,9 @@ export async function readShifts(from: string, to: string): Promise<DayShiftSumm
         .where("created_at", "<=", end)
         .where("is_deleted", "==", false)
         .get();
+      const all = snap.docs.map((d) => ({ ...(d.data() as RegisterBalance), id: d.id }));
       return snap.docs.flatMap((d): DayShiftSummary[] => {
-        const balance = d.data() as RegisterBalance & { is_adjustment?: boolean };
+        const balance = { ...(d.data() as RegisterBalance & { is_adjustment?: boolean }), id: d.id };
         if (balance.is_adjustment) return []; // catch-up periods closed as-is don't alert
         const result = balance.status === "CHECKED" ? computeRegisterBalanceDiff(balance) : null;
         const { name, last_name } = balance.user_snapshot ?? {};
@@ -50,7 +51,8 @@ export async function readShifts(from: string, to: string): Promise<DayShiftSumm
           system: result ? result.totalCop - result.diff : null,
           // A shift still open has no money yet.
           bs_cop: (balance.money?.bs?.cash_system ?? 0) * (balance.money?.bs?.cash_cop_rate ?? 0),
-          bank: result ? computeBankDiffs(balance) : [],
+          bank: result ? computeBankDiffs(balance, all) : [],
+          punto_day: result ? dayPunto(balance, all) : null,
           diff: result?.diff ?? null,
           balanced: result?.isBalanced ?? null,
         }];

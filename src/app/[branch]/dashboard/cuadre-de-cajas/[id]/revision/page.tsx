@@ -32,6 +32,9 @@ import { useDoc } from "@/hooks/useDoc";
 import EmptyState from "@/components/general/EmptyState";
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
 import { where } from "firebase/firestore";
+import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
+import { dayPunto } from "@/utils/reconciliation.utils";
+import { caracasDay } from "@/utils/checkout.utils";
 import { Expense } from "@/validations/expense.validations";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { dateToString } from "@/utils/dateUtils";
@@ -64,6 +67,24 @@ export default function CheckRegisterBalancePage() {
     error,
     refetch: refetchShift,
   } = useDoc<RegisterBalance>("register_balances", id?.toString());
+
+  // The register's other shifts of the same day: the terminal's batch is per register and day.
+  const openDay = data?.open_at
+    ? caracasDay(
+        (data.open_at as unknown as { toDate?: () => Date }).toDate?.() ?? new Date(data.open_at),
+      )
+    : "";
+  const { data: dayShifts } = useCollectionQuery<RegisterBalance>(
+    "register_balances",
+    [
+      where("open_at", ">=", new Date(`${openDay}T00:00:00-04:00`)),
+      where("open_at", "<=", new Date(`${openDay}T23:59:59.999-04:00`)),
+    ],
+    [openDay],
+    (d) => ({ ...d.data(), id: d.id }) as RegisterBalance,
+    Boolean(openDay),
+  );
+  const puntoDay = data ? dayPunto(data, dayShifts) : null;
 
   const {
     data: expenses,
@@ -537,7 +558,7 @@ export default function CheckRegisterBalancePage() {
                         />
                       </div>
 
-                      {/* <p className="text-sm text-soft-light">Lotes:</p> */}
+                      {puntoDay ? <PuntoDayChip day={puntoDay} /> : null}
 
                       <div className="flex flex-col gap-1">
                         {posBatches.length

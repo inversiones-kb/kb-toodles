@@ -22,7 +22,7 @@ import { buildInventory, categoryName, type InventoryProduct } from "@/utils/inv
 import { linkedTo, withTwins } from "@/utils/link-index";
 import { belowMinimum, weeklyPace } from "@/utils/stock-minimums";
 import { groupName, suggest, suggestGroups } from "@/utils/suggestions";
-import { signedBs, signedCop } from "@/utils/today";
+import { bankCrosses, crossText, signedBs, signedCop } from "@/utils/today";
 import { ORDER_STATUS_MAP, type OrderStatus } from "@/validations/purchase-order.validations";
 
 // What the assistant can look up. Nothing here writes (draft orders and price changes are only proposed, see assistant-orders.ts and assistant-prices.ts). Each tool returns a short
@@ -205,6 +205,7 @@ export function assistantTools(cards: Card[], arming = false) {
                 descuadrados: checked.filter(off).length,
                 mayor_faltante_efectivo: worst(cash.find((s) => (s.diff ?? 0) < 0)),
                 mayor_sobrante_efectivo: worst(cash.findLast((s) => (s.diff ?? 0) > 0)),
+                posibles_cruces: bankCrosses(mine).map(crossText),
                 punto_y_pago_movil: checked.flatMap((s) => s.bank.map((x) => `${s.short}, caja ${s.checkout_number}: ${x.label} ${signedBs(x.diff)}`)),
               };
             }),
@@ -218,6 +219,9 @@ export function assistantTools(cards: Card[], arming = false) {
                 s.status !== "CHECKED"
                   ? s.closed ? "cerrada, sin revisar todavía" : "abierta"
                   : off(s) ? "descuadrada" : "cuadra",
+              nota_punto: s.punto_day
+                ? `El lote del punto es de la caja en el día completo (${s.punto_day.shifts} turnos): el descuadre del punto es de la caja y todos sus cajeros del día, no solo de quien lo registró. Día: cajeros ${signedBs(s.punto_day.own).replace(/^[+-]/, "")}, sistema ${signedBs(s.punto_day.adn).replace(/^[+-]/, "")}, diferencia ${signedBs(s.punto_day.diff)}.`
+                : undefined,
               diferencias: [
                 ...(s.balanced === false ? [`efectivo ${signedCop(s.diff ?? 0)}`] : []),
                 ...s.bank.map((x) => `${x.label} ${signedBs(x.diff)}`),

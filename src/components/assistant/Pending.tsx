@@ -5,6 +5,7 @@ import { Button } from "@heroui/react";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import clsx from "clsx";
 import Link from "next/link";
+import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
 import { useState } from "react";
 
 // What needs attention, as Toodles' opening message: built by the app (/api/today), no model involved.
@@ -88,6 +89,11 @@ function CashCard({ item }: { item: TodayItem }) {
                 {s.bank.map((x) => (
                   <Mismatch key={x.label} label={x.label} diff={signedBs(x.diff)} detail={`registrado ${bs(x.own)} · sistema ${bs(x.adn)}`} />
                 ))}
+                {s.punto_day && (
+                  <span className="mt-1 block">
+                    <PuntoDayChip day={s.punto_day} compact />
+                  </span>
+                )}
               </span>
               <IconChevronRight size={18} className="shrink-0 text-soft-light" />
             </Link>

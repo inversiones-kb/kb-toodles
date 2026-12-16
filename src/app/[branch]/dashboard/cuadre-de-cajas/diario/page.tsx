@@ -159,6 +159,7 @@ function DaylyRegisterBalancesPage() {
                   <RegisterBalanceCard
                     key={item.id}
                     data={item}
+                    dayShifts={data}
                     refetch={refetch}
                   />
                 );

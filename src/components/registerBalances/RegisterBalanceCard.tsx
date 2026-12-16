@@ -1,4 +1,6 @@
 import { useCollectionQuery } from "@/hooks/useCollectionQuery";
+import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
+import { dayPunto } from "@/utils/reconciliation.utils";
 import { updateRegisterBalance } from "@/services/register-balance.service";
 import { transformExpense } from "@/utils/normalizers/normalizeExpenses";
 import { transformMobilePayment } from "@/utils/normalizers/normalizeMobilePayments";
@@ -33,9 +35,12 @@ import {
 interface Props {
   data: RegisterBalance;
   refetch?: () => void;
+  /** The day's shifts (any register): the punto batch is per register and day. */
+  dayShifts?: RegisterBalance[];
 }
 
-const RegisterBalanceCard = ({ data, refetch }: Props) => {
+const RegisterBalanceCard = ({ data, refetch, dayShifts = [] }: Props) => {
+  const puntoDay = dayPunto(data, dayShifts);
   const [isLoading, setIsLoading] = useState(false);
 
   const {
@@ -332,7 +337,7 @@ const RegisterBalanceCard = ({ data, refetch }: Props) => {
               />
             </div>
 
-            {/* <p className="text-sm text-soft-light">Lotes:</p> */}
+            {puntoDay ? <PuntoDayChip day={puntoDay} /> : null}
 
             <div className="flex flex-col gap-1">
               {posBatches.length
