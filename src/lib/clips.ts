@@ -21,10 +21,11 @@ const toDate = (v: unknown) => (v as { toDate?: () => Date })?.toDate?.() ?? new
 export type ClipJob = { id: string; channel: number; start: string; end: string; upload_url: string };
 
 /** Mismatched shifts of the last days that have a camera become `clips` docs (pending). Never re-opens a done one. */
-async function planClips(branch: BusinessBranch) {
+async function planClips(branch: BusinessBranch): Promise<Set<string>> {
+  const planned = new Set<string>();
   const db = adminDb!;
   const channels = CAMERA_CHANNEL[branch];
-  if (!Object.keys(channels).length) return;
+  if (!Object.keys(channels).length) return planned;
   const since = new Date(Date.now() - (SINCE_DAYS + 1) * 864e5);
   const snap = await db.collection("register_balances").where("branch", "==", branch).where("created_at", ">=", since).where("is_deleted", "==", false).get();
   const all = snap.docs.map((d) => ({ ...(d.data() as RegisterBalance), id: d.id }));
@@ -35,18 +36,21 @@ async function planClips(branch: BusinessBranch) {
     .map((b) => ({ id: b.id, checkout_number: b.checkout_number, closed_at: toDate(b.closed_at) }));
   for (const w of clipWindows(bad, channels)) {
     const ref = db.collection("clips").doc(clipId(branch, w));
+    planned.add(ref.id);
     const cur = (await ref.get()).data();
     if (cur?.status === "done") continue;
     await ref.set({ branch, channel: w.channel, start: w.start, end: w.end, balance_ids: w.balance_ids, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date() }, { merge: true });
   }
+  return planned;
 }
 
 /** Windows still to cut for this branch (planned from the shifts + asked by hand), each with its signed upload URL. */
 export async function pendingClips(branch: BusinessBranch): Promise<ClipJob[]> {
   if (!adminDb) throw new Error("Firestore no disponible");
-  await planClips(branch);
+  const planned = await planClips(branch);
   const snap = await adminDb.collection("clips").where("branch", "==", branch).where("status", "==", "pending").get();
-  const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
+  // an old automatic window (the rules changed since) is no longer wanted
+  const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES && (d.data().manual || planned.has(d.id)))).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
   return Promise.all(
     docs.map(async (d) => {
       const c = d.data();

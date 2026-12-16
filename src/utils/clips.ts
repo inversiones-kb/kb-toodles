@@ -7,14 +7,14 @@ export const CAMERA_CHANNEL: Record<BusinessBranch, Record<number, number>> = {
   colon: {},
 };
 
-// The count takes about an hour, and ends when the cashier closes the shift.
-export const CLIP_LEAD_MS = 60 * 60 * 1000;
+// The count takes about 25 minutes, and ends when the cashier closes the shift.
+export const CLIP_LEAD_MS = 25 * 60 * 1000;
 export const CLIP_TAIL_MS = 5 * 60 * 1000;
 
 export type ClipShift = { id: string; checkout_number: number; closed_at: Date };
 export type ClipWindow = { channel: number; start: Date; end: Date; balance_ids: string[] };
 
-/** One window per camera: each mismatched shift's last hour, with overlapping ones (two registers on the same camera) merged. */
+/** One window per camera: each mismatched shift's last 25 minutes, with overlapping ones (two registers on the same camera) merged. */
 export function clipWindows(shifts: ClipShift[], channels: Record<number, number>): ClipWindow[] {
   const out: ClipWindow[] = [];
   for (const channel of new Set(Object.values(channels))) {
