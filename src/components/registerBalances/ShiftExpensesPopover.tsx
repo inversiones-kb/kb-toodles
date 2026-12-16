@@ -31,10 +31,16 @@ export default function ShiftExpensesPopover({
   const label = "$" + moneyFormatter.format(total);
   // the expense's video opens here, outside the popover, so it stays when the popover closes
   const [videoFor, setVideoFor] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   if (!total) return <span>{label}</span>;
   return (
     <>
-      <Popover placement="bottom" showArrow>
+      <Popover
+        placement="bottom"
+        showArrow
+        isOpen={open}
+        onOpenChange={setOpen}
+      >
         <PopoverTrigger>
           <Button
             size="sm"
@@ -45,7 +51,14 @@ export default function ShiftExpensesPopover({
           </Button>
         </PopoverTrigger>
         <PopoverContent>
-          <Expenses shiftId={shiftId} total={label} onVideo={setVideoFor} />
+          <Expenses
+            shiftId={shiftId}
+            total={label}
+            onVideo={(id) => {
+              setOpen(false); // the list gives way to the video
+              setVideoFor(id);
+            }}
+          />
         </PopoverContent>
       </Popover>
       {videoFor ? (
