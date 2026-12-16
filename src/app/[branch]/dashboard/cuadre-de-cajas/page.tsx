@@ -20,7 +20,7 @@ import EmployeeTableToolbar, {
 import useRegisterBalances from "@/hooks/registerBalance/useRegisterBalances";
 import { RegisterBalance } from "@/validations/registerBalance.validations";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
-import { Button, PressEvent } from "@heroui/react";
+import { Button, PressEvent, Switch } from "@heroui/react";
 import Link from "next/link";
 import clsx from "clsx";
 import FloatingActionButton from "@/components/general/FloatingActionButton";
@@ -59,6 +59,8 @@ const shiftHours = (b: RegisterBalance) =>
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const [videoFor, setVideoFor] = useState<string | null>(null);
+  // adjustment periods (catch-up shifts closed as they were) stay out of sight unless asked for
+  const [showAdjustments, setShowAdjustments] = useState(false);
 
   const [filters, setFilters] = useState<RegisterBalanceFilters>({
     search: "",
@@ -275,11 +277,19 @@ export default function RegisterBalancesPage() {
       /> */}
       {/* CHART SECTION */}
       <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-4">
-        <CardTitle Icon={IconUserDollar} title="Cuadre de cajas" />
+        <CardTitle
+          Icon={IconUserDollar}
+          title="Cuadre de cajas"
+          endContent={
+            <Switch size="sm" isSelected={showAdjustments} onValueChange={setShowAdjustments}>
+              <span className="text-xs">Mostrar ajustes</span>
+            </Switch>
+          }
+        />
         <div className="w-full overflow-y-auto h-full flex justify-center">
           <DynamicTable<RegisterBalance>
             columns={tableColumns}
-            data={data}
+            data={showAdjustments ? data : data.filter((b) => !b.is_adjustment)}
             topContent={
               <RegisterBalanceToolbar
                 setFilters={setFilters}
