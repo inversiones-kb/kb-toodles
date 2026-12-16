@@ -84,17 +84,50 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
   return true;
 }
 
-export type ClipInfo = { status: "none" | "pending" | "done"; url?: string; start?: string; end?: string };
+export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string };
 
 /** What the shift's page shows: no clip, one on its way, or a short-lived link to watch it. */
 export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   if (!adminDb) throw new Error("Firestore no disponible");
-  const snap = await adminDb.collection("clips").where("balance_ids", "array-contains", balanceId).get();
+  const [snap, bal] = await Promise.all([
+    adminDb.collection("clips").where("balance_ids", "array-contains", balanceId).get(),
+    adminDb.collection("register_balances").doc(balanceId).get(),
+  ]);
+  const b = bal.data() as RegisterBalance | undefined;
+  // a closed shift of a register that has a camera can have its video asked for, matched or not
+  const can_request = !!b && !b.is_deleted && !!b.closed_at && b.status !== "OPEN" && !!CAMERA_CHANNEL[b.branch]?.[b.checkout_number];
   // the shortest done clip wins: a shift is covered by its own 30 min, not by an older merged one
   const length = (d: { data: () => FirebaseFirestore.DocumentData }) => toDate(d.data().end).getTime() - toDate(d.data().start).getTime();
   const doc = snap.docs.filter((d) => d.data().status === "done").sort((x, y) => length(x) - length(y))[0];
-  if (!doc) return { status: snap.empty ? "none" : "pending" };
+  if (!doc) return { status: snap.empty ? "none" : "pending", can_request };
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
-  return { status: "done", url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString() };
+  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString() };
+}
+
+/**
+ * The admin asks for the video of one shift (matched or not): its own 25 min + tail on its register's camera.
+ * `force` cuts it again even if it is already there ("recalcular"). The caller rings the clipper afterwards.
+ */
+export async function requestShiftClip(balanceId: string, force: boolean): Promise<{ ok: true; branch: BusinessBranch } | { ok: false; message: string }> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const b = (await adminDb.collection("register_balances").doc(balanceId).get()).data() as RegisterBalance | undefined;
+  if (!b || b.is_deleted) return { ok: false, message: "Turno no encontrado" };
+  if (!b.closed_at || b.status === "OPEN") return { ok: false, message: "El turno sigue abierto" };
+  const w = clipWindows([{ id: balanceId, checkout_number: b.checkout_number, closed_at: toDate(b.closed_at) }], CAMERA_CHANNEL[b.branch])[0];
+  if (!w) return { ok: false, message: "Esa caja no tiene cámara" };
+  const ref = adminDb.collection("clips").doc(clipId(b.branch, w));
+  const cur = (await ref.get()).data();
+  const same = !!cur && toDate(cur.end).getTime() === w.end.getTime();
+  if (cur?.status === "done" && same && !force) return { ok: true, branch: b.branch };
+  await ref.set(
+    {
+      branch: b.branch, channel: w.channel, start: w.start, end: w.end,
+      balance_ids: same ? Array.from(new Set([...(cur!.balance_ids as string[]), balanceId])) : [balanceId],
+      manual: true, status: "pending", tries: 0, path: pathOf(b.branch, ref.id), created_at: cur?.created_at ?? new Date(),
+      bytes: FieldValue.delete(), done_at: FieldValue.delete(),
+    },
+    { merge: true },
+  );
+  return { ok: true, branch: b.branch };
 }
