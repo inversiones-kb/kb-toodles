@@ -29,3 +29,19 @@ test("parseWhen reads a bare time as Caracas and keeps explicit offsets", () => 
   assert.equal(parseWhen("2026-12-16T15:00:00Z").toISOString(), "2026-12-16T15:00:00.000Z");
   assert.ok(Number.isNaN(parseWhen("hoy").getTime()));
 });
+
+import { expenseWindow, wantsAutoClip } from "./clips";
+
+test("expense: 3 minutes either side on its register's camera; none without camera", () => {
+  const w = expenseWindow({ checkout_number: 3, created_at: at(15) }, ch)!;
+  assert.equal(w.channel, 5);
+  assert.equal(w.start.getTime(), at(14, 57).getTime());
+  assert.equal(w.end.getTime(), at(15, 3).getTime());
+  assert.equal(expenseWindow({ checkout_number: 4, created_at: at(15) }, ch), null);
+});
+
+test("expense: automatic clip from 100.000 pesos up, never other currencies", () => {
+  assert.equal(wantsAutoClip({ amount: 100000, currency: "COP" }), true);
+  assert.equal(wantsAutoClip({ amount: 99999, currency: "COP" }), false);
+  assert.equal(wantsAutoClip({ amount: 500000, currency: "BS" }), false);
+});

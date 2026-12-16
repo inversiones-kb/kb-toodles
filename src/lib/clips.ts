@@ -5,7 +5,7 @@ import { getAdminApp } from "@/config/firebase-admin-app";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
-import { CAMERA_CHANNEL, clipId, clipWindows, shiftHasCamera } from "@/utils/clips";
+import { CAMERA_CHANNEL, clipId, clipWindows, expenseWindow, shiftHasCamera, wantsAutoClip, type ClipExpense } from "@/utils/clips";
 
 // Video of the count for shifts that did not match. Clips live under clips/ in the default bucket (the bucket's
 // lifecycle rule deletes that prefix after 3 days, see scripts/storage-lifecycle.json), the shared files of
@@ -53,6 +53,7 @@ async function planClips(branch: BusinessBranch): Promise<Set<string>> {
 export async function pendingClips(branch: BusinessBranch): Promise<ClipJob[]> {
   if (!adminDb) throw new Error("Firestore no disponible");
   const planned = await planClips(branch);
+  await planExpenseClips(branch);
   const snap = await adminDb.collection("clips").where("branch", "==", branch).where("status", "==", "pending").get();
   // an old automatic window (the rules changed since) is no longer wanted
   const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES && (d.data().manual || planned.has(d.id))).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
@@ -143,4 +144,80 @@ export async function shiftsWithClip(branch: BusinessBranch): Promise<string[]> 
     if (c.done_at && toDate(c.done_at).getTime() >= since) for (const id of (c.balance_ids ?? []) as string[]) ids.add(id);
   }
   return [...ids];
+}
+
+// ---- Video of expenses (see EXPENSE_* in utils/clips.ts) ----
+type Ensure = "ok" | "early" | "nocamera";
+
+/** Makes (or keeps) the clip doc of an expense. Its window must be over: the DVR cannot give a future minute. `force` cuts it again. */
+async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force = false): Promise<Ensure> {
+  const w = expenseWindow(e, CAMERA_CHANNEL[branch]);
+  if (!w) return "nocamera";
+  if (w.end.getTime() > Date.now()) return "early";
+  const ref = adminDb!.collection("clips").doc(clipId(branch, w));
+  const cur = (await ref.get()).data();
+  const expense_ids = Array.from(new Set([...((cur?.expense_ids as string[]) ?? []), e.id]));
+  if (cur?.status === "done" && !force) {
+    if (expense_ids.length !== (cur.expense_ids ?? []).length) await ref.update({ expense_ids });
+    return "ok";
+  }
+  const same = !!cur && toDate(cur.end).getTime() === w.end.getTime();
+  await ref.set(
+    { branch, channel: w.channel, start: w.start, end: w.end, expense_ids, shift_id: e.shift_id, manual: true, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date(), ...(same && !force ? {} : { tries: 0, bytes: FieldValue.delete(), done_at: FieldValue.delete() }) },
+    { merge: true },
+  );
+  return "ok";
+}
+
+const asExpense = (id: string, d: FirebaseFirestore.DocumentData): ClipExpense => ({ id, shift_id: d.shift_id, checkout_number: d.checkout_number, created_at: toDate(d.created_at), amount: d.amount, currency: d.currency });
+
+/** Big expenses of the last days get their video without anyone asking. Only the created_at range is queried (no composite index); the rest is filtered here. */
+async function planExpenseClips(branch: BusinessBranch) {
+  if (!Object.keys(CAMERA_CHANNEL[branch]).length) return;
+  const snap = await adminDb!.collection("expenses").where("created_at", ">=", new Date(Date.now() - SINCE_DAYS * 864e5)).get();
+  for (const d of snap.docs) {
+    const x = d.data();
+    if (x.branch === branch && !x.is_deleted && wantsAutoClip(x as ClipExpense)) await ensureExpenseClip(branch, asExpense(d.id, x));
+  }
+}
+
+const FRESH_MS = 2.9 * 24 * 3600e3; // the bucket deletes clips after 3 days
+
+/** What the expense's video is: none, on its way, or a one-hour link. Same shape as a shift's. */
+export async function expenseClipInfo(expenseId: string): Promise<ClipInfo> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const [snap, exp] = await Promise.all([adminDb.collection("clips").where("expense_ids", "array-contains", expenseId).get(), adminDb.collection("expenses").doc(expenseId).get()]);
+  const x = exp.data();
+  const can_request = !!x && !x.is_deleted && !!CAMERA_CHANNEL[x.branch as BusinessBranch]?.[x.checkout_number];
+  const done = snap.docs.find((d) => d.data().status === "done" && d.data().done_at && Date.now() - toDate(d.data().done_at).getTime() < FRESH_MS);
+  if (!done) return { status: snap.docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request };
+  const c = done.data();
+  const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
+  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number };
+}
+
+/** An admin asks for an expense's video (or cuts it again). The caller rings the clipper afterwards. */
+export async function requestExpenseClip(expenseId: string, force: boolean): Promise<{ ok: true; branch: BusinessBranch } | { ok: false; message: string }> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const doc = await adminDb.collection("expenses").doc(expenseId).get();
+  const x = doc.data();
+  if (!x || x.is_deleted) return { ok: false, message: "Gasto no encontrado" };
+  const r = await ensureExpenseClip(x.branch as BusinessBranch, asExpense(doc.id, x), force);
+  if (r === "nocamera") return { ok: false, message: "Esta caja no tiene cámara" };
+  if (r === "early") return { ok: false, message: "Espera unos minutos: el video incluye los 3 minutos siguientes al gasto" };
+  return { ok: true, branch: x.branch };
+}
+
+/** Per expense of a shift: is its video ready or being cut (for the mark in the expenses list). */
+export async function expenseClipMarks(shiftId: string): Promise<Record<string, "done" | "pending">> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const snap = await adminDb.collection("clips").where("shift_id", "==", shiftId).get();
+  const marks: Record<string, "done" | "pending"> = {};
+  for (const d of snap.docs) {
+    const c = d.data();
+    const ready = c.status === "done";
+    if (ready && !(c.done_at && Date.now() - toDate(c.done_at).getTime() < FRESH_MS)) continue;
+    for (const id of (c.expense_ids ?? []) as string[]) if (marks[id] !== "done") marks[id] = ready ? "done" : "pending";
+  }
+  return marks;
 }

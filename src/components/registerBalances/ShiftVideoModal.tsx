@@ -14,15 +14,18 @@ const stage = "relative w-full aspect-video rounded-xl bg-black/40 flex flex-col
 // The camera's video of a closed shift's count (its last 25 minutes), cut by the store's clipper. Everything about it
 // lives here: look for it, ask for it, wait while it is cut, watch it, cut it again. State is per opening (Body mounts
 // with the modal), so each visit starts fresh.
-export default function ShiftVideoModal({ balanceId, isOpen, onOpenChange }: { balanceId: string; isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+export default function ShiftVideoModal({ balanceId, expenseId, isOpen, onOpenChange }: { balanceId?: string; expenseId?: string; isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+  // a shift's count video, or the video of one expense (3 minutes either side of it): same states, other endpoint
+  const base = expenseId ? `/api/clips/expense/${expenseId}` : `/api/clips/${balanceId}`;
+  const title = expenseId ? "Video del gasto" : "Video del cierre";
   return (
     <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="4xl" scrollBehavior="inside">
-      <ModalContent>{(onClose) => <Body balanceId={balanceId} onClose={onClose} />}</ModalContent>
+      <ModalContent>{(onClose) => <Body base={base} title={title} onClose={onClose} />}</ModalContent>
     </Modal>
   );
 }
 
-function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }) {
+function Body({ base, title, onClose }: { base: string; title: string; onClose: () => void }) {
   const [clip, setClip] = useState<ClipInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false); // the browser can start playing
@@ -32,10 +35,10 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
 
   const load = useCallback(async () => {
     try {
-      const j = await (await authFetch(`/api/clips/${balanceId}`)).json();
+      const j = await (await authFetch(base)).json();
       if (j.success) setClip(j.clip);
     } catch {}
-  }, [balanceId]);
+  }, [base]);
 
   useEffect(() => {
     void load();
@@ -51,7 +54,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
   const ask = async (force: boolean) => {
     setBusy(true);
     try {
-      const j = await (await authFetch(`/api/clips/${balanceId}`, { method: "POST", body: JSON.stringify({ force }) })).json();
+      const j = await (await authFetch(base, { method: "POST", body: JSON.stringify({ force }) })).json();
       if (!j.success) toast.error(j.message ?? "No se pudo pedir el video");
       else {
         toast.success(j.rung ? "Pedido enviado: estará listo en un minuto" : "Pedido guardado: el servidor lo recogerá en menos de una hora");
@@ -69,7 +72,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
   return (
     <>
       <ModalHeader className="flex items-baseline gap-3">
-        Video del cierre
+        {title}
         {clip?.status === "done" ? <span className="text-sm font-normal text-soft-light">{hm(clip.start!)} a {hm(clip.end!)}</span> : null}
       </ModalHeader>
 
@@ -82,7 +85,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
         ) : clip.status === "none" ? (
           <div className={stage}>
             <IconVideoOff size={40} className="text-soft-light" />
-            <p>{clip.can_request ? "Todavía no hay video de este cierre." : "Esta caja no tiene cámara."}</p>
+            <p>{clip.can_request ? (title === "Video del gasto" ? "Todavía no hay video de este gasto." : "Todavía no hay video de este cierre.") : "Esta caja no tiene cámara."}</p>
             {clip.can_request ? (
               <Button color="primary" startContent={<IconVideoPlus size={18} />} isLoading={busy} onPress={() => ask(false)}>
                 Pedir video

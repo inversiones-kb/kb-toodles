@@ -41,3 +41,21 @@ export const MAX_MANUAL_CLIP_MS = 30 * 60 * 1000;
 /** A closed shift of a register that has a camera: the only ones whose video can be asked for (matched or not). */
 export const shiftHasCamera = (b: { branch: string; checkout_number: number; status: string; closed_at?: unknown }) =>
   b.status !== "OPEN" && !!b.closed_at && !!(CAMERA_CHANNEL as Record<string, Record<number, number>>)[b.branch]?.[b.checkout_number];
+
+// Video of an expense (money leaving the drawer): 3 minutes either side of the moment it was registered, on the
+// camera of its register. Those from this amount up (pesos) are cut on their own; any expense can be asked for.
+export const EXPENSE_CLIP_LEAD_MS = 3 * 60 * 1000;
+export const EXPENSE_CLIP_TAIL_MS = 3 * 60 * 1000;
+export const EXPENSE_AUTO_MIN_COP = 100_000;
+
+export type ClipExpense = { id: string; shift_id: string; checkout_number: number; created_at: Date; amount: number; currency: string };
+
+/** The window of an expense on its register's camera, or null when that register has none. */
+export function expenseWindow(e: Pick<ClipExpense, "checkout_number" | "created_at">, channels: Record<number, number>) {
+  const channel = channels[e.checkout_number];
+  if (!channel) return null;
+  return { channel, start: new Date(e.created_at.getTime() - EXPENSE_CLIP_LEAD_MS), end: new Date(e.created_at.getTime() + EXPENSE_CLIP_TAIL_MS) };
+}
+
+/** Big enough to be cut without anyone asking (pesos only: the other currencies are small and have no common amount). */
+export const wantsAutoClip = (e: Pick<ClipExpense, "amount" | "currency">) => e.currency === "COP" && e.amount >= EXPENSE_AUTO_MIN_COP;
