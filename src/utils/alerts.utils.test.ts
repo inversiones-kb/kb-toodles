@@ -105,3 +105,12 @@ test("cashier's own answer about earlier sales reaches the administrator", () =>
   assert.match(report(shift(1, 0, { opening_sales: { unchecked: true } })), /🟡 .*sin poder revisar las ventas anteriores/);
   assert.doesNotMatch(report(shift(1, 0, { opening_sales: { from: at("14:23").toISOString(), mine: true } })), /🟡/);
 });
+
+test("punto mismatch is reported once, on the register's last shift, naming everyone involved", () => {
+  const mk = (id: string, name: string, open: string, pos: number, sys: number) =>
+    shift(1, 0, { id, branch: "la-fria", open_at: at(open), closed_at: at(open), user_snapshot: { name, last_name: "X" }, money: { cop: { cash: 100_000, system: 100_000 }, usd: { cash1: 0, cash2: 0, cash3: 0, rate1: 0, rate2: 0, rate3: 0 }, bs: { pos, pos_system: sys, mobile: 0, mobile_system: 0 } } });
+  const r = report(mk("a", "Ana", "08:00", 0, 73_168), mk("b", "Eva", "14:00", 100_000, 34_680));
+  assert.match(r, /🔴 Caja 1 · Eva X: el punto falta Bs 7\.848 frente a ADN \(caja del día completo; turnos: Ana X, Eva X\)/);
+  assert.equal((r.match(/el punto/g) ?? []).length, 1);
+  assert.doesNotMatch(report(mk("a", "Ana", "08:00", 0, 73_168), mk("b", "Eva", "14:00", 107_848, 34_680)), /el punto/);
+});

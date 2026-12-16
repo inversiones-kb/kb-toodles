@@ -37,8 +37,10 @@ export type BankDiff = { label: "Punto" | "Pago móvil"; own: number; adn: numbe
 
 const dateOf = (v: unknown): Date =>
   (v as { toDate?: () => Date })?.toDate?.() ?? new Date(v as string);
-const dayOf = (v: unknown) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(dateOf(v));
+const dayOf = (v: unknown) => {
+  const d = dateOf(v);
+  return Number.isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(d);
+};
 
 const PENDING_WAIT_MS = 3 * 864e5;
 

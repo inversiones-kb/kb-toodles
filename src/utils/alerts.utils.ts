@@ -1,4 +1,4 @@
-import { computeRegisterBalanceDiff, RECONCILIATION_GRACE_COP } from "@/utils/reconciliation.utils";
+import { computeBankDiffs, computeRegisterBalanceDiff, RECONCILIATION_GRACE_COP } from "@/utils/reconciliation.utils";
 import { caracasDay } from "@/utils/checkout.utils";
 import { numberFormatter } from "@/utils/formatters";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
@@ -221,6 +221,21 @@ export function buildDayReport(
     }
     const cashBs = b.money?.bs?.cash_system ?? 0;
     if (cashBs > 0) review.push(`${who}: ${cop(cashBs)} Bs en efectivo`);
+  }
+
+  // Punto is the register's whole day, registered by its last shift (computeBankDiffs only returns it there,
+  // and not while another shift of that day is still open or waiting for ADN). Earlier shifts are partial.
+  const allShifts = live.map((s) => s.balance);
+  for (const s of live) {
+    const b = s.balance;
+    if (b.status !== "CHECKED") continue;
+    const punto = computeBankDiffs(b, allShifts).find((x) => x.label === "Punto");
+    if (!punto) continue;
+    const team = allShifts.filter((o) => o.checkout_number === b.checkout_number);
+    const involved = team.length > 1 ? ` (caja del día completo; turnos: ${team.map((o) => esc(shortName(o))).join(", ")})` : "";
+    urgent.push(
+      `Caja ${b.checkout_number} · ${esc(shortName(b))}: el punto ${punto.diff < 0 ? "falta" : "sobra"} Bs ${numberFormatter.format(Math.abs(punto.diff))} frente a ADN${involved}`,
+    );
   }
 
   for (const b of recovered) {

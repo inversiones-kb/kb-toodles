@@ -165,5 +165,5 @@ Payroll status (2026-12-16, pushed in `fc5b3aa`): quincena notebook, annotations
 
 Cleanup, only when the owner asks (after a stable week): legacy `/api/ingest` + `/api/ingest/shifts`, the Bs
 Cash Guard workflow and `N8N_BS_CASH_WEBHOOK_URL`, old agent folders/tasks on the servers, the old n8n
-healthcheck, slow `/consulta`. Also n8n v2 migration before 31-01-2027. Dropped by the owner: read-only DB
+healthcheck, slow `/consulta`. Dropped by the owner: read-only DB
 user, Telegram close-shift reminder, per-person ADN users (we only control our own system).
