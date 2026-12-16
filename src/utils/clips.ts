@@ -14,24 +14,17 @@ export const CLIP_TAIL_MS = 5 * 60 * 1000;
 export type ClipShift = { id: string; checkout_number: number; closed_at: Date };
 export type ClipWindow = { channel: number; start: Date; end: Date; balance_ids: string[] };
 
-/** One window per camera: each mismatched shift's last 25 minutes, with overlapping ones (two registers on the same camera) merged. */
+/** One window per shift that has a camera: its last 25 minutes plus the tail. Registers that share a camera each get their own clip. */
 export function clipWindows(shifts: ClipShift[], channels: Record<number, number>): ClipWindow[] {
-  const out: ClipWindow[] = [];
-  for (const channel of new Set(Object.values(channels))) {
-    const mine = shifts
-      .filter((s) => channels[s.checkout_number] === channel)
-      .sort((a, b) => a.closed_at.getTime() - b.closed_at.getTime());
-    for (const s of mine) {
-      const start = new Date(s.closed_at.getTime() - CLIP_LEAD_MS);
-      const end = new Date(s.closed_at.getTime() + CLIP_TAIL_MS);
-      const last = out.filter((w) => w.channel === channel).at(-1);
-      if (last && start <= last.end) {
-        last.end = end > last.end ? end : last.end;
-        last.balance_ids.push(s.id);
-      } else out.push({ channel, start, end, balance_ids: [s.id] });
-    }
-  }
-  return out;
+  return shifts
+    .filter((s) => channels[s.checkout_number])
+    .sort((a, b) => a.closed_at.getTime() - b.closed_at.getTime())
+    .map((s) => ({
+      channel: channels[s.checkout_number],
+      start: new Date(s.closed_at.getTime() - CLIP_LEAD_MS),
+      end: new Date(s.closed_at.getTime() + CLIP_TAIL_MS),
+      balance_ids: [s.id],
+    }));
 }
 
 /** Stable id so a window is never cut twice. */

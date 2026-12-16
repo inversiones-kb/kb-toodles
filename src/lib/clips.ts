@@ -38,8 +38,13 @@ async function planClips(branch: BusinessBranch): Promise<Set<string>> {
     const ref = db.collection("clips").doc(clipId(branch, w));
     planned.add(ref.id);
     const cur = (await ref.get()).data();
-    if (cur?.status === "done") continue;
-    await ref.set({ branch, channel: w.channel, start: w.start, end: w.end, balance_ids: w.balance_ids, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date() }, { merge: true });
+    // a done clip whose window changed (the rules changed since) is cut again over the same file
+    const same = !!cur && toDate(cur.end).getTime() === w.end.getTime();
+    if (cur?.status === "done" && same) continue;
+    await ref.set(
+      { branch, channel: w.channel, start: w.start, end: w.end, balance_ids: w.balance_ids, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date(), ...(same ? {} : { tries: 0, bytes: FieldValue.delete(), done_at: FieldValue.delete() }) },
+      { merge: true },
+    );
   }
   return planned;
 }
@@ -85,7 +90,9 @@ export type ClipInfo = { status: "none" | "pending" | "done"; url?: string; star
 export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   if (!adminDb) throw new Error("Firestore no disponible");
   const snap = await adminDb.collection("clips").where("balance_ids", "array-contains", balanceId).get();
-  const doc = snap.docs.find((d) => d.data().status === "done");
+  // the shortest done clip wins: a shift is covered by its own 30 min, not by an older merged one
+  const length = (d: { data: () => FirebaseFirestore.DocumentData }) => toDate(d.data().end).getTime() - toDate(d.data().start).getTime();
+  const doc = snap.docs.filter((d) => d.data().status === "done").sort((x, y) => length(x) - length(y))[0];
   if (!doc) return { status: snap.empty ? "none" : "pending" };
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
