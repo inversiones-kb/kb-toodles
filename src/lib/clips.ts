@@ -84,7 +84,7 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
   return true;
 }
 
-export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string };
+export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number };
 
 /** What the shift's page shows: no clip, one on its way, or a short-lived link to watch it. */
 export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
@@ -102,7 +102,7 @@ export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   if (!doc) return { status: snap.empty ? "none" : "pending", can_request };
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
-  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString() };
+  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number };
 }
 
 /**

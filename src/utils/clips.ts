@@ -2,6 +2,10 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 
 // Camera channel on each store's DVR that sees each register (a register with no entry has no camera).
 // Colón: fill in when its DVR is set up.
+// How much wider than recorded a channel's video is shown (the camera stores it squeezed: channel 5, 1440x1620, looks
+// right at 1.7). Display only: the clip itself is untouched. Channels not listed show as recorded.
+export const CHANNEL_STRETCH: Record<number, number> = { 5: 1.7 };
+
 export const CAMERA_CHANNEL: Record<BusinessBranch, Record<number, number>> = {
   "la-fria": { 1: 4, 2: 4, 3: 5, 4: 5 },
   colon: {},

@@ -5,8 +5,9 @@ import { IconDownload, IconRefresh, IconVideoOff, IconVideoPlus } from "@tabler/
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/auth-fetch";
+import { CHANNEL_STRETCH } from "@/utils/clips";
 
-type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string };
+type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number };
 const hm = (iso: string) => new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 const stage = "relative w-full aspect-video rounded-xl bg-black/40 flex flex-col items-center justify-center gap-3 text-center p-6";
 
@@ -26,7 +27,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false); // the browser can start playing
   const [failed, setFailed] = useState(false); // the browser could not play it
-  const [portrait, setPortrait] = useState(0); // width / height when taller than wide, else 0; // some cameras (ceiling ones) record taller than wide
+  const [ratio, setRatio] = useState(16 / 9); // width / height as it is shown (some ceiling cameras record taller than wide)
 
   const load = useCallback(async () => {
     try {
@@ -95,8 +96,8 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
           </div>
         ) : (
           <div
-            className={portrait ? "relative mx-auto h-[72vh] max-w-full rounded-xl overflow-hidden bg-black" : "relative w-full aspect-video rounded-xl overflow-hidden bg-black"}
-            style={portrait ? { width: `calc(72vh * ${portrait})` } : undefined}
+            className="relative mx-auto max-w-full rounded-xl overflow-hidden bg-black"
+            style={{ aspectRatio: ratio, width: `min(100%, calc(72vh * ${ratio}))` }}
           >
             <video
               key={clip.url}
@@ -105,8 +106,8 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
               autoPlay
               playsInline
               preload="auto"
-              className="w-full h-full"
-              onLoadedMetadata={(e) => setPortrait(e.currentTarget.videoHeight > e.currentTarget.videoWidth ? e.currentTarget.videoWidth / e.currentTarget.videoHeight : 0)}
+              className="w-full h-full object-fill"
+              onLoadedMetadata={(e) => setRatio((e.currentTarget.videoWidth / e.currentTarget.videoHeight) * (CHANNEL_STRETCH[clip.channel ?? 0] ?? 1))}
               onCanPlay={() => setReady(true)}
               onError={() => setFailed(true)}
             />
