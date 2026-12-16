@@ -36,3 +36,7 @@ export function clipWindows(shifts: ClipShift[], channels: Record<number, number
 
 /** Stable id so a window is never cut twice. */
 export const clipId = (branch: string, w: Pick<ClipWindow, "channel" | "start">) => `${branch}_${w.channel}_${w.start.getTime()}`;
+
+/** "2026-12-16 15:00" (Caracas clock, no offset) or any ISO date with its own offset. NaN date when it is not a date. */
+export const parseWhen = (s: string) => new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.trim().replace(" ", "T")}-04:00`);
+export const MAX_MANUAL_CLIP_MS = 30 * 60 * 1000;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipWindows } from "./clips";
+import { clipWindows, parseWhen } from "./clips";
 
 const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 16, h, m));
 const ch = { 1: 4, 2: 4, 3: 5, 5: 9 };
@@ -31,4 +31,10 @@ test("far apart closings on one camera stay separate; other cameras are separate
 
 test("a register with no camera is ignored", () => {
   assert.equal(clipWindows([{ id: "x", checkout_number: 4, closed_at: at(22) }], ch).length, 0);
+});
+
+test("parseWhen reads a bare time as Caracas and keeps explicit offsets", () => {
+  assert.equal(parseWhen("2026-12-16 15:00").toISOString(), "2026-12-16T19:00:00.000Z");
+  assert.equal(parseWhen("2026-12-16T15:00:00Z").toISOString(), "2026-12-16T15:00:00.000Z");
+  assert.ok(Number.isNaN(parseWhen("hoy").getTime()));
 });

@@ -1,3 +1,4 @@
+import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { adminDb } from "@/config/firebase-admin";
 import { getAdminApp } from "@/config/firebase-admin-app";
@@ -19,45 +20,50 @@ const toDate = (v: unknown) => (v as { toDate?: () => Date })?.toDate?.() ?? new
 
 export type ClipJob = { id: string; channel: number; start: string; end: string; upload_url: string };
 
-/** Mismatched shifts of the last days that have a camera, as windows still to cut. Creates their `clips` docs. */
-export async function pendingClips(branch: BusinessBranch): Promise<ClipJob[]> {
-  if (!adminDb) throw new Error("Firestore no disponible");
+/** Mismatched shifts of the last days that have a camera become `clips` docs (pending). Never re-opens a done one. */
+async function planClips(branch: BusinessBranch) {
+  const db = adminDb!;
   const channels = CAMERA_CHANNEL[branch];
-  if (!Object.keys(channels).length) return [];
+  if (!Object.keys(channels).length) return;
   const since = new Date(Date.now() - (SINCE_DAYS + 1) * 864e5);
-  const snap = await adminDb
-    .collection("register_balances")
-    .where("branch", "==", branch)
-    .where("created_at", ">=", since)
-    .where("is_deleted", "==", false)
-    .get();
+  const snap = await db.collection("register_balances").where("branch", "==", branch).where("created_at", ">=", since).where("is_deleted", "==", false).get();
   const all = snap.docs.map((d) => ({ ...(d.data() as RegisterBalance), id: d.id }));
   const minClose = Date.now() - SINCE_DAYS * 864e5;
   const bad = all
     .filter((b) => b.status === "CHECKED" && !b.is_adjustment && b.closed_at && toDate(b.closed_at).getTime() >= minClose)
     .filter((b) => !isCleanShift(b, all))
     .map((b) => ({ id: b.id, checkout_number: b.checkout_number, closed_at: toDate(b.closed_at) }));
-
-  const jobs: ClipJob[] = [];
   for (const w of clipWindows(bad, channels)) {
-    const id = clipId(branch, w);
-    const ref = adminDb.collection("clips").doc(id);
-    const cur = await ref.get();
-    const data = cur.data();
-    if (data?.status === "done" || (data?.tries ?? 0) >= MAX_TRIES) continue;
-    await ref.set(
-      { branch, channel: w.channel, start: w.start, end: w.end, balance_ids: w.balance_ids, status: "pending", tries: (data?.tries ?? 0) + 1, path: pathOf(branch, id), created_at: data?.created_at ?? new Date() },
-      { merge: true },
-    );
-    const [upload_url] = await bucket().file(pathOf(branch, id)).getSignedUrl({
-      version: "v4",
-      action: "write",
-      expires: Date.now() + 6 * 3600e3,
-      contentType: "video/mp4",
-    });
-    jobs.push({ id, channel: w.channel, start: w.start.toISOString(), end: w.end.toISOString(), upload_url });
+    const ref = db.collection("clips").doc(clipId(branch, w));
+    const cur = (await ref.get()).data();
+    if (cur?.status === "done") continue;
+    await ref.set({ branch, channel: w.channel, start: w.start, end: w.end, balance_ids: w.balance_ids, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date() }, { merge: true });
   }
-  return jobs;
+}
+
+/** Windows still to cut for this branch (planned from the shifts + asked by hand), each with its signed upload URL. */
+export async function pendingClips(branch: BusinessBranch): Promise<ClipJob[]> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  await planClips(branch);
+  const snap = await adminDb.collection("clips").where("branch", "==", branch).where("status", "==", "pending").get();
+  const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
+  return Promise.all(
+    docs.map(async (d) => {
+      const c = d.data();
+      const [upload_url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "write", expires: Date.now() + 6 * 3600e3, contentType: "video/mp4" });
+      return { id: d.id, channel: c.channel as number, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), upload_url };
+    }),
+  );
+}
+
+/** A clip asked by hand (any channel, past window of at most 30 minutes); the clipper picks it up like the others. */
+export async function requestClip(branch: BusinessBranch, channel: number, start: Date, end: Date): Promise<string> {
+  if (!adminDb) throw new Error("Firestore no disponible");
+  const ref = adminDb.collection("clips").doc(clipId(branch, { channel, start }));
+  const cur = (await ref.get()).data();
+  if (cur?.status === "done") return ref.id;
+  await ref.set({ branch, channel, start, end, balance_ids: [], manual: true, status: "pending", tries: 0, path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date() }, { merge: true });
+  return ref.id;
 }
 
 /** The clipper says it uploaded the file (bytes) or could not (error). */
@@ -65,7 +71,7 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
   if (!adminDb) throw new Error("Firestore no disponible");
   const ref = adminDb.collection("clips").doc(id);
   if (!(await ref.get()).exists) return false;
-  await ref.update(result.error ? { status: "failed", error: result.error.slice(0, 300) } : { status: "done", bytes: result.bytes ?? 0, done_at: new Date() });
+  await ref.update(result.error ? { status: "pending", error: result.error.slice(0, 300), tries: FieldValue.increment(1) } : { status: "done", bytes: result.bytes ?? 0, done_at: new Date() });
   return true;
 }
 
