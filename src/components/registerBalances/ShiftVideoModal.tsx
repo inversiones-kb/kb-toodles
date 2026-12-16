@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner } from "@heroui/react";
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Progress, Spinner } from "@heroui/react";
 import { IconDownload, IconRefresh, IconVideoOff, IconVideoPlus } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -27,6 +27,7 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false); // the browser can start playing
   const [failed, setFailed] = useState(false); // the browser could not play it
+  const [loaded, setLoaded] = useState(0); // 0..1 of the video already downloaded, 0 until the browser knows its length
   const [ratio, setRatio] = useState(16 / 9); // width / height as it is shown (some ceiling cameras record taller than wide)
 
   const load = useCallback(async () => {
@@ -108,14 +109,24 @@ function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }
               preload="auto"
               className="w-full h-full object-fill"
               onLoadedMetadata={(e) => setRatio((e.currentTarget.videoWidth / e.currentTarget.videoHeight) * (CHANNEL_STRETCH[clip.channel ?? 0] ?? 1))}
+              onProgress={(e) => {
+                const v = e.currentTarget;
+                if (v.duration && v.buffered.length) setLoaded(Math.min(1, v.buffered.end(v.buffered.length - 1) / v.duration));
+              }}
               onCanPlay={() => setReady(true)}
               onError={() => setFailed(true)}
             />
             {!ready && !failed ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 pointer-events-none">
-                <Spinner size="lg" />
-                <p>Cargando el video…</p>
-                <p className="text-sm text-soft-light">Son unos 200 MB: empieza a verse en unos segundos.</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black px-8 text-center pointer-events-none">
+                <Spinner size="md" />
+                <div className="flex flex-col items-center gap-1">
+                  <p className="text-base font-medium">Preparando el video…</p>
+                  <p className="text-sm text-soft-light">Son unos 200 MB. Empieza a verse en cuanto llegue lo primero.</p>
+                </div>
+                <div className="w-full max-w-xs flex flex-col gap-1.5">
+                  <Progress aria-label="Descarga del video" size="sm" color="primary" isIndeterminate={loaded === 0} value={loaded * 100} />
+                  <p className="text-xs text-soft-light tabular-nums">{loaded > 0 ? `${Math.round(loaded * 100)} % descargado` : "Conectando…"}</p>
+                </div>
               </div>
             ) : null}
             {failed ? (
