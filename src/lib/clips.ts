@@ -5,7 +5,7 @@ import { getAdminApp } from "@/config/firebase-admin-app";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import type { RegisterBalance } from "@/validations/registerBalance.validations";
 import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
-import { CAMERA_CHANNEL, clipId, clipWindows } from "@/utils/clips";
+import { CAMERA_CHANNEL, clipId, clipWindows, shiftHasCamera } from "@/utils/clips";
 
 // Video of the count for shifts that did not match. Clips live under clips/ in the default bucket (the bucket's
 // lifecycle rule deletes that prefix after 3 days, see scripts/storage-lifecycle.json), the shared files of
@@ -95,7 +95,7 @@ export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   ]);
   const b = bal.data() as RegisterBalance | undefined;
   // a closed shift of a register that has a camera can have its video asked for, matched or not
-  const can_request = !!b && !b.is_deleted && !!b.closed_at && b.status !== "OPEN" && !!CAMERA_CHANNEL[b.branch]?.[b.checkout_number];
+  const can_request = !!b && !b.is_deleted && shiftHasCamera(b);
   // the shortest done clip wins: a shift is covered by its own 30 min, not by an older merged one
   const length = (d: { data: () => FirebaseFirestore.DocumentData }) => toDate(d.data().end).getTime() - toDate(d.data().start).getTime();
   const doc = snap.docs.filter((d) => d.data().status === "done").sort((x, y) => length(x) - length(y))[0];

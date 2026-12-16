@@ -7,6 +7,7 @@ import {
   IconPlus,
   IconTrash,
   IconUserDollar,
+  IconVideo,
 } from "@tabler/icons-react";
 import { getLocalTimeZone, today } from "@internationalized/date";
 import { useMemo, useState } from "react";
@@ -42,9 +43,12 @@ import { useParams } from "next/navigation";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { BaseTableProps } from "@/components/ui/table/BaseTable";
 import { computeRegisterBalanceDiff } from "@/utils/reconciliation.utils";
+import ShiftVideoModal from "@/components/registerBalances/ShiftVideoModal";
+import { shiftHasCamera } from "@/utils/clips";
 
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
+  const [videoFor, setVideoFor] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<RegisterBalanceFilters>({
     search: "",
@@ -212,6 +216,11 @@ export default function RegisterBalancesPage() {
             >
               {item.status === "PENDING" ? <IconEyeCheck /> : <IconEdit />}
             </Button>
+            {shiftHasCamera(item) ? (
+              <Button isIconOnly size="sm" variant="flat" aria-label="Video del cierre" onPress={() => setVideoFor(item.id)}>
+                <IconVideo />
+              </Button>
+            ) : null}
             <Button
               isIconOnly
               size="sm"
@@ -271,6 +280,7 @@ export default function RegisterBalancesPage() {
           />
         </div>
       </section>
+      {videoFor ? <ShiftVideoModal balanceId={videoFor} isOpen onOpenChange={(open) => !open && setVideoFor(null)} /> : null}
     </main>
   );
 }

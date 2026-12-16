@@ -1,0 +1,143 @@
+"use client";
+
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner } from "@heroui/react";
+import { IconDownload, IconRefresh, IconVideoOff, IconVideoPlus } from "@tabler/icons-react";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { authFetch } from "@/lib/auth-fetch";
+
+type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string };
+const hm = (iso: string) => new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+const stage = "relative w-full aspect-video rounded-xl bg-black/40 flex flex-col items-center justify-center gap-3 text-center p-6";
+
+// The camera's video of a closed shift's count (its last 25 minutes), cut by the store's clipper. Everything about it
+// lives here: look for it, ask for it, wait while it is cut, watch it, cut it again. State is per opening (Body mounts
+// with the modal), so each visit starts fresh.
+export default function ShiftVideoModal({ balanceId, isOpen, onOpenChange }: { balanceId: string; isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="4xl" scrollBehavior="inside">
+      <ModalContent>{(onClose) => <Body balanceId={balanceId} onClose={onClose} />}</ModalContent>
+    </Modal>
+  );
+}
+
+function Body({ balanceId, onClose }: { balanceId: string; onClose: () => void }) {
+  const [clip, setClip] = useState<ClipInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false); // the browser can start playing
+  const [failed, setFailed] = useState(false); // the browser could not play it
+
+  const load = useCallback(async () => {
+    try {
+      const j = await (await authFetch(`/api/clips/${balanceId}`)).json();
+      if (j.success) setClip(j.clip);
+    } catch {}
+  }, [balanceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // while it is being cut, look again: it takes about a minute
+  useEffect(() => {
+    if (clip?.status !== "pending") return;
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [clip?.status, load]);
+
+  const ask = async (force: boolean) => {
+    setBusy(true);
+    try {
+      const j = await (await authFetch(`/api/clips/${balanceId}`, { method: "POST", body: JSON.stringify({ force }) })).json();
+      if (!j.success) toast.error(j.message ?? "No se pudo pedir el video");
+      else {
+        toast.success(j.rung ? "Pedido enviado: estará listo en un minuto" : "Pedido guardado: el servidor lo recogerá en menos de una hora");
+        setReady(false);
+        setFailed(false);
+      }
+      await load();
+    } catch {
+      toast.error("No se pudo pedir el video");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <ModalHeader className="flex items-baseline gap-3">
+        Video del cierre
+        {clip?.status === "done" ? <span className="text-sm font-normal text-soft-light">{hm(clip.start!)} a {hm(clip.end!)}</span> : null}
+      </ModalHeader>
+
+      <ModalBody>
+        {!clip ? (
+          <div className={stage}>
+            <Spinner />
+            <p className="text-sm text-soft-light">Buscando el video…</p>
+          </div>
+        ) : clip.status === "none" ? (
+          <div className={stage}>
+            <IconVideoOff size={40} className="text-soft-light" />
+            <p>{clip.can_request ? "Todavía no hay video de este cierre." : "Esta caja no tiene cámara."}</p>
+            {clip.can_request ? (
+              <Button color="primary" startContent={<IconVideoPlus size={18} />} isLoading={busy} onPress={() => ask(false)}>
+                Pedir video
+              </Button>
+            ) : null}
+          </div>
+        ) : clip.status === "pending" ? (
+          <div className={stage}>
+            <Spinner size="lg" />
+            <p>Cortando el video de la cámara…</p>
+            <p className="text-sm text-soft-light">Suele tardar menos de un minuto. Esta ventana se actualiza sola.</p>
+          </div>
+        ) : (
+          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+            <video
+              key={clip.url}
+              src={clip.url}
+              controls
+              autoPlay
+              playsInline
+              preload="auto"
+              className="w-full h-full"
+              onCanPlay={() => setReady(true)}
+              onError={() => setFailed(true)}
+            />
+            {!ready && !failed ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 pointer-events-none">
+                <Spinner size="lg" />
+                <p>Cargando el video…</p>
+                <p className="text-sm text-soft-light">Son unos 200 MB: empieza a verse en unos segundos.</p>
+              </div>
+            ) : null}
+            {failed ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 p-6 text-center">
+                <IconVideoOff size={40} className="text-danger" />
+                <p>Este navegador no pudo reproducir el video.</p>
+                <p className="text-sm text-soft-light">Descárgalo y ábrelo con otro reproductor, o prueba en Chrome o Safari.</p>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </ModalBody>
+
+      <ModalFooter>
+        {clip?.status === "done" ? (
+          <Button as="a" href={clip.url} download target="_blank" variant="light" startContent={<IconDownload size={18} />}>
+            Descargar
+          </Button>
+        ) : null}
+        {clip && clip.status !== "none" && clip.can_request ? (
+          <Button variant="flat" startContent={<IconRefresh size={18} />} isLoading={busy} onPress={() => ask(true)}>
+            {clip.status === "pending" ? "Pedir de nuevo" : "Recalcular"}
+          </Button>
+        ) : null}
+        <Button color="primary" variant="light" onPress={onClose}>
+          Cerrar
+        </Button>
+      </ModalFooter>
+    </>
+  );
+}

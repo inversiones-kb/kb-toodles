@@ -33,3 +33,7 @@ export const clipId = (branch: string, w: Pick<ClipWindow, "channel" | "start">)
 /** "2026-12-16 15:00" (Caracas clock, no offset) or any ISO date with its own offset. NaN date when it is not a date. */
 export const parseWhen = (s: string) => new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.trim().replace(" ", "T")}-04:00`);
 export const MAX_MANUAL_CLIP_MS = 30 * 60 * 1000;
+
+/** A closed shift of a register that has a camera: the only ones whose video can be asked for (matched or not). */
+export const shiftHasCamera = (b: { branch: string; checkout_number: number; status: string; closed_at?: unknown }) =>
+  b.status !== "OPEN" && !!b.closed_at && !!(CAMERA_CHANNEL as Record<string, Record<number, number>>)[b.branch]?.[b.checkout_number];
