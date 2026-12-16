@@ -137,3 +137,20 @@ input:-webkit-autofill:active {
 label[data-slot="base"]:not([data-disabled="true"]) {
   cursor: pointer;
 }
+
+/* Anything you can press says so: buttons (modal close button and HeroUI's included), tabs, switches, links and disclosure headers get the pointer. */
+button:not(:disabled):not([data-disabled="true"]),
+[role="button"]:not([aria-disabled="true"]):not([data-disabled="true"]),
+[role="tab"]:not([data-disabled="true"]),
+[role="switch"]:not([data-disabled="true"]),
+[role="menuitem"]:not([data-disabled="true"]),
+a[href],
+summary,
+[data-slot="closeButton"] {
+  cursor: pointer;
+}
+button:disabled,
+[data-disabled="true"],
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}

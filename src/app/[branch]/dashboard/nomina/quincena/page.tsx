@@ -1,88 +1,310 @@
 "use client";
 
+import { MoneyInput } from "@/components/forms/MoneyInput";
+import { SHIFT_TONE } from "@/components/payroll/shift-tone";
 import CardTitle from "@/components/home/CardTitle";
 import { authFetch } from "@/lib/auth-fetch";
 import type { Line } from "@/lib/payroll-period";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { Button, Chip, Input } from "@heroui/react";
-import { IconReportMoney } from "@tabler/icons-react";
+import { isNoteKind, NOTE_KINDS, NOTE_ORDER, type NoteKind } from "@/utils/payroll-notes";
+import { dayLabel, FIRST_QUINCENA, hasData, quincenaDates, quincenaIndex } from "@/utils/payroll";
+import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Tab, Tabs } from "@heroui/react";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconX } from "@tabler/icons-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-// The quincena of the store, day by day, ready to pay: base minus unpaid absences, plus busy-season rest days, bonuses and deductions.
-// Closing it saves the amounts as they are; it is not possible while there are days nobody marked.
+// The quincena of the store as a notebook sheet: one row per person, one column per day, then the money. Closing it saves the amounts as they are;
+// it is not possible while there are days nobody marked. Tapping a row opens its detail, where bonuses and deductions are noted.
 
-type Answer = { lines: Line[]; noSalary: string[]; closed: { at: string; total: number; lines: Line[] } | null };
+type Answer = { lines: Line[]; noSalary: string[]; closed: { at: string; total: number; lines: Line[] } | null; noData?: boolean };
+const FIRST_MONTH = `${FIRST_QUINCENA.year}-${String(FIRST_QUINCENA.month).padStart(2, "0")}`;
 const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
-const short = (date: string) => date.slice(5).split("-").reverse().join("/");
-const TYPE: Record<string, string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento" };
+const short = (date: string) => dayLabel(date);
+const TYPE: Record<string, string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento", NOTE: "Nota", PERMISSION: "Permiso", BONUS_SUGGESTION: "Sugerencia de bono" };
+/** Lowercase without accents, so "maria" finds "María". */
+const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const KIND_COLOR: Record<NoteKind, "warning" | "success" | "danger" | "primary"> = { JUSTIFICATION_SUGGESTION: "warning", BONUS_SUGGESTION: "success", INCIDENT: "danger", PRAISE: "primary" };
+/** The store administrator's notes of a person, and the most important kind among them (to color the mark in the sheet). */
+const notesOf = (l: Line) => {
+  const kinds = l.events.map((e) => e.type).filter(isNoteKind);
+  return { n: kinds.length, top: NOTE_ORDER.find((k) => kinds.includes(k)) };
+};
+const SHIFT_ORDER: Shift[] = ["MORNING", "AFTERNOON", "FULL"];
+/** What is left of the net once the base, the bonuses and the deductions are taken out: absences, other-shift days and extra rest days. */
+const adjust = (l: Line) => l.net - l.base - l.bonuses + l.deductions;
+const sum = (ls: Line[], f: (l: Line) => number) => ls.reduce((s, l) => s + f(l), 0);
 
-function Row({ l, branch, month }: { l: Line; branch: string; month: string }) {
-  const [open, setOpen] = useState(false);
+/** "2026-12" -> "Diciembre 2026". */
+const monthLabel = (key: string) => {
+  const label = new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5)) - 1, 1)).toLocaleDateString("es-VE", { month: "long", year: "numeric", timeZone: "UTC" });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+
+/** One day of one person in the sheet: what happened, or an empty (highlighted) box when nobody marked it. */
+function Cell({ l, date, today }: { l: Line; date: string; today: string }) {
+  if ((l.start && date < l.start) || (l.end && date > l.end)) return <span className="text-soft-light/40">–</span>;
+  switch (l.marks?.[date]) {
+    case "P":
+      return <IconCheck size={16} className="mx-auto text-success" aria-label="Vino" />;
+    case "S":
+      return <IconClockHour4 size={16} className="mx-auto text-primary" aria-label="Vino a otro turno" />;
+    case "W":
+      return <IconCheck size={16} className="mx-auto text-primary" aria-label="Trabajó su descanso" />;
+    case "A":
+      return <IconX size={16} className="mx-auto text-danger" aria-label="Falta" />;
+    case "J":
+      return <IconFileCheck size={16} className="mx-auto text-warning" aria-label="Falta justificada" />;
+    case "R":
+      return <IconMoon size={16} className="mx-auto text-soft-light" aria-label="Descanso" />;
+    default:
+      // A day still to come is not "unmarked"; a past one is, and it blocks closing.
+      return date > today ? <span className="text-soft-light/30">·</span> : <span className="mx-auto block h-5 w-5 rounded bg-warning/30" aria-label="Sin marcar" />;
+  }
+}
+
+/** One concept of the net: its name (and the days it comes from, small) on the left, its amount on the right. */
+function NetLine({ label, sub, value, tone }: { label: string; sub?: string; value: string; tone?: "success" | "error" }) {
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
-      <button type="button" className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-left" onClick={() => setOpen((v) => !v)}>
-        <p className="font-medium">{l.name}</p>
-        <span className="text-xs text-soft-light">{SHIFT_MAP[l.shift as Shift]?.title}</span>
-        {l.unmarked.length > 0 && (
-          <Chip size="sm" color="warning" variant="flat">
-            {l.unmarked.length} sin marcar
-          </Chip>
-        )}
-        <span className="ml-auto text-lg font-semibold tabular-nums">{money(l.net)}</span>
-      </button>
-      {open && (
-        <div className="flex flex-col gap-1 text-sm">
-          <p className="text-soft-light">
-            Sueldo {money(l.salary)} al mes · día {money(l.dayValue)} · base de la quincena {money(l.base)}
-          </p>
-          {l.absences.map((a) => (
-            <p key={a.date} className={a.justified && a.paid ? "text-soft-light" : "text-error"}>
-              Falta {short(a.date)} · {a.justified ? (a.paid ? "justificada, pagada" : "justificada, sin pago") : "sin justificar"}
-              {!(a.justified && a.paid) && ` · −${money(l.dayValue)}`}
-            </p>
-          ))}
-          {(l.partials ?? []).map((x) => (
-            <p key={x.date} className="text-soft-light">
-              Turno {SHIFT_MAP[x.shift as Shift]?.title?.toLowerCase()} {short(x.date)} · {money(x.value)} ese día en lugar de {money(l.dayValue)}
-            </p>
-          ))}
-          {l.extras.map((d) => (
-            <p key={d} className="text-success">
-              Trabajó su descanso {short(d)} · +{money(l.dayValue)}
-            </p>
-          ))}
-          {l.events.map((e, i) => (
-            <p key={i} className="text-soft-light">
-              {TYPE[e.type]} {short(e.date)}
-              {e.amount > 0 && ` · ${e.type === "DEDUCTION" ? "−" : "+"}${money(e.amount)}`} · {e.note}
-            </p>
-          ))}
-          {l.unmarked.length > 0 && (
-            <p className="text-warning">
-              Días sin marcar: {l.unmarked.map(short).join(", ")} ·{" "}
-              <Link className="underline" href={`/${branch}/dashboard/nomina/dia?date=${l.unmarked[0]}`}>
-                marcarlos
-              </Link>
-            </p>
-          )}
-        </div>
-      )}
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <p>{label}</p>
+        {sub && <p className="text-xs text-soft-light">{sub}</p>}
+      </div>
+      <span className={"tabular-nums " + (tone === "success" ? "text-success" : tone === "error" ? "text-error" : "")}>{value}</span>
     </div>
+  );
+}
+
+/** The detail of one person: how the net is made, what is unmarked, and the shortcut to note a bonus or a deduction (saved with today's date, or the nearest day of the quincena). */
+function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; branch: string; from: string; to: string; closed: boolean; onClose: () => void; onChanged: () => void }) {
+  const [adding, setAdding] = useState<"BONUS" | "DEDUCTION" | null>(null);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  // Only days that already happened can be "sin marcar"; the rest of the quincena is still to come.
+  const late = l.unmarked.filter((d) => d <= caracasDay(new Date()));
+  // The last reasons used for this type, to tap instead of typing; they narrow as the admin types.
+  const [reasons, setReasons] = useState<string[]>([]);
+  useEffect(() => {
+    if (!adding) return;
+    let alive = true;
+    authFetch(`/api/payroll/events?branch=${branch}&type=${adding}`)
+      .then((r) => r.json())
+      .then((d) => alive && d?.success && setReasons(d.notes))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [adding, branch]);
+  const suggested = reasons.filter((r) => plain(r) !== plain(note.trim()) && plain(r).includes(plain(note.trim()))).slice(0, 5);
+  const unpaidAbsences = l.absences.filter((a) => !(a.justified && a.paid));
+  const absentPaid = l.absences.filter((a) => a.justified && a.paid);
+  const partialAdjust = (l.partials ?? []).reduce((t, x) => t + x.value - l.dayValue, 0);
+  const add = async () => {
+    const today = caracasDay(new Date());
+    const date = today < from ? from : today > to ? to : today;
+    setSaving(true);
+    const res = await authFetch("/api/payroll/events", { method: "POST", body: JSON.stringify({ employee_id: l.id, branch, date, type: adding, amount: Number(amount), note: note.trim() }) });
+    const data = await res.json().catch(() => null);
+    setSaving(false);
+    if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo anotar");
+    toast.success(adding === "BONUS" ? "Bono anotado" : "Descuento anotado");
+    setAdding(null);
+    setAmount("");
+    setNote("");
+    onChanged();
+  };
+  const remove = async (id: string) => {
+    if (!confirm("¿Quitar esta anotación?")) return;
+    const res = await authFetch("/api/payroll/events?id=" + id, { method: "DELETE" });
+    if (!res.ok) return toast.error("No se pudo quitar");
+    onChanged();
+  };
+  return (
+    <Modal isOpen onClose={onClose} size="lg" scrollBehavior="inside">
+      <ModalContent>
+        <ModalHeader className="flex flex-col gap-2">
+          <span className="pr-8 text-xl capitalize">{l.name}</span>
+          <span className="flex items-center gap-2 text-sm font-normal text-soft-light">
+            <Chip size="sm" variant="flat">
+              {SHIFT_MAP[l.shift as Shift]?.title}
+            </Chip>
+            Quincena {short(from)} al {short(to)}
+          </span>
+        </ModalHeader>
+        <ModalBody className="gap-5 pb-6">
+          {/* What it is: the salary and what a day is worth, then the result in big. */}
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              ["Sueldo al mes", money(l.salary)],
+              ["Valor de un día", money(l.dayValue)],
+              ["Base quincena", money(l.base)],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-2xl bg-layer-3 px-3 py-2">
+                <p className="text-xs text-soft-light">{k}</p>
+                <p className="font-semibold tabular-nums">{v}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* How the net is made: one line per concept, the sign and the amount on the right. */}
+          <div className="flex flex-col gap-1 rounded-2xl bg-layer-3 p-3 text-sm">
+            <NetLine label="Base de la quincena" value={money(l.base)} />
+            {unpaidAbsences.length > 0 && <NetLine label={plural(unpaidAbsences.length, "falta", "faltas")} sub={unpaidAbsences.map((a) => short(a.date) + (a.note ? ": " + a.note : "")).join(" · ")} value={"−" + money(unpaidAbsences.length * l.dayValue)} tone="error" />}
+            {absentPaid.length > 0 && <NetLine label={plural(absentPaid.length, "falta justificada pagada", "faltas justificadas pagadas")} sub={absentPaid.map((a) => short(a.date)).join(" · ")} value={money(0)} />}
+            {partialAdjust !== 0 && <NetLine label={plural((l.partials ?? []).length, "día de otro turno", "días de otro turno")} sub={(l.partials ?? []).map((x) => `${short(x.date)} (${SHIFT_MAP[x.shift as Shift]?.title?.toLowerCase()})`).join(" · ")} value={(partialAdjust > 0 ? "+" : "−") + money(Math.abs(partialAdjust))} tone={partialAdjust > 0 ? "success" : "error"} />}
+            {l.extras.length > 0 && <NetLine label={plural(l.extras.length, "descanso trabajado", "descansos trabajados")} sub={l.extras.map(short).join(" · ")} value={"+" + money(l.extras.length * l.dayValue)} tone="success" />}
+            {l.bonuses > 0 && <NetLine label="Bonos" value={"+" + money(l.bonuses)} tone="success" />}
+            {l.deductions > 0 && <NetLine label="Descuentos" value={"−" + money(l.deductions)} tone="error" />}
+            <div className="mt-1 flex items-center justify-between border-t border-light/10 pt-2">
+              <span className="font-medium">Neto de la quincena</span>
+              <span className="text-xl font-semibold tabular-nums">{money(l.net)}</span>
+            </div>
+          </div>
+
+          {late.length > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-warning/15 px-3 py-2 text-sm text-warning">
+              <span>Sin marcar: {late.map(short).join(" · ")}</span>
+              <Link className="shrink-0 font-medium underline" href={`/${branch}/dashboard/nomina/dia?date=${late[0]}`}>
+                Marcar
+              </Link>
+            </div>
+          )}
+
+          {/* What the store administrator noted, by kind and in order of importance, to decide the pay; then the money already entered. */}
+          {NOTE_ORDER.map((k) => {
+            const list = l.events.filter((e) => e.type === k);
+            if (!list.length) return null;
+            const { title } = NOTE_KINDS[k];
+            return (
+              <div key={k} className="flex flex-col gap-1">
+                <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-soft-light">
+                  <Chip size="sm" variant="flat" color={KIND_COLOR[k]}>
+                    {list.length}
+                  </Chip>
+                  {title}
+                </p>
+                {list.map((e, i) => (
+                  <div key={i} className="flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <p>{e.note}</p>
+                      <p className="text-xs text-soft-light">
+                        {short(e.date)}
+                        {e.time && ` · ${e.time}`}
+                      </p>
+                    </div>
+                    {k === "BONUS_SUGGESTION" && !closed && (
+                      <button
+                        type="button"
+                        className="text-xs text-success underline"
+                        onClick={() => {
+                          setAdding("BONUS");
+                          setNote(e.note);
+                        }}
+                      >
+                        dar bono
+                      </button>
+                    )}
+                    {k === "JUSTIFICATION_SUGGESTION" && (
+                      <Link className="text-xs text-warning underline" href={`/${branch}/dashboard/nomina/dia?date=${e.date}`}>
+                        revisar el día
+                      </Link>
+                    )}
+                    {!closed && e.id && (
+                      <button type="button" className="text-xs text-soft-light underline" onClick={() => remove(e.id!)}>
+                        quitar
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {l.events.some((e) => e.type === "BONUS" || e.type === "DEDUCTION") && (
+            <div className="flex flex-col gap-1">
+              <p className="text-xs font-medium uppercase tracking-wide text-soft-light">Bonos y descuentos aplicados</p>
+              {l.events
+                .filter((e) => e.type === "BONUS" || e.type === "DEDUCTION")
+                .map((e, i) => (
+                  <div key={i} className="flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm">
+                    <Chip size="sm" variant="flat" color={e.type === "BONUS" ? "success" : "danger"}>
+                      {TYPE[e.type]}
+                    </Chip>
+                    <div className="min-w-0 flex-1">
+                      <p>{e.note}</p>
+                      <p className="text-xs text-soft-light">{short(e.date)}</p>
+                    </div>
+                    <span className={"tabular-nums " + (e.type === "DEDUCTION" ? "text-error" : "text-success")}>{(e.type === "DEDUCTION" ? "−" : "+") + money(e.amount)}</span>
+                    {!closed && e.id && (
+                      <button type="button" className="text-xs text-soft-light underline" onClick={() => remove(e.id!)}>
+                        quitar
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {!closed && !adding && (
+            <div className="flex gap-2">
+              <Button color="success" variant="flat" onPress={() => setAdding("BONUS")}>
+                + Bono
+              </Button>
+              <Button color="danger" variant="flat" onPress={() => setAdding("DEDUCTION")}>
+                − Descuento
+              </Button>
+            </div>
+          )}
+          {adding && (
+            <div className="flex flex-col gap-3 rounded-2xl bg-layer-3 p-4">
+              <p className="text-sm font-medium">{adding === "BONUS" ? "Bono" : "Descuento"}</p>
+              <MoneyInput size="sm" label="Monto en pesos" value={amount} onValueChange={setAmount} />
+              <Input size="sm" label="Motivo" value={note} onValueChange={setNote} maxLength={300} />
+              {suggested.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {suggested.map((r) => (
+                    <Chip key={r} size="sm" variant="flat" className="cursor-pointer" onClick={() => setNote(r)}>
+                      {r}
+                    </Chip>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <Button color="primary" isLoading={saving} isDisabled={!Number(amount) || !note.trim()} onPress={add}>
+                  Anotar
+                </Button>
+                <Button variant="light" onPress={() => setAdding(null)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          )}
+        </ModalBody>
+      </ModalContent>
+    </Modal>
   );
 }
 
 export default function QuincenaPage() {
   const branch = useParams().branch as BusinessBranch;
   const today = caracasDay(new Date());
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [half, setHalf] = useState<1 | 2>(Number(today.slice(8)) <= 15 ? 1 : 2);
+  // The first quincena that exists in the system is the one the payroll started with; earlier ones cannot be chosen.
+  const todayHalf: 1 | 2 = Number(today.slice(8)) <= 15 ? 1 : 2;
+  const startsToday = hasData(Number(today.slice(0, 4)), Number(today.slice(5, 7)), todayHalf);
+  const [month, setMonth] = useState(startsToday ? today.slice(0, 7) : FIRST_MONTH);
+  const [half, setHalf] = useState<1 | 2>(startsToday ? todayHalf : FIRST_QUINCENA.half);
   const [data, setData] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [onlyNotes, setOnlyNotes] = useState(false);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Shift[]>([]);
   const qs = `branch=${branch}&year=${month.slice(0, 4)}&month=${Number(month.slice(5))}&half=${half}`;
 
   const load = useCallback(async () => {
@@ -96,6 +318,28 @@ export default function QuincenaPage() {
     load();
   }, [load]);
 
+  // Previous / next quincena: two per month, so it is a count of half-months.
+  const atFirst = quincenaIndex(Number(month.slice(0, 4)), Number(month.slice(5)), half) <= quincenaIndex(FIRST_QUINCENA.year, FIRST_QUINCENA.month, FIRST_QUINCENA.half);
+  const go = (delta: number) => {
+    const i = quincenaIndex(Number(month.slice(0, 4)), Number(month.slice(5)), half) + delta;
+    if (i < quincenaIndex(FIRST_QUINCENA.year, FIRST_QUINCENA.month, FIRST_QUINCENA.half) || i > nowIndex) return;
+    setMonth(`${Math.floor(i / 24)}-${String(Math.floor((i % 24) / 2) + 1).padStart(2, "0")}`);
+    setHalf((((i % 24) % 2) + 1) as 1 | 2);
+  };
+  // The months of the picker, newest first: from the current one down to the first one of the system. There is nothing to show in the future.
+  const nowIndex = quincenaIndex(Number(today.slice(0, 4)), Number(today.slice(5, 7)), todayHalf);
+  const atLast = quincenaIndex(Number(month.slice(0, 4)), Number(month.slice(5)), half) >= nowIndex;
+  const months = useMemo(() => {
+    const keys: string[] = [];
+    for (let k = 0; k < 120; k++) {
+      const d = new Date(Date.UTC(FIRST_QUINCENA.year, FIRST_QUINCENA.month - 1 + k, 1));
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      if (key > today.slice(0, 7)) break;
+      keys.push(key);
+    }
+    return (keys.includes(month) ? keys : [...keys, month].sort()).reverse();
+  }, [today, month]);
+
   const act = async (method: "POST" | "DELETE") => {
     if (!confirm(method === "POST" ? "¿Cerrar la quincena? Los montos quedan guardados como están." : "¿Reabrir la quincena para corregirla?")) return;
     setBusy(true);
@@ -107,48 +351,244 @@ export default function QuincenaPage() {
     load();
   };
 
+  const days = quincenaDates(Number(month.slice(0, 4)), Number(month.slice(5)), half);
   const lines = data?.closed?.lines ?? data?.lines ?? [];
-  const total = lines.reduce((s, l) => s + l.net, 0);
-  const pending = lines.reduce((s, l) => s + l.unmarked.length, 0);
+  const total = sum(lines, (l) => l.net);
+  // "Por marcar" = days that already happened (today included) and nobody marked. Days still to come are not pending, they only keep the quincena from closing.
+  const lateOf = (l: Line) => l.unmarked.filter((d) => d <= today);
+  const pending = sum(lines, (l) => lateOf(l).length);
+  const pendingPeople = lines.filter((l) => lateOf(l).length > 0).length;
+  const notesTotal = sum(lines, (l) => notesOf(l).n);
+  const notesPeople = lines.filter((l) => notesOf(l).n > 0).length;
+  const toCome = sum(lines, (l) => l.unmarked.length) - pending;
+  const last = days[days.length - 1];
+  const q = plain(search.trim());
+  const shown = lines.filter((l) => (!q || plain(l.name).includes(q)) && (!onlyPending || lateOf(l).length > 0) && (!onlyNotes || notesOf(l).n > 0));
+  const picked = lines.find((l) => l.id === pickedId) ?? null;
+  const columns = days.length + 6;
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5">
+    <div className="flex h-full min-h-0 flex-col gap-3 rounded-3xl bg-layer-2 p-5">
       <CardTitle Icon={IconReportMoney} title="Nómina · quincena" />
       <div className="flex flex-wrap items-center gap-2">
-        <Input type="month" size="sm" className="max-w-44" value={month} onValueChange={setMonth} />
-        <Button size="sm" variant={half === 1 ? "solid" : "flat"} onPress={() => setHalf(1)}>
-          Del 1 al 15
+        <Button isIconOnly size="md" variant="flat" aria-label="Quincena anterior" isDisabled={atFirst} onPress={() => go(-1)}>
+          <IconChevronLeft size={20} />
         </Button>
-        <Button size="sm" variant={half === 2 ? "solid" : "flat"} onPress={() => setHalf(2)}>
-          Del 16 al fin de mes
+        <Select aria-label="Mes" size="sm" className="w-48" selectedKeys={[month]} disallowEmptySelection onSelectionChange={(k) => {
+            const next = [...k][0] as string;
+            setMonth(next);
+            if (next === FIRST_MONTH && half < FIRST_QUINCENA.half) setHalf(FIRST_QUINCENA.half);
+            if (next === today.slice(0, 7) && half > todayHalf) setHalf(todayHalf);
+          }}>
+          {months.map((m) => (
+            <SelectItem key={m}>{monthLabel(m)}</SelectItem>
+          ))}
+        </Select>
+        <Button isIconOnly size="md" variant="flat" aria-label="Quincena siguiente" isDisabled={atLast} onPress={() => go(1)}>
+          <IconChevronRight size={20} />
         </Button>
+        <Tabs aria-label="Quincena" size="sm" selectedKey={String(half)} disabledKeys={[...(month === FIRST_MONTH && FIRST_QUINCENA.half === 2 ? ["1"] : []), ...(month === today.slice(0, 7) && todayHalf === 1 ? ["2"] : [])]} onSelectionChange={(k) => setHalf(Number(k) as 1 | 2)}>
+          <Tab key="1" title="Del 1 al 15" />
+          <Tab key="2" title="Del 16 al fin de mes" />
+        </Tabs>
+        <Input
+          aria-label="Buscar empleado"
+          placeholder="Buscar empleado…"
+          size="sm"
+          className="min-w-52 flex-1"
+          isClearable
+          value={search}
+          onValueChange={setSearch}
+          onClear={() => setSearch("")}
+          startContent={<IconSearch size={18} className="text-soft-light" />}
+        />
       </div>
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft-light">
+        <span className="flex items-center gap-1"><IconCheck size={14} className="text-success" /> Vino</span>
+        <span className="flex items-center gap-1"><IconClockHour4 size={14} className="text-primary" /> Otro turno</span>
+        <span className="flex items-center gap-1"><IconX size={14} className="text-danger" /> Falta</span>
+        <span className="flex items-center gap-1"><IconFileCheck size={14} className="text-warning" /> Falta justificada</span>
+        <span className="flex items-center gap-1"><IconMoon size={14} /> Descanso</span>
+        <span className="flex items-center gap-1"><span className="h-3.5 w-3.5 rounded bg-warning/30" /> Sin marcar</span>
+        <span>Toca una fila para ver el detalle y anotar bonos o descuentos.</span>
+      </p>
 
-      {data === null && <p className="text-sm text-soft-light">Cargando…</p>}
-      {data?.closed && (
-        <p className="rounded-2xl bg-success/10 p-3 text-sm text-success">Cerrada el {new Date(data.closed.at).toLocaleDateString("es-VE")}: los montos son los de ese día.</p>
-      )}
-      {lines.map((l) => (
-        <Row key={l.id} l={l} branch={branch} month={month} />
-      ))}
-      {data && !lines.length && <p className="text-sm text-soft-light">No hay empleados activos con sueldo en esta tienda.</p>}
+      <div className="min-h-0 flex-1 overflow-auto rounded-2xl bg-layer-3">
+        {data === null && <p className="p-4 text-sm text-soft-light">Cargando…</p>}
+        {data && lines.length > 0 && (
+          <table className="w-full border-separate border-spacing-0 text-sm">
+            <thead>
+              <tr className="text-xs text-soft-light">
+                <th className="sticky left-0 top-0 z-30 h-9 min-w-56 bg-layer-3 px-3 text-left font-normal">Empleado</th>
+                {days.map((d) => (
+                  <th key={d} className={"sticky top-0 z-20 h-9 w-8 min-w-8 bg-layer-3 px-0 text-center font-normal " + (d === today ? "text-primary" : "")}>
+                    {Number(d.slice(8))}
+                  </th>
+                ))}
+                {["Base", "Ajustes", "Bonos", "Descuentos", "Neto quincena"].map((h) => (
+                  <th key={h} className="sticky top-0 z-20 h-9 min-w-24 bg-layer-3 px-3 text-right font-normal">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {SHIFT_ORDER.map((sh) => {
+                const group = shown.filter((l) => l.shift === sh);
+                if (!group.length) return null;
+                return (
+                  <FragmentGroup key={sh} shift={sh} layer={SHIFT_ORDER.indexOf(sh)} group={group} columns={columns} open={!collapsed.includes(sh)} onToggle={() => setCollapsed((c) => (c.includes(sh) ? c.filter((x) => x !== sh) : [...c, sh]))}>
+                    {group.map((l, k) => {
+                      const o = !collapsed.includes(sh);
+                      return (
+                        <tr key={l.id} tabIndex={o ? 0 : -1} aria-hidden={!o} className={"group cursor-pointer outline-none " + (o ? "[&>td]:border-b [&>td]:border-light/5" : "pointer-events-none")} onClick={() => setPickedId(l.id)} onKeyDown={(e) => e.key === "Enter" && setPickedId(l.id)}>
+                          <td className={"sticky left-0 z-10 truncate border-l-8 border-l-layer-3 bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 pl-4 pr-3 font-medium capitalize " + (k === 0 ? "rounded-tl-3xl" : "")}>
+                            <Slot open={o}>
+                              <IconCornerDownRight size={16} className="mr-2 inline text-soft-light" />
+                              {l.name}
+                              {notesOf(l).top && (
+                                <Chip size="sm" variant="flat" color={KIND_COLOR[notesOf(l).top!]} className="ml-2 align-middle" title={NOTE_KINDS[notesOf(l).top!].title}>
+                                  {notesOf(l).n}
+                                </Chip>
+                              )}
+                            </Slot>
+                          </td>
+                          {days.map((d) => (
+                            <td key={d} className={"bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-0 text-center"}>
+                              <Slot open={o}>
+                                <Cell l={l} date={d} today={today} />
+                              </Slot>
+                            </td>
+                          ))}
+                          <td className="bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right tabular-nums text-soft-light">
+                            <Slot open={o}>{money(l.base)}</Slot>
+                          </td>
+                          <td className={"bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right tabular-nums " + (adjust(l) < 0 ? "text-error" : adjust(l) > 0 ? "text-success" : "text-soft-light")}>
+                            <Slot open={o}>{adjust(l) ? (adjust(l) > 0 ? "+" : "−") + money(Math.abs(adjust(l))) : "—"}</Slot>
+                          </td>
+                          <td className="bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right tabular-nums text-success">
+                            <Slot open={o}>{l.bonuses ? "+" + money(l.bonuses) : "—"}</Slot>
+                          </td>
+                          <td className="bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right tabular-nums text-error">
+                            <Slot open={o}>{l.deductions ? "−" + money(l.deductions) : "—"}</Slot>
+                          </td>
+                          <td className={"border-r-8 border-r-layer-3 bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right font-semibold tabular-nums " + (k === 0 ? "rounded-tr-3xl" : "")}>
+                            <Slot open={o}>{money(l.net)}</Slot>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </FragmentGroup>
+                );
+              })}
+          </table>
+        )}
+        {data && lines.length > 0 && !shown.length && <p className="p-4 text-sm text-soft-light">Nadie coincide con la búsqueda.</p>}
+        {data?.noData && <p className="p-4 text-sm text-soft-light">Sin datos: el sistema empezó a usarse desde el 16 de diciembre de 2026.</p>}
+        {data && !data.noData && !lines.length && <p className="p-4 text-sm text-soft-light">No hay empleados activos con sueldo en esta tienda.</p>}
+      </div>
       {!!data?.noSalary.length && <p className="text-sm text-warning">Sin sueldo (no entran): {data.noSalary.join(", ")}. Ponles el sueldo en Sueldos.</p>}
 
       {data && lines.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-light/10 pt-3">
-          <p className="text-lg font-semibold tabular-nums">Total {money(total)}</p>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-layer-3 px-4 py-2">
+          <span className="text-sm text-soft-light">{!data.closed && pending + toCome > 0 ? "Total proyectado" : "Total"} · {plural(lines.length, "persona", "personas")}</span>
+          <span className="text-xl font-semibold tabular-nums">{money(total)}</span>
           {data.closed ? (
-            <Button size="sm" variant="flat" isLoading={busy} onPress={() => act("DELETE")}>
-              Reabrir para corregir
-            </Button>
-          ) : (
-            <Button size="sm" color="primary" isLoading={busy} isDisabled={pending > 0} onPress={() => act("POST")}>
-              Cerrar quincena
-            </Button>
+            <Chip size="sm" color="success" variant="flat">
+              Cerrada el {dayLabel(caracasDay(new Date(data.closed.at)), true)}
+            </Chip>
+          ) : pending === 0 && toCome > 0 ? (
+            <Chip size="sm" variant="flat">
+              Todo al día · se cierra el {short(last)}
+            </Chip>
+          ) : pending > 0 ? (
+            // It only filters when some people are up to date; if everybody is pending there is nothing to filter, so it is plain information (not a button).
+            pendingPeople === lines.length ? (
+              <Chip size="sm" color="warning" variant="flat">
+                {plural(pending, "día", "días")} por marcar · {plural(pendingPeople, "persona", "personas")}
+              </Chip>
+            ) : (
+              <button type="button" onClick={() => setOnlyPending((v) => !v)} aria-pressed={onlyPending}>
+                <Chip size="sm" color="warning" variant={onlyPending ? "solid" : "flat"}>
+                  {plural(pending, "día", "días")} por marcar · {plural(pendingPeople, "persona", "personas")}
+                  {onlyPending ? " · ver todos" : " · ver solo ellos"}
+                </Chip>
+              </button>
+            )
+          ) : null}
+          {notesTotal > 0 && (
+            <button type="button" onClick={() => setOnlyNotes((v) => !v)} aria-pressed={onlyNotes} title="Anotaciones de la administradora de tienda: toca para ver solo a quienes tienen">
+              <Chip size="sm" color="primary" variant={onlyNotes ? "solid" : "flat"}>
+                {plural(notesTotal, "anotación", "anotaciones")} · {plural(notesPeople, "persona", "personas")}
+                {onlyNotes ? " · ver todos" : " · ver solo ellos"}
+              </Chip>
+            </button>
           )}
-          {!data.closed && pending > 0 && <p className="text-xs text-warning">Faltan {pending} días por marcar antes de cerrar.</p>}
+          <div className="ml-auto">
+            {data.closed ? (
+              <Button size="sm" variant="flat" isLoading={busy} onPress={() => act("DELETE")}>
+                Reabrir para corregir
+              </Button>
+            ) : (
+              <Button size="sm" color="primary" isLoading={busy} isDisabled={pending + toCome > 0} onPress={() => act("POST")}>
+                Cerrar quincena
+              </Button>
+            )}
+          </div>
         </div>
       )}
+
+      {picked && <Detail key={picked.id} l={picked} branch={branch} from={days[0]} to={days[days.length - 1]} closed={!!data?.closed} onClose={() => setPickedId(null)} onChanged={load} />}
     </div>
+  );
+}
+
+/** A cell's content that slides shut (height and fade) when its shift folds: table rows cannot animate their own height, so the content does it. */
+function Slot({ open, children }: { open: boolean; children: React.ReactNode }) {
+  return <div className={"overflow-hidden transition-all duration-300 ease-out " + (open ? "max-h-14 py-2 opacity-100" : "max-h-0 py-0 opacity-0")}>{children}</div>;
+}
+
+// One soft tint per shift (never green, red or yellow: those already mean came, absent and unmarked). A tint is a gradient over the opaque row color so the sticky name column still hides what scrolls under it.
+const TONE = SHIFT_TONE;
+
+/** A shift as an accordion: its own row (name, count and, when closed, its totals) and, opened, its people sunk in an indented block of another color with the subtotal closing it. */
+function FragmentGroup({ shift, layer, group, columns, open, onToggle, children }: { shift: Shift; layer: number; group: Line[]; columns: number; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const days = columns - 6;
+  const { tint, pill } = TONE[shift];
+  const title = "Turno " + SHIFT_MAP[shift].title.toLowerCase();
+  const totals = [sum(group, (l) => l.base), sum(group, adjust), sum(group, (l) => l.bonuses), sum(group, (l) => l.deductions), sum(group, (l) => l.net)];
+  const sunk = "bg-layer-2 " + tint;
+  return (
+    <tbody>
+      <tr className="group cursor-pointer text-sm" onClick={onToggle} aria-expanded={open}>
+        <td className="sticky left-0 top-9 bg-layer-3 px-3 py-3 group-hover:bg-layer-2" style={{ zIndex: 13 + layer * 2 }}>
+          <span className="flex items-center gap-2">
+            <IconChevronDown size={18} className={"text-soft-light transition " + (open ? "" : "-rotate-90")} />
+            <span className={"rounded-full px-2.5 py-1 text-xs font-medium " + pill}>{title}</span>
+            <span className="text-xs text-soft-light">{plural(group.length, "persona", "personas")}</span>
+          </span>
+        </td>
+        <td colSpan={days} className="sticky top-9 bg-layer-3 group-hover:bg-layer-2" style={{ zIndex: 12 + layer * 2 }} />
+        {totals.map((t, i) => (
+          <td key={i} className={"sticky top-9 bg-layer-3 px-3 py-3 group-hover:bg-layer-2 text-right tabular-nums " + (i === 4 ? "font-semibold" : "text-soft-light")} style={{ zIndex: 12 + layer * 2 }}>
+            {!open && (i === 1 ? (t ? money(t) : "—") : money(t))}
+          </td>
+        ))}
+      </tr>
+      {children}
+      <tr className={"text-xs font-medium " + (open ? "" : "pointer-events-none")} aria-hidden={!open}>
+        <td className={"sticky left-0 z-10 rounded-bl-3xl border-l-8 border-l-layer-3 pl-4 pr-3 " + sunk}>
+          <Slot open={open}>Subtotal {title.toLowerCase()}</Slot>
+        </td>
+        <td colSpan={days} className={sunk} />
+        {totals.map((t, i) => (
+          <td key={i} className={"px-3 text-right tabular-nums " + sunk + (i === 4 ? " rounded-br-3xl border-r-8 border-r-layer-3" : " text-soft-light")}>
+            <Slot open={open}>{money(t)}</Slot>
+          </td>
+        ))}
+      </tr>
+      <tr aria-hidden>
+        <td colSpan={columns} className="h-2" />
+      </tr>
+    </tbody>
   );
 }

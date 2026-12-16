@@ -1,5 +1,5 @@
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES } from "../types/businessBranch.types";
-import { LATE_TOLERANCE_MIN } from "./payroll";
+import { dayLabel, LATE_TOLERANCE_MIN } from "./payroll";
 import type { TodayItem } from "./today";
 
 // What the "Hoy" board says about people: only what the admin has to act on.
@@ -33,7 +33,7 @@ export function payrollAlerts(days: AlertDay[], events: AlertEvent[], today: str
         area: "nomina",
         tone: "danger",
         title: `${title}: ${plural(absent.length, "falta sin justificar", "faltas sin justificar")}`,
-        detail: absent.map((d) => `${first(d.name)} (${d.date.slice(5).split("-").reverse().join("/")})`).join(" · "),
+        detail: absent.map((d) => `${first(d.name)} (${dayLabel(d.date)})`).join(" · "),
         href: href(absent.sort((x, y) => y.date.localeCompare(x.date))[0].date),
       });
 

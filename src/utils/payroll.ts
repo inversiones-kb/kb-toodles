@@ -80,6 +80,21 @@ export const hoursMinutes = (min: number) => {
 /** Counts as late only past the tolerance. */
 export const isLate = (shift: PayShift, arrival: string, tolerance = LATE_TOLERANCE_MIN) => minutesLate(shift, arrival) > tolerance;
 
+const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+/** A day as the payroll screens show it: "mar 16 dic" (with the year when asked: "mar 16 dic 2026"). One place, so every screen reads alike. */
+export const dayLabel = (date: string, withYear = false) => {
+  const [y, m, d] = date.split("-").map(Number);
+  const wd = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${wd} ${d} ${MONTHS[m - 1]}${withYear ? " " + y : ""}`;
+};
+
+/** The payroll starts being used here (owner decision 2026-12-15): earlier quincenas have no data in the system, they are neither shown nor closable. */
+export const FIRST_QUINCENA = { year: 2026, month: 12, half: 2 as 1 | 2 };
+/** Position of a quincena on a line of half-months, to compare and to step. */
+export const quincenaIndex = (year: number, month: number, half: 1 | 2) => year * 24 + (month - 1) * 2 + (half - 1);
+export const hasData = (year: number, month: number, half: 1 | 2) => quincenaIndex(year, month, half) >= quincenaIndex(FIRST_QUINCENA.year, FIRST_QUINCENA.month, FIRST_QUINCENA.half);
+
 /** The dates (YYYY-MM-DD) of a quincena: first = days 1-15, second = 16 to the end of the month. */
 export function quincenaDates(year: number, month: number, half: 1 | 2): string[] {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();

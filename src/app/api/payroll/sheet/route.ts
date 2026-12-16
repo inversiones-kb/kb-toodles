@@ -4,7 +4,20 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, onLunch } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
-import { LATE_TOLERANCE_MIN } from "@/utils/payroll";
+import { LATE_TOLERANCE_MIN, caracasTime } from "@/utils/payroll";
+
+// What the day sheet shows for today at a glance: arrival, the money they came with, their own expenses, lunch and the exit hour.
+function detail(a: Attendance) {
+  const b = a.breaks?.[a.breaks.length - 1];
+  const ex = (a.expenses ?? []).reduce((t, x) => t + x.amount, 0);
+  return {
+    ...(a.arrival ? { ar: a.arrival } : {}),
+    ...(a.cash_in != null ? { ci: a.cash_in } : {}),
+    ...(a.expenses?.length ? { ex, en: a.expenses.length } : {}),
+    ...(b ? { lo: caracasTime(new Date(b.out_at)), ...(b.back_at ? { lk: caracasTime(new Date(b.back_at)) } : {}) } : {}),
+    ...(a.leave ? { lv: a.leave } : {}),
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -27,11 +40,11 @@ export async function GET(request: Request) {
     adminDb.collection("employees").where("branch", "==", branch.data).where("is_deleted", "==", false).get(),
     adminDb.collection("attendance").where("date", ">=", from.data).where("date", "<=", to.data).get(),
   ]);
-  const days: Record<string, Record<string, { s: Attendance["status"]; in: boolean; on: boolean; late: boolean; j: boolean; rv: boolean; lunch: boolean }>> = {};
+  const days: Record<string, Record<string, { s: Attendance["status"]; in: boolean; on: boolean; late: boolean; j: boolean; rv: boolean; lunch: boolean; ar?: string; ci?: number; ex?: number; en?: number; lo?: string; lk?: string; lv?: string }>> = {};
   for (const d of marks.docs) {
     const a = d.data() as Attendance;
     if (a.branch !== branch.data) continue;
-    (days[a.employee_id] ??= {})[a.date] = { s: a.status, in: !!a.in_at, on: !!a.in_at && !a.leave, lunch: onLunch(a), rv: a.cash_diff != null && a.cash_diff !== 0 && !a.cash_reviewed, late: (a.late_min ?? 0) > LATE_TOLERANCE_MIN, j: !!a.justified };
+    (days[a.employee_id] ??= {})[a.date] = { s: a.status, in: !!a.in_at, on: !!a.in_at && !a.leave, lunch: onLunch(a), rv: a.cash_diff != null && a.cash_diff !== 0 && !a.cash_reviewed, late: (a.late_min ?? 0) > LATE_TOLERANCE_MIN, j: !!a.justified, ...detail(a) };
   }
   const employees = people.docs
     .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status) && d.data().in_payroll !== false)

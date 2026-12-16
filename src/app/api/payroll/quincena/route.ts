@@ -3,6 +3,7 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { computeQuincena, type Line, periodId } from "@/lib/payroll-period";
 import { adminUidOf } from "@/lib/require-admin";
+import { hasData, quincenaDates } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,8 @@ export async function GET(request: Request) {
   const q = parse(request);
   if (!q.success) return fail("Datos inválidos", 400);
   const { branch, year, month, half } = q.data;
+  // Before the payroll started being used there is no data: nothing is computed.
+  if (!hasData(year, month, half)) return NextResponse.json({ success: true, noData: true, dates: quincenaDates(year, month, half), lines: [], noSalary: [], closed: null });
   const [now, closed] = await Promise.all([computeQuincena(branch, year, month, half), adminDb.collection("payroll_periods").doc(periodId(branch, year, month, half)).get()]);
   const saved = closed.data();
   return NextResponse.json({ success: true, ...now, closed: saved ? { at: saved.closed_at as string, total: saved.total as number, lines: JSON.parse(saved.lines) as Line[] } : null });
@@ -29,6 +32,7 @@ export async function POST(request: Request) {
   const q = parse(request);
   if (!q.success) return fail("Datos inválidos", 400);
   const { branch, year, month, half } = q.data;
+  if (!hasData(year, month, half)) return fail("Esa quincena no tiene datos.", 400);
   const { lines } = await computeQuincena(branch, year, month, half);
   const open = lines.filter((l) => l.unmarked.length);
   if (open.length) return fail(`Faltan días por marcar: ${open.map((l) => `${l.name.split(" ")[0]} (${l.unmarked.length})`).join(", ")}.`, 409);
@@ -45,6 +49,7 @@ export async function DELETE(request: Request) {
   const q = parse(request);
   if (!q.success) return fail("Datos inválidos", 400);
   const { branch, year, month, half } = q.data;
+  if (!hasData(year, month, half)) return fail("Esa quincena no tiene datos.", 400);
   await adminDb.collection("payroll_periods").doc(periodId(branch, year, month, half)).delete();
   return NextResponse.json({ success: true });
 }

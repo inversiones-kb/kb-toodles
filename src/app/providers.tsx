@@ -12,5 +12,10 @@ export interface ProvidersProps {
 export function Providers({ children }: ProvidersProps) {
   const router = useBranchRouter();
 
-  return <HeroUIProvider navigate={router.push}>{children}</HeroUIProvider>;
+  // Venezuela writes dates day-month-year: every HeroUI date field and calendar follows this locale, not the browser's (which would show month first on an English browser).
+  return (
+    <HeroUIProvider navigate={router.push} locale="es-VE">
+      {children}
+    </HeroUIProvider>
+  );
 }

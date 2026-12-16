@@ -122,3 +122,17 @@ test("the system recognizes the shift from the hours, and says what is odd", () 
   assert.equal(shiftOnExit("MORNING", "13:00", "21:00"), "MORNING");
   assert.equal(shiftOnExit("FULL", "22:00", "23:00"), "FULL");
 });
+
+import { hasData } from "./payroll";
+test("the payroll has data only from the second quincena of December 2026", () => {
+  assert.equal(hasData(2026, 12, 1), false);
+  assert.equal(hasData(2026, 11, 2), false);
+  assert.equal(hasData(2026, 12, 2), true);
+  assert.equal(hasData(2027, 1, 1), true);
+});
+
+import { dayLabel } from "./payroll";
+test("days read as weekday, number and month", () => {
+  assert.equal(dayLabel("2026-12-16"), "mié 16 dic");
+  assert.equal(dayLabel("2026-12-31", true), "jue 31 dic 2026");
+});
