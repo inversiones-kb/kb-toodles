@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
 
-// GET — everyone on the payroll (salary, note, position), including the ones who registered themselves and wait for approval.
+// GET — everyone on the payroll (salary, note), including the ones who registered themselves and wait for approval.
 export async function GET(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
   const snap = await adminDb.collection("employees").where("is_deleted", "==", false).get();
@@ -28,7 +28,6 @@ export async function GET(request: Request) {
         salary: Number(e.salary) || 0,
         effective: effectiveSalary(e.salary, (e.shift ?? "FULL") as PayShift),
         salary_note: String(e.salary_note ?? ""),
-        position: String(e.position ?? ""),
         phone: String(e.phone ?? ""),
         doc: e.doc_number ? `${e.doc_type ?? "V"}${e.doc_number}` : "",
       };
@@ -42,7 +41,6 @@ const body = z.object({
   id: z.string().min(1).max(60).regex(/^[\w-]+$/),
   salary: z.number().min(0).max(1e9).optional(),
   salary_note: z.string().max(200).optional(),
-  position: z.string().max(60).optional(),
   shift: z.enum(SHIFTS).optional(),
   /** Approving someone who registered themselves. */
   approve: z.boolean().optional(),

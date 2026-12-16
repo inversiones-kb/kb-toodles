@@ -84,6 +84,7 @@ const EmployeeForm = ({
         }
       : {
           doc_type: "V",
+          salary: 0,
           in_payroll: true,
 
           hired_at: today(getLocalTimeZone()) as any,
@@ -299,16 +300,7 @@ const EmployeeForm = ({
           >
             {(role) => <SelectItem key={role.key}>{role.title}</SelectItem>}
           </Select>
-          <Input
-            type="number"
-            label="Sueldo mensual (se paga en 2 quincenas)"
-            variant="bordered"
-            size="sm"
-            radius="lg"
-            isInvalid={Boolean(errors.salary?.message)}
-            errorMessage={errors.salary?.message}
-            {...register("salary")}
-          />
+          {/* The salary is set only in Nómina → Sueldos (0 = the base of their shift): one place for the money. */}
         </InputGroupSection>
 
         {showButton && (

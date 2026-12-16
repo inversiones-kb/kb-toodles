@@ -44,7 +44,6 @@ export async function POST(request: Request) {
     role: d.in_payroll ? "VENDOR" : "CASHIER",
     in_payroll: d.in_payroll,
     salary: 0,
-    position: "",
     status: "ACTIVE",
     email: "",
     address: "",

@@ -1,5 +1,6 @@
 "use client";
 
+import { effectiveSalary } from "@/utils/payroll";
 import CardTitle from "@/components/home/CardTitle";
 import {
   IconEdit,
@@ -136,7 +137,8 @@ export default function EmployeesPage() {
       case "doc_number":
         return `${item.doc_type}${numberFormatter.format(item.doc_number)}`;
       case "salary":
-        return `$${moneyFormatter.format(item.salary)}`;
+        // What the payroll really pays: their own amount if they have one (marked *), otherwise the base of their shift.
+        return `$${moneyFormatter.format(effectiveSalary(item.salary, item.shift))}${item.salary > 0 ? " *" : ""}`;
 
       case "status":
         return (

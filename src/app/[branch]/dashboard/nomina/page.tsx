@@ -6,7 +6,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import { captureTemplate, readerUp } from "@/lib/reader";
 import { BUSINESS_BRANCH_MAP, type BusinessBranch } from "@/types/businessBranch.types";
 import { SHIFT_MAP, SHIFT_OPTIONS, type Shift } from "@/types/employee.types";
-import { SHIFT_BASE_SALARY } from "@/utils/payroll";
+import { EMPLOYEE_SELF_SERVICE, SHIFT_BASE_SALARY } from "@/utils/payroll";
 import { Button, Chip, Input, Select, SelectItem } from "@heroui/react";
 import { IconCash, IconChevronDown, IconDeviceDesktop } from "@tabler/icons-react";
 import { useParams } from "next/navigation";
@@ -15,7 +15,7 @@ import { toast } from "sonner";
 
 // Payroll, first step: what each person is paid and who still has to be approved. Only the admin sees this.
 
-type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; effective: number; salary_note: string; position: string; phone: string; doc: string };
+type Row = { id: string; name: string; last_name: string; branch: BusinessBranch; shift: Shift; status: string; salary: number; effective: number; salary_note: string; phone: string; doc: string };
 
 const FILTERS: ["all" | "nosalary" | "pending" | "former", string, (rows: Row[]) => number][] = [
   ["all", "Activos", (r) => r.filter((x) => x.status !== "TERMINATED").length],
@@ -30,20 +30,19 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
   const [shift, setShift] = useState<Shift>(row.shift);
   const [salary, setSalary] = useState(row.salary ? String(row.salary) : "");
   const [note, setNote] = useState(row.salary_note);
-  const [position, setPosition] = useState(row.position);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
   const pending = row.status === "PENDING";
   const base = SHIFT_BASE_SALARY[shift];
   const amount = Number(salary) || 0;
-  const dirty = shift !== row.shift || amount !== row.salary || note !== row.salary_note || position !== row.position;
+  const dirty = shift !== row.shift || amount !== row.salary || note !== row.salary_note;
   const gap = amount && amount !== base ? " · este empleado " + (amount > base ? "+" : "−") + money(Math.abs(amount - base)) : "";
 
   const save = async (approve = false) => {
     setBusy(true);
     const res = await authFetch("/api/payroll/employees", {
       method: "PUT",
-      body: JSON.stringify({ id: row.id, shift, salary: amount, salary_note: note, position, ...(approve ? { approve: true } : {}) }),
+      body: JSON.stringify({ id: row.id, shift, salary: amount, salary_note: note, ...(approve ? { approve: true } : {}) }),
     });
     const data = await res.json().catch(() => null);
     setBusy(false);
@@ -90,7 +89,6 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
             <SelectItem key={o.key}>{o.title}</SelectItem>
           ))}
         </Select>
-        <Input label="Puesto (portero, vendedor...)" size="sm" value={position} onValueChange={setPosition} maxLength={60} />
         <MoneyInput
           label="Sueldo propio (COP), solo si es distinto a la base"
           size="sm"
@@ -126,7 +124,7 @@ function EmployeeCard({ row, onSaved, enrolled }: { row: Row; onSaved: () => voi
   );
 }
 
-// Accordion: one line per person (name, shift, position, salary, flags); the fields open under it with a smooth height transition.
+// Accordion: one line per person (name, shift, salary, flags); the fields open under it with a smooth height transition.
 function EmployeeRow({ row, onSaved, enrolled, open, onToggle }: { row: Row; onSaved: () => void; enrolled: boolean; open: boolean; onToggle: () => void }) {
   const pending = row.status === "PENDING";
   const noSalary = false;
@@ -148,7 +146,6 @@ function EmployeeRow({ row, onSaved, enrolled, open, onToggle }: { row: Row; onS
         )}
         <span className="text-xs text-soft-light">
           {SHIFT_MAP[row.shift]?.title}
-          {row.position && " · " + row.position}
         </span>
         <span className={"w-28 text-right text-sm tabular-nums " + (noSalary ? "text-warning" : "")}>{money(row.effective)}{row.salary > 0 ? " *" : ""}</span>
         <span className="w-4 text-center text-xs" title={enrolled ? "Tiene huella registrada" : "Sin huella"}>
@@ -205,12 +202,14 @@ export default function PayrollPage() {
   const shown = mine
     .filter((r) => (filter === "former" ? r.status === "TERMINATED" : r.status !== "TERMINATED"))
     .filter((r) => (filter === "pending" ? r.status === "PENDING" : filter === "nosalary" ? r.salary > 0 : true))
-    .filter((r) => !q || `${r.name} ${r.last_name} ${r.doc} ${r.position}`.toLowerCase().includes(q))
+    .filter((r) => !q || `${r.name} ${r.last_name} ${r.doc}`.toLowerCase().includes(q))
     .sort((a, b) => rank(a) - rank(b) || `${a.name} ${a.last_name}`.localeCompare(`${b.name} ${b.last_name}`));
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5">
       <CardTitle Icon={IconCash} title="Nómina · sueldos" />
+      {/* The employees' own attendance post is off while the store administrator takes attendance (EMPLOYEE_SELF_SERVICE). */}
+      {EMPLOYEE_SELF_SERVICE && (
       <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
         <p className="text-sm font-medium">Puesto de jornada de {BUSINESS_BRANCH_MAP[branch]?.title}</p>
         <p className="text-xs text-soft-light">
@@ -256,6 +255,7 @@ export default function PayrollPage() {
           )}
         </div>
       </div>
+      )}
 
       {rows === null && <p className="text-sm text-soft-light">Cargando…</p>}
       <div className="flex flex-wrap items-center gap-2">
