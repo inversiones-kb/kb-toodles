@@ -105,12 +105,10 @@ export default function RegisterBalancesPage() {
     { key: "sales", label: "Venta" },
     { key: "created_at", label: "Fecha y horario" },
     { key: "diff", label: "Diferencia" },
-    { key: "status", label: "Estado" },
 
     { key: "actions", label: "Acciones" },
   ];
-  // with one state selected every row has the same state: the column is only for "Todos"
-  const tableColumns = filters.status ? allColumns.filter((c) => c.key !== "status") : allColumns;
+  const tableColumns = allColumns;
 
   const renderCell: BaseTableProps<RegisterBalance>["renderCell"] = (
     item,
@@ -122,8 +120,23 @@ export default function RegisterBalancesPage() {
     const usd3 = item.money ? item.money.usd.cash3 * item.money.usd.rate3 : 0;
 
     switch (columnKey) {
-      case "checkout_number":
-        return `#${item.checkout_number}`;
+      case "checkout_number": {
+        // state as a small dot at the start of the row; the name shows on hover
+        const title = REGISTER_BALANCE_STATUS_MAP[item.status].title;
+        return (
+          <span className="flex items-center gap-2 whitespace-nowrap" title={title}>
+            <span
+              role="img"
+              aria-label={title}
+              className={clsx(
+                "size-2 rounded-full",
+                item.status === "OPEN" ? "bg-default-400" : item.status === "PENDING" ? "bg-warning" : "bg-success",
+              )}
+            />
+            {`#${item.checkout_number}`}
+          </span>
+        );
+      }
       case "type":
         return item.is_fiscal ? "Fiscal" : "No Fiscal";
       case "sales":
@@ -151,18 +164,7 @@ export default function RegisterBalancesPage() {
           </div>
         );
       case "status":
-        const status = item.status;
-        // Plain coloured word; the column only exists on the "Todos" tab (the other tabs already name the state)
-        return (
-          <span
-            className={clsx(
-              "text-sm font-medium",
-              status === "OPEN" ? "text-soft-light" : status === "PENDING" ? "text-warning" : "text-success",
-            )}
-          >
-            {REGISTER_BALANCE_STATUS_MAP[status].title}
-          </span>
-        );
+        return null;
         {
           /* <p
             className={clsx([
