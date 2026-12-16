@@ -97,7 +97,7 @@ export default function RegisterBalancesPage() {
     [filters],
   );
 
-  const tableColumns = [
+  const allColumns = [
     { key: "checkout_number", label: "Caja" },
     /* { key: "type", label: "Tipo" }, */
     { key: "user_snapshot", label: "Cajero" },
@@ -109,6 +109,8 @@ export default function RegisterBalancesPage() {
 
     { key: "actions", label: "Acciones" },
   ];
+  // with one state selected every row has the same state: the column is only for "Todos"
+  const tableColumns = filters.status ? allColumns.filter((c) => c.key !== "status") : allColumns;
 
   const renderCell: BaseTableProps<RegisterBalance>["renderCell"] = (
     item,
@@ -138,32 +140,28 @@ export default function RegisterBalancesPage() {
         return (
           <div className="whitespace-nowrap leading-tight">
             <p>{shortDay(item.open_at ?? item.created_at)}</p>
-            <p className="text-xs text-soft-light">{shiftHours(item)}</p>
+            <p className="text-xs text-soft-light">
+              {shiftHours(item)}
+              {item.is_adjustment && (
+                <span title="Periodo de ajuste: no cuenta en el neto ni en las diferencias" className="ml-1.5 rounded border border-soft-light/30 px-1 text-[10px]">
+                  Ajuste
+                </span>
+              )}
+            </p>
           </div>
         );
       case "status":
         const status = item.status;
-        // Just a coloured dot: the state is in its tooltip (and the status tabs above already name them)
-        const statusTitle = REGISTER_BALANCE_STATUS_MAP[status].title;
+        // Plain coloured word; the column only exists on the "Todos" tab (the other tabs already name the state)
         return (
-          <div
-            className="flex items-center gap-2"
-            title={
-              item.is_adjustment
-                ? `${statusTitle} · Periodo de ajuste: no cuenta en el neto ni en las diferencias`
-                : statusTitle
-            }
+          <span
+            className={clsx(
+              "text-sm font-medium",
+              status === "OPEN" ? "text-soft-light" : status === "PENDING" ? "text-warning" : "text-success",
+            )}
           >
-            <span
-              role="img"
-              aria-label={statusTitle}
-              className={clsx(
-                "size-3 rounded-full",
-                status === "OPEN" ? "bg-default-400" : status === "PENDING" ? "bg-warning" : "bg-success",
-              )}
-            />
-            {item.is_adjustment && <span className="text-xs text-soft-light opacity-70">Ajuste</span>}
-          </div>
+            {REGISTER_BALANCE_STATUS_MAP[status].title}
+          </span>
         );
         {
           /* <p
