@@ -50,7 +50,7 @@ export async function pendingClips(branch: BusinessBranch): Promise<ClipJob[]> {
   const planned = await planClips(branch);
   const snap = await adminDb.collection("clips").where("branch", "==", branch).where("status", "==", "pending").get();
   // an old automatic window (the rules changed since) is no longer wanted
-  const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES && (d.data().manual || planned.has(d.id)))).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
+  const docs = snap.docs.filter((d) => (d.data().tries ?? 0) < MAX_TRIES && (d.data().manual || planned.has(d.id))).sort((a, b) => Number(!!b.data().manual) - Number(!!a.data().manual));
   return Promise.all(
     docs.map(async (d) => {
       const c = d.data();
