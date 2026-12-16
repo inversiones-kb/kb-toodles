@@ -150,7 +150,7 @@ func handle(cfg Config, j Job) (int64, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), end.Sub(start)+30*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cfg.FFmpeg, "-nostdin", "-y", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", rtspURL(cfg, j.Channel, start, end), "-c", "copy", tmp)
+	cmd := exec.CommandContext(ctx, cfg.FFmpeg, "-nostdin", "-y", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", rtspURL(cfg, j.Channel, start, end), "-map", "0:v:0", "-c:v", "copy", "-an", tmp)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		// ffmpeg echoes the URL, which holds the password: never log it
 		msg := strings.ReplaceAll(string(out), cfg.DVRPassword, "***")
