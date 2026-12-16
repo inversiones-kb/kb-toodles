@@ -1,11 +1,19 @@
-// clipper: run nightly on a branch's master machine (Task Scheduler). Asks the app which windows of
-// mismatched shifts still need their video, cuts each from the DVR with ffmpeg, uploads it with the
-// signed URL the app gave and reports back. Outbound only (no inbound port); the app decides what to cut.
+// clipper: runs on a branch's master machine. Asks the app which clips still need cutting, cuts each one
+// from the DVR with ffmpeg, uploads it with the signed URL the app gave and reports back. The app decides
+// what to cut; this program holds no Storage credentials.
+//
+// Two ways to run: with "listen" empty it does one pass and exits (manual tests, Task Scheduler); with
+// "listen" set it stays up like adn-agent: the app rings POST /run (HMAC-signed, no parameters, so it can
+// only make the clipper ask the app what is pending) and a pass also runs at start and every hour, so a
+// missed ring or an outage never loses a clip.
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +39,7 @@ type Config struct {
 	FFmpeg      string `json:"ffmpeg"`       // optional full path; default "ffmpeg"
 	MaxJobs     int    `json:"max_jobs"`     // optional: cut only this many per run (for tests); 0 = all
 	Parallel    int    `json:"parallel"`     // optional: clips cut at the same time (the DVR limits sessions); default 2
+	Listen      string `json:"listen"`       // optional, e.g. "127.0.0.1:8082": stay up and answer POST /run (localhost only; expose with Tailscale Funnel)
 }
 
 type Job struct {
@@ -45,7 +55,9 @@ var caracas = time.FixedZone("VET", -4*3600)
 
 // The DVR's HTTP download hands recorded video over at network speed (a 2 min clip in ~1 s, against real time over RTSP).
 func videoURL(c Config, channel int, start, end time.Time) string {
-	t := func(x time.Time) string { return strings.ReplaceAll(x.In(caracas).Format("2006-01-02 15:04:05"), " ", "%20") }
+	t := func(x time.Time) string {
+		return strings.ReplaceAll(x.In(caracas).Format("2006-01-02 15:04:05"), " ", "%20")
+	}
 	u := url.URL{Scheme: "http", User: url.UserPassword(c.DVRUser, c.DVRPassword), Host: c.DVRHost, Path: "/cgi-bin/loadfile.cgi"}
 	u.RawQuery = fmt.Sprintf("action=startLoad&channel=%d&startTime=%s&endTime=%s", channel, t(start), t(end))
 	return u.String()
@@ -68,10 +80,69 @@ func main() {
 	if cfg.FFmpeg == "" {
 		cfg.FFmpeg = "ffmpeg"
 	}
+	if cfg.Parallel < 1 {
+		cfg.Parallel = 2
+	}
 
+	if cfg.Listen == "" {
+		if err := runOnce(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
+	wake := make(chan struct{}, 1) // rings that arrive during a pass collapse into one more pass
+	ring := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"status":"ok"}`) })
+	mux.HandleFunc("/run", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !validBell(cfg.APIKey, r.Header.Get("x-clips-ts"), r.Header.Get("x-clips-sig"), time.Now()) {
+			http.Error(w, `{"success":false}`, http.StatusUnauthorized)
+			return
+		}
+		ring()
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, `{"success":true}`)
+	})
+	go func() { log.Fatal(http.ListenAndServe(cfg.Listen, mux)) }()
+	log.Printf("listening on %s", cfg.Listen)
+
+	tick := time.NewTicker(time.Hour)
+	ring() // a pass at start
+	for {
+		select {
+		case <-wake:
+		case <-tick.C:
+		}
+		if err := runOnce(cfg); err != nil {
+			log.Printf("pass failed: %v", err)
+		}
+	}
+}
+
+// The ring is the HMAC of its own timestamp with the shared clips key, valid for a minute. It carries
+// nothing else: the worst a replay can do is one more "ask the app what is pending".
+func validBell(key, ts, sig string, now time.Time) bool {
+	n, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || now.Sub(time.UnixMilli(n)).Abs() > time.Minute {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(ts))
+	got, err := hex.DecodeString(sig)
+	return err == nil && hmac.Equal(got, mac.Sum(nil))
+}
+
+// One pass: ask the app what is pending and cut, upload and report each clip.
+func runOnce(cfg Config) error {
 	jobs, err := pending(cfg)
 	if err != nil {
-		log.Fatalf("asking the app: %v", err)
+		return fmt.Errorf("asking the app: %w", err)
 	}
 	if cfg.MaxJobs > 0 && len(jobs) > cfg.MaxJobs {
 		jobs = jobs[:cfg.MaxJobs]
@@ -79,9 +150,6 @@ func main() {
 	log.Printf("%d clip(s) to cut", len(jobs))
 
 	var wg sync.WaitGroup
-	if cfg.Parallel < 1 {
-		cfg.Parallel = 2
-	}
 	sem := make(chan struct{}, cfg.Parallel) // the DVR limits simultaneous sessions
 	for _, j := range jobs {
 		wg.Add(1)
@@ -104,6 +172,7 @@ func main() {
 		}(j)
 	}
 	wg.Wait()
+	return nil
 }
 
 func api(cfg Config, method, path string, body any) ([]byte, error) {

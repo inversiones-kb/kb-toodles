@@ -7,5 +7,6 @@
   "dvr_password": "",
   "ffmpeg": "",
   "max_jobs": 0,
-  "parallel": 2
+  "parallel": 2,
+  "listen": ""
 }

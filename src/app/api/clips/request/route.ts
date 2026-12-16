@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ringClipper } from "@/lib/clipper-bell";
 import { requestClip } from "@/lib/clips";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { MAX_MANUAL_CLIP_MS, parseWhen } from "@/utils/clips";
@@ -15,7 +16,8 @@ export async function POST(req: NextRequest) {
   const ok = branch && Number.isInteger(b.channel) && b.channel! > 0 && end > start && +end - +start <= MAX_MANUAL_CLIP_MS && +end <= Date.now();
   if (!ok) return NextResponse.json({ success: false, message: "Datos inválidos: sucursal, canal, y una ventana pasada de máximo 30 min" }, { status: 400 });
   try {
-    return NextResponse.json({ success: true, id: await requestClip(branch, b.channel!, start, end) });
+    const id = await requestClip(branch, b.channel!, start, end);
+    return NextResponse.json({ success: true, id, rung: await ringClipper(branch) });
   } catch (error) {
     console.error("Clip request failed", error);
     return NextResponse.json({ success: false, message: "No se pudo guardar" }, { status: 500 });
