@@ -3,6 +3,7 @@
 import CardTitle from "@/components/home/CardTitle";
 import { SHIFT_TONE } from "@/components/payroll/shift-tone";
 import { MoneyInput } from "@/components/forms/MoneyInput";
+import { FIELD, SELECT_FIELD } from "@/components/forms/field-style";
 import { NoteModal } from "@/components/payroll/NoteModal";
 import { authFetch } from "@/lib/auth-fetch";
 import type { Attendance } from "@/lib/attendance";
@@ -62,15 +63,15 @@ function CorrectForm({ p, date, branch, onDone, simple }: { p: Person; date: str
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-layer-2 p-3">
       <div className="grid grid-cols-2 gap-2">
-        <Input size="sm" type="time" label="Hora de llegada" value={f.arrival} onValueChange={(v) => setF({ ...f, arrival: v })} />
-        <MoneyInput size="sm" label="Dinero inicial (pesos)" value={f.cash_in} onValueChange={(v) => setF({ ...f, cash_in: v })} />
-        <Input size="sm" type="time" label="Hora de salida" value={f.leave} onValueChange={(v) => setF({ ...f, leave: v })} />
-        {!simple && <MoneyInput size="sm" label="Salió con (pesos)" value={f.cash_out} onValueChange={(v) => setF({ ...f, cash_out: v })} />}
+        <Input variant="bordered" classNames={FIELD} size="sm" type="time" label="Hora de llegada" value={f.arrival} onValueChange={(v) => setF({ ...f, arrival: v })} />
+        <MoneyInput variant="bordered" classNames={FIELD} size="sm" label="Dinero inicial (pesos)" value={f.cash_in} onValueChange={(v) => setF({ ...f, cash_in: v })} />
+        <Input variant="bordered" classNames={FIELD} size="sm" type="time" label="Hora de salida" value={f.leave} onValueChange={(v) => setF({ ...f, leave: v })} />
+        {!simple && <MoneyInput variant="bordered" classNames={FIELD} size="sm" label="Salió con (pesos)" value={f.cash_out} onValueChange={(v) => setF({ ...f, cash_out: v })} />}
       </div>
       {!simple && f.expenses.map((e, i) => (
         <div key={i} className="flex items-center gap-2">
-          <MoneyInput size="sm" label="Gasto" value={e.amount} onValueChange={(v) => setExpense(i, { amount: v })} />
-          <Input size="sm" label="Concepto" value={e.concept} maxLength={80} onValueChange={(v) => setExpense(i, { concept: v })} />
+          <MoneyInput variant="bordered" classNames={FIELD} size="sm" label="Gasto" value={e.amount} onValueChange={(v) => setExpense(i, { amount: v })} />
+          <Input variant="bordered" classNames={FIELD} size="sm" label="Concepto" value={e.concept} maxLength={80} onValueChange={(v) => setExpense(i, { concept: v })} />
           <button type="button" className="cursor-pointer text-xs text-soft-light underline" onClick={() => setF({ ...f, expenses: f.expenses.filter((_, j) => j !== i) })}>
             quitar
           </button>
@@ -241,7 +242,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
       )}
 
       {d?.in_at && isAdmin && (
-        <Select
+        <Select variant="bordered" classNames={SELECT_FIELD}
           label="Turno que trabajó este día"
           description={(d.worked_shift ?? p.shift) === p.shift ? "Su turno de siempre." : "Distinto al suyo: ese día se paga con el sueldo de ese turno entre 30 (el propio de la persona, o el base)."}
           size="sm"
@@ -265,7 +266,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
               Ese día se le paga
             </Switch>
           )}
-          <Input size="sm" label="Nota" value={note} onValueChange={setNote} maxLength={300} />
+          <Input variant="bordered" classNames={FIELD} size="sm" label="Nota" value={note} onValueChange={setNote} maxLength={300} />
           <div className="flex gap-2">
             <Button size="sm" color="primary" onPress={() => mark("ABSENT", { justified, paid: justified && paid })}>
               Guardar falta
@@ -310,13 +311,13 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
       ))}
       {adding ? (
         <div className="flex flex-col gap-2">
-          <Select label="Qué pasó" size="sm" selectedKeys={[type]} disallowEmptySelection onSelectionChange={(k) => setType([...k][0] as Event["type"])}>
+          <Select variant="bordered" classNames={SELECT_FIELD} label="Qué pasó" size="sm" selectedKeys={[type]} disallowEmptySelection onSelectionChange={(k) => setType([...k][0] as Event["type"])}>
             {ADMIN_TYPES.map((t) => (
               <SelectItem key={t}>{EVENT_TYPES[t]}</SelectItem>
             ))}
           </Select>
-          {(type === "BONUS" || type === "DEDUCTION") && <MoneyInput size="sm" label="Monto en pesos" value={amount} onValueChange={setAmount} />}
-          <Input size="sm" label="Nota" value={eventNote} onValueChange={setEventNote} maxLength={300} />
+          {(type === "BONUS" || type === "DEDUCTION") && <MoneyInput variant="bordered" classNames={FIELD} size="sm" label="Monto en pesos" value={amount} onValueChange={setAmount} />}
+          <Input variant="bordered" classNames={FIELD} size="sm" label="Nota" value={eventNote} onValueChange={setEventNote} maxLength={300} />
           <div className="flex gap-2">
             <Button size="sm" color="primary" isDisabled={!eventNote.trim() || ((type === "BONUS" || type === "DEDUCTION") && !Number(amount))} onPress={addEvent}>
               Anotar
@@ -663,10 +664,10 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
             <IconClockHour4 size={18} /> Llegada: <span className="font-medium text-light">ahora, {to12h(caracasTime(new Date()))}</span>
           </p>
         ) : (
-          <Input type="time" label="Hora de llegada de ese día" value={time} onValueChange={setTime} />
+          <Input variant="bordered" classNames={FIELD} type="time" label="Hora de llegada de ese día" value={time} onValueChange={setTime} />
         )}
         {anomaly?.kind && <AnomalyBox title={ARRIVAL_TITLE[anomaly.kind]} lines={arrivalLines(p.shift, arrivalAt, anomaly)} note={note} onNote={setNote} required={!isAdmin} />}
-        <MoneyInput size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
+        <MoneyInput variant="bordered" classNames={FIELD} size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
       </div>
       <div className="flex flex-col gap-2">
         <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={(!isToday && !time) || needsNote} onPress={() => call({ correct: { arrival: arrivalAt, cash_in: Number(cash) || 0, ...(anomaly?.kind && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
@@ -701,7 +702,7 @@ function AnomalyBox({ title, lines, note, onNote, required }: { title: string; l
           {l}
         </p>
       ))}
-      <Input label={required ? "Escribe el motivo (obligatorio)" : "Motivo (opcional)"} placeholder="Ej.: cita médica, permiso del dueño, cubre a un compañero…" value={note} onValueChange={onNote} maxLength={300} />
+      <Input variant="bordered" classNames={FIELD} label={required ? "Escribe el motivo (obligatorio)" : "Motivo (opcional)"} placeholder="Ej.: cita médica, permiso del dueño, cubre a un compañero…" value={note} onValueChange={onNote} maxLength={300} />
     </div>
   );
 }
@@ -740,7 +741,7 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
           <span className="text-soft-light">Debería tener</span>
           <span className="font-medium">{money(expected)}</span>
         </div>
-        <MoneyInput size="sm" label="Dinero con el que sale (pesos)" value={count} onValueChange={setCount} />
+        <MoneyInput size="sm" variant="bordered" classNames={FIELD} label="Dinero con el que sale (pesos)" value={count} onValueChange={setCount} />
         {diff !== null && <p className={"text-sm font-medium " + (diff === 0 ? "text-success" : "text-danger")}>{diff === 0 ? "Cuadra" : diff > 0 ? `Le sobran ${money(diff)}` : `Le faltan ${money(-diff)}`}</p>}
       </div>
       <ExitPanel
@@ -802,8 +803,8 @@ function ExpensesPanel({ p, busy, put }: { p: Person; busy: boolean; put: (patch
     <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
       <p className="font-medium">Registrar un gasto de {p.name.split(" ")[0]}</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <MoneyInput size="sm" label="Monto (pesos)" value={amount} onValueChange={setAmount} />
-        <Input size="sm" label="¿En qué? (opcional)" value={concept} maxLength={80} onValueChange={setConcept} />
+        <MoneyInput size="sm" variant="bordered" classNames={FIELD} label="Monto (pesos)" value={amount} onValueChange={setAmount} />
+        <Input size="sm" variant="bordered" classNames={FIELD} label="¿En qué? (opcional)" value={concept} maxLength={80} onValueChange={setConcept} />
         <Button color="primary" size="lg" className="shrink-0 font-medium" isLoading={busy} isDisabled={!(Number(amount) >= 1)} onPress={add}>
           Agregar
         </Button>
@@ -1021,10 +1022,10 @@ function NewEmployee({ branch, isOpen, onClose, onCreated }: { branch: BusinessB
         <ModalHeader>Registrar un empleado nuevo</ModalHeader>
         <ModalBody className="gap-3 pb-6">
           <div className="grid grid-cols-2 gap-2">
-            <Input label="Nombre" value={name} onValueChange={setName} maxLength={60} />
-            <Input label="Apellido" value={last} onValueChange={setLast} maxLength={60} />
+            <Input variant="bordered" classNames={FIELD} label="Nombre" value={name} onValueChange={setName} maxLength={60} />
+            <Input variant="bordered" classNames={FIELD} label="Apellido" value={last} onValueChange={setLast} maxLength={60} />
           </div>
-          <MoneyInput label="Cédula" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} />
+          <MoneyInput variant="bordered" classNames={FIELD} label="Cédula" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} />
           {inPayroll && (
             <Tabs aria-label="Turno" selectedKey={shift} onSelectionChange={(k) => setShift(k as Shift)} variant="solid" fullWidth classNames={{ tabList: "w-full", tab: "h-14 flex-1 cursor-pointer px-0", tabContent: "w-full text-center" }}>
               {(["MORNING", "AFTERNOON", "FULL"] as Shift[]).map((k) => (
@@ -1104,7 +1105,7 @@ function NewCashierUser({ branch, isOpen, onClose }: { branch: BusinessBranch; i
           ) : people.length === 0 ? (
             <p className="text-sm text-soft-light">Todos los empleados de esta tienda ya tienen usuario.</p>
           ) : (
-            <Select label="Empleado" placeholder="Elige a quién" selectedKeys={id ? [id] : []} onSelectionChange={(k) => setId(String([...k][0] ?? ""))}>
+            <Select variant="bordered" classNames={SELECT_FIELD} label="Empleado" placeholder="Elige a quién" selectedKeys={id ? [id] : []} onSelectionChange={(k) => setId(String([...k][0] ?? ""))}>
               {people.map((p) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
             </Select>
           )}
@@ -1306,7 +1307,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
           <ModalHeader>{p.name}</ModalHeader>
           <ModalBody className="gap-5 px-6 pb-8">
             <p className="text-base">¿Marcar que no vino hoy?</p>
-            <Input label="Motivo para la administradora (opcional)" placeholder="Ej.: avisó que estaba enferma, no avisó…" value={absentNote} onValueChange={setAbsentNote} maxLength={300} />
+            <Input variant="bordered" classNames={FIELD} label="Motivo para la administradora (opcional)" placeholder="Ej.: avisó que estaba enferma, no avisó…" value={absentNote} onValueChange={setAbsentNote} maxLength={300} />
             <div className="flex gap-2">
               <Button
                 color="danger"

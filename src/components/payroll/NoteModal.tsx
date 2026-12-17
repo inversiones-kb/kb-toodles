@@ -1,5 +1,6 @@
 "use client";
 
+import { FIELD } from "@/components/forms/field-style";
 import { authFetch } from "@/lib/auth-fetch";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { caracasTime, dayLabel } from "@/utils/payroll";
@@ -96,7 +97,7 @@ export function NoteModal({ branch, date, minDate, people, initialId, onClose, o
               ))}
             </div>
           )}
-          <Input autoFocus size="sm" label={ids.length > 1 && cfg.placeholderMany ? cfg.placeholderMany : cfg.placeholder} value={note} onValueChange={setNote} maxLength={300} />
+          <Input variant="bordered" classNames={FIELD} autoFocus size="sm" label={ids.length > 1 && cfg.placeholderMany ? cfg.placeholderMany : cfg.placeholder} value={note} onValueChange={setNote} maxLength={300} />
           {suggested.length > 0 && (
             <div className="-mt-2 flex flex-wrap gap-1.5">
               {suggested.map((r) => (
@@ -109,7 +110,7 @@ export function NoteModal({ branch, date, minDate, people, initialId, onClose, o
 
           <div className="grid grid-cols-2 gap-2">
             <DatePicker size="sm" label="Día" value={parseDate(day)} minValue={parseDate(minDate)} maxValue={parseDate(date)} onChange={(v) => v && setDay(v.toString())} />
-            <Input type="time" size="sm" label="Hora" value={time} onValueChange={setTime} />
+            <Input variant="bordered" classNames={FIELD} type="time" size="sm" label="Hora" value={time} onValueChange={setTime} />
           </div>
 
           {cfg.many && (
@@ -121,7 +122,7 @@ export function NoteModal({ branch, date, minDate, people, initialId, onClose, o
                   </Chip>
                 ))}
               </div>
-              <Input size="sm" placeholder="Agregar a otra persona…" value={adding} onValueChange={setAdding} startContent={<IconUserPlus size={16} className="text-soft-light" />} endContent={adding ? <IconX size={14} className="cursor-pointer text-soft-light" onClick={() => setAdding("")} /> : null} />
+              <Input variant="bordered" classNames={FIELD} size="sm" placeholder="Agregar a otra persona…" value={adding} onValueChange={setAdding} startContent={<IconUserPlus size={16} className="text-soft-light" />} endContent={adding ? <IconX size={14} className="cursor-pointer text-soft-light" onClick={() => setAdding("")} /> : null} />
               {matches.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {matches.map((p) => (
