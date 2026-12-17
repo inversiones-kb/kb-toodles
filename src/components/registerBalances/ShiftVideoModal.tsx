@@ -93,6 +93,59 @@ export default function ShiftVideoModal({
   );
 }
 
+const chip =
+  "rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-foreground whitespace-nowrap";
+
+// What the video is of, most important first: the amount and what it was for (an expense) or the register (a shift's
+// count), then who / when as small tags, and last the minutes the video covers.
+function Heading({ meta, clip }: { meta: ClipMeta; clip: ClipInfo }) {
+  const when = meta.expense?.at ?? meta.closed ?? meta.opened;
+  return (
+    <>
+      {meta.expense ? (
+        <div className="flex flex-col">
+          <span className="text-2xl font-semibold leading-tight">
+            {money(meta.expense.amount, meta.expense.currency)}
+          </span>
+          <span className="text-base font-normal text-soft-light">
+            {meta.expense.description.trim() || "Sin concepto"}
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-col">
+          <span className="text-2xl font-semibold leading-tight">
+            Caja #{meta.caja}
+          </span>
+          {meta.cashier ? (
+            <span className="text-base font-normal text-soft-light">
+              {meta.cashier}
+            </span>
+          ) : null}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {meta.expense ? <span className={chip}>Caja #{meta.caja}</span> : null}
+        {meta.expense && meta.cashier ? (
+          <span className={chip}>{meta.cashier}</span>
+        ) : null}
+        {when ? <span className={chip}>{day(when)}</span> : null}
+        {meta.expense ? (
+          <span className={chip}>{hm(meta.expense.at)}</span>
+        ) : meta.opened && meta.closed ? (
+          <span className={chip}>
+            Turno {hm(meta.opened)} – {hm(meta.closed)}
+          </span>
+        ) : null}
+      </div>
+      {clip.status === "done" ? (
+        <span className="text-xs font-normal text-soft-light">
+          Video: {hm(clip.start!)} a {hm(clip.end!)}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 function Body({
   base,
   title,
@@ -156,39 +209,11 @@ function Body({
 
   return (
     <>
-      <ModalHeader className="flex flex-col items-start gap-1 pr-12">
-        <span>{title}</span>
-        {clip?.meta ? (
-          <div className="flex flex-col gap-0.5 text-sm font-normal text-soft-light">
-            <span>
-              Caja #{clip.meta.caja}
-              {clip.meta.cashier ? " · " + clip.meta.cashier : ""}
-              {" · " +
-                day(
-                  clip.meta.expense?.at ??
-                    clip.meta.closed ??
-                    clip.meta.opened ??
-                    new Date().toISOString(),
-                )}
-            </span>
-            {clip.meta.expense ? (
-              <span>
-                {hm(clip.meta.expense.at)} ·{" "}
-                {money(clip.meta.expense.amount, clip.meta.expense.currency)} ·{" "}
-                {clip.meta.expense.description.trim() || "sin concepto"}
-              </span>
-            ) : clip.meta.opened && clip.meta.closed ? (
-              <span>
-                Turno {hm(clip.meta.opened)} a {hm(clip.meta.closed)}
-              </span>
-            ) : null}
-            {clip.status === "done" ? (
-              <span>
-                Video {hm(clip.start!)} a {hm(clip.end!)}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+      <ModalHeader className="flex flex-col items-start gap-1.5 pr-12">
+        <span className="text-xs font-medium uppercase tracking-wide text-soft-light">
+          {title}
+        </span>
+        {clip?.meta ? <Heading meta={clip.meta} clip={clip} /> : null}
       </ModalHeader>
 
       <ModalBody>
