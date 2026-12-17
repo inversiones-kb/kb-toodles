@@ -29,6 +29,7 @@ type ClipInfo = {
   end?: string;
   channel?: number;
   meta?: ClipMeta;
+  expired?: boolean;
 };
 type ClipMeta = {
   caja: number;
@@ -230,12 +231,19 @@ function Body({
           <div className={stage}>
             <IconVideoOff size={40} className="text-soft-light" />
             <p>
-              {clip.can_request
-                ? title === "Video del gasto"
-                  ? "Todavía no hay video de este gasto."
-                  : "Todavía no hay video de este cierre."
-                : "Esta caja no tiene cámara."}
+              {clip.expired
+                ? "El video ya no está guardado: se borra a los 3 días."
+                : clip.can_request
+                  ? title === "Video del gasto"
+                    ? "Todavía no hay video de este gasto."
+                    : "Todavía no hay video de este cierre."
+                  : "Esta caja no tiene cámara."}
             </p>
+            {clip.expired && clip.can_request ? (
+              <p className="text-sm text-soft-light">
+                Puedes pedirlo de nuevo mientras el DVR conserve esa hora.
+              </p>
+            ) : null}
             {clip.can_request ? (
               <Button
                 color="primary"

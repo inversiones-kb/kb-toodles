@@ -16,7 +16,11 @@ const SINCE_DAYS = 3; // never chase a window the DVR no longer has; matches the
 const MAX_TRIES = 3;
 const bucket = () => getStorage(getAdminApp()).bucket(process.env.FIREBASE_STORAGE_BUCKET || `${process.env.FIREBASE_PROJECT_ID}.firebasestorage.app`);
 const pathOf = (branch: string, id: string) => `clips/${branch}/${id}.mp4`;
+const FRESH_MS = 2.9 * 24 * 3600e3; // the bucket deletes clips after 3 days: a "done" doc older than this has no file any more
 const toDate = (v: unknown) => (v as { toDate?: () => Date })?.toDate?.() ?? new Date(v as string);
+
+/** A done clip whose file is still in the bucket. */
+const isFresh = (c: FirebaseFirestore.DocumentData) => c.status === "done" && Date.now() - toDate(c.done_at ?? c.end).getTime() < FRESH_MS;
 
 export type ClipJob = { id: string; channel: number; start: string; end: string; upload_url: string };
 
@@ -87,7 +91,7 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
 
 /** Which shift (and expense) a video belongs to, for the modal's heading. */
 export type ClipMeta = { caja: number; cashier: string; opened?: string; closed?: string; expense?: { description: string; amount: number; currency: string; at: string; ago?: number } };
-export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number; meta?: ClipMeta };
+export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number; meta?: ClipMeta; /** It existed but the bucket already deleted it (clips live 3 days). */ expired?: boolean };
 
 const iso = (v: unknown) => (v ? toDate(v).toISOString() : undefined);
 const firstWords = (u?: { name?: string; last_name?: string }) => `${String(u?.name ?? "").split(" ")[0]} ${String(u?.last_name ?? "").split(" ")[0]}`.trim();
@@ -106,9 +110,12 @@ export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   const can_request = !!b && !b.is_deleted && shiftHasCamera(b);
   // the shortest done clip wins: a shift is covered by its own 30 min, not by an older merged one
   const length = (d: { data: () => FirebaseFirestore.DocumentData }) => toDate(d.data().end).getTime() - toDate(d.data().start).getTime();
-  const doc = snap.docs.filter((d) => d.data().status === "done").sort((x, y) => length(x) - length(y))[0];
+  const doc = snap.docs.filter((d) => isFresh(d.data())).sort((x, y) => length(x) - length(y))[0];
   const meta = shiftMeta(b);
-  if (!doc) return { status: snap.empty ? "none" : "pending", can_request, meta };
+  if (!doc) {
+    if (snap.docs.some((d) => d.data().status === "pending")) return { status: "pending", can_request, meta };
+    return { status: "none", can_request, meta, expired: snap.docs.some((d) => d.data().status === "done") };
+  }
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
   return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number, meta };
@@ -128,7 +135,7 @@ export async function requestShiftClip(balanceId: string, force: boolean): Promi
   const ref = adminDb.collection("clips").doc(clipId(b.branch, w));
   const cur = (await ref.get()).data();
   const same = !!cur && toDate(cur.end).getTime() === w.end.getTime();
-  if (cur?.status === "done" && same && !force) return { ok: true, branch: b.branch };
+  if (cur && isFresh(cur) && same && !force) return { ok: true, branch: b.branch };
   await ref.set(
     {
       branch: b.branch, channel: w.channel, start: w.start, end: w.end,
@@ -158,14 +165,15 @@ export async function shiftsWithClip(branch: BusinessBranch): Promise<string[]> 
 type Ensure = "ok" | "new" | "early" | "nocamera"; // "new": a pending clip was just made (or re-opened)
 
 /** Makes (or keeps) the clip doc of an expense. Its window must be over: the DVR cannot give a future minute. `force` cuts it again. */
-async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force = false): Promise<Ensure> {
+async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force = false, auto = false): Promise<Ensure> {
   const w = expenseWindow(e, CAMERA_CHANNEL[branch]);
   if (!w) return "nocamera";
   if (w.end.getTime() > Date.now()) return "early";
   const ref = adminDb!.collection("clips").doc(clipId(branch, w));
   const cur = (await ref.get()).data();
   const expense_ids = Array.from(new Set([...((cur?.expense_ids as string[]) ?? []), e.id]));
-  if (cur?.status === "done" && !force) {
+  // the automatic pass leaves a done clip alone even if its file expired; an admin asking for it cuts it again
+  if (cur?.status === "done" && !force && (auto || isFresh(cur))) {
     if (expense_ids.length !== (cur.expense_ids ?? []).length) await ref.update({ expense_ids });
     return "ok";
   }
@@ -186,15 +194,13 @@ async function planExpenseClips(branch: BusinessBranch, sinceMs = SINCE_DAYS * 8
   let made = 0;
   for (const d of snap.docs) {
     const x = d.data();
-    if (x.branch === branch && !x.is_deleted && wantsAutoClip(x as ClipExpense) && (await ensureExpenseClip(branch, asExpense(d.id, x))) === "new") made++;
+    if (x.branch === branch && !x.is_deleted && wantsAutoClip(x as ClipExpense) && (await ensureExpenseClip(branch, asExpense(d.id, x), false, true)) === "new") made++;
   }
   return made;
 }
 
 /** For the scheduler: big expenses of the last 2 hours whose window has just ended become clips; says how many are new (the caller rings the clipper). */
 export const planRecentExpenseClips = (branch: BusinessBranch) => planExpenseClips(branch, 2 * 3600e3);
-
-const FRESH_MS = 2.9 * 24 * 3600e3; // the bucket deletes clips after 3 days
 
 /** What the expense's video is: none, on its way, or a one-hour link. Same shape as a shift's. */
 export async function expenseClipInfo(expenseId: string): Promise<ClipInfo> {
@@ -209,8 +215,11 @@ export async function expenseClipInfo(expenseId: string): Promise<ClipInfo> {
   const w = x ? expenseWindow(asExpense(exp.id, x), CAMERA_CHANNEL[x.branch as BusinessBranch] ?? {}) : null;
   const current = w ? snap.docs.find((d) => d.id === clipId(x!.branch, w)) : undefined;
   const docs = current ? [current] : snap.docs;
-  const done = docs.find((d) => d.data().status === "done" && d.data().done_at && Date.now() - toDate(d.data().done_at).getTime() < FRESH_MS);
-  if (!done) return { status: docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request, meta };
+  const done = docs.find((d) => isFresh(d.data()));
+  if (!done) {
+    if (docs.some((d) => d.data().status === "pending")) return { status: "pending", can_request, meta };
+    return { status: "none", can_request, meta, expired: docs.some((d) => d.data().status === "done") };
+  }
   const c = done.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
   return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number, meta };
