@@ -804,7 +804,7 @@ function ExpensesPanel({ p, busy, put }: { p: Person; busy: boolean; put: (patch
       <p className="font-medium">Registrar un gasto de {p.name.split(" ")[0]}</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <MoneyInput size="sm" variant="bordered" classNames={FIELD} label="Monto (pesos)" value={amount} onValueChange={setAmount} />
-        <Input size="sm" variant="bordered" classNames={FIELD} label="¿En qué? (opcional)" value={concept} maxLength={80} onValueChange={setConcept} />
+        <Input size="sm" variant="bordered" classNames={FIELD} label="¿En qué?" value={concept} maxLength={80} onValueChange={setConcept} />
         <Button color="primary" size="lg" className="shrink-0 font-medium" isLoading={busy} isDisabled={!(Number(amount) >= 1)} onPress={add}>
           Agregar
         </Button>
