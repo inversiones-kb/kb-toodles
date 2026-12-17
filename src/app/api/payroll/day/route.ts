@@ -211,8 +211,8 @@ async function changeExpenses(staff: { uid: string; role: string; extra: string[
   const next = added ? [...before, { amount: added.amount, concept: added.concept, at: now }] : before.filter((e) => e.at !== gone);
   if (next.length === before.length) return fail(field === "income" ? "Ese ingreso ya no está." : "Ese gasto ya no está.", 404);
   const patch: Record<string, unknown> = { [field]: next };
-  const diff = cashDay({ ...a, [field]: next }).diff;
-  if (diff !== null) patch.cash_diff = diff;
+  const day = cashDay({ ...a, [field]: next });
+  if (day.diff !== null) Object.assign(patch, { cash_diff: day.diff, cash_parts: day.parts });
   if (gone) patch.corrections = [...(a.corrections ?? []), { by: staff.uid, at: now, was: { [field]: before } }];
   await ref.update(patch);
   return NextResponse.json({ success: true });
@@ -265,8 +265,8 @@ async function correct(staff: { uid: string; role: string; extra: string[]; bran
   if (c.expenses) next.expenses = c.expenses.map((e, i) => ({ ...e, at: before?.expenses?.[i]?.at ?? new Date().toISOString() }));
   if (c.leave !== undefined) Object.assign(next, { leave: c.leave, out_at: instant(c.leave) });
   if (c.cash_out !== undefined) next.cash_out = c.cash_out;
-  const measured = cashDay(next).diff;
-  if (measured !== null) next.cash_diff = measured;
+  const measured = cashDay(next);
+  if (measured.diff !== null) Object.assign(next, { cash_diff: measured.diff, cash_parts: measured.parts });
   const keys = ["arrival", "cash_in", "expenses", "leave", "cash_out", "status"] as const;
   const was = Object.fromEntries(keys.map((k) => [k, before?.[k] ?? null]));
   const log = [...(before?.corrections ?? []), { by: staff.uid, at: new Date().toISOString(), was }];

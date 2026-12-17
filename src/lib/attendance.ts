@@ -39,6 +39,8 @@ export type Attendance = {
   out_at?: string;
   cash_out?: number;
   cash_diff?: number;
+  /** The difference of each counted part of the day (morning counted at lunch, then the afternoon at the exit); `cash_diff` is their sum. */
+  cash_parts?: number[];
   /** The admin looked at a difference in their money. */
   cash_reviewed?: boolean;
   /** The store administrator saw them and confirmed their money before they left. */
@@ -85,8 +87,8 @@ export async function settleRequest(employeeId: string, date: string, counted: n
     patch.breaks = breaks;
   }
   // The difference of the day: every counted part (lunch and exit) against what they should have had (see `cashDay`).
-  const diff = cashDay({ ...a, ...patch } as Attendance).diff;
-  if (diff !== null) patch.cash_diff = diff;
+  const day = cashDay({ ...a, ...patch } as Attendance);
+  if (day.diff !== null) Object.assign(patch, { cash_diff: day.diff, cash_parts: day.parts });
   await ref.set(patch, { merge: true });
   return { ...a, ...patch } as Attendance;
 }

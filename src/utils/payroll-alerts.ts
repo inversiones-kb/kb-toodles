@@ -1,5 +1,5 @@
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES } from "../types/businessBranch.types";
-import { dayLabel, lateAlert } from "./payroll";
+import { dayLabel, lateAlert, cashOff, cashDiffWords } from "./payroll";
 import type { TodayItem } from "./today";
 
 // What the "Hoy" board says about people: only what the admin has to act on.
@@ -8,11 +8,12 @@ export const ALERT_DAYS = 7;
 export const LATE_REPEATS = 3;
 export const LATE_WINDOW_DAYS = 15;
 
-export type AlertDay = { employee_id: string; name: string; branch: string; date: string; status: string; justified?: boolean; late_min?: number; shift?: string; worked_shift?: string | null; cash_diff?: number; cash_reviewed?: boolean };
+export type AlertDay = { employee_id: string; name: string; branch: string; date: string; status: string; justified?: boolean; late_min?: number; shift?: string; worked_shift?: string | null; cash_diff?: number; cash_parts?: number[]; cash_reviewed?: boolean };
 export type AlertEvent = { employee_id: string; name: string; branch: string; date: string; type: string; note?: string; reviewed_at?: string };
 
 const daysAgo = (today: string, n: number) => new Date(Date.parse(today + "T00:00:00Z") - n * 864e5).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plain = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 const cop = (n: number) => (n < 0 ? "−" : "+") + "$" + new Intl.NumberFormat("es-VE").format(Math.abs(n));
 const first = (name: string) => name.split(" ")[0];
 
@@ -37,14 +38,14 @@ export function payrollAlerts(days: AlertDay[], events: AlertEvent[], today: str
         href: href(absent.sort((x, y) => y.date.localeCompare(x.date))[0].date),
       });
 
-    const off = mine.filter((d) => d.cash_diff && !d.cash_reviewed && d.date >= recent);
+    const off = mine.filter((d) => cashOff(d) && !d.cash_reviewed && d.date >= recent);
     if (off.length)
       items.push({
         id: `cash:${b}`,
         area: "nomina",
         tone: "danger",
         title: `${title}: ${plural(off.length, "empleado con el dinero sin cuadrar", "empleados con el dinero sin cuadrar")}`,
-        detail: off.map((d) => `${first(d.name)} ${cop(d.cash_diff!)}`).join(" · "),
+        detail: off.map((d) => `${first(d.name)} ${(d.cash_parts?.length ?? 0) > 1 ? cashDiffWords(d, plain) : cop(d.cash_diff!)}`).join(" · "),
         href: href(off.sort((x, y) => y.date.localeCompare(x.date))[0].date),
       });
 

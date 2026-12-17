@@ -11,7 +11,7 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
+import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, cashOff, cashDiffWords, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
 import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -141,7 +141,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
     onSaved();
   };
   const late = !!d && lateAlert(d);
-  const noMatch = d?.cash_diff != null && d.cash_diff !== 0;
+  const noMatch = !!d && cashOff(d);
 
   const [open, setOpen] = useState(!!defaultOpen);
   const onShift = !!d?.in_at && !d.leave;
@@ -156,7 +156,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
         : onShift
           ? `Llegó ${to12h(d.arrival)} · debería tener ${money(expected)}`
           : d.in_at
-            ? `${to12h(d.arrival)} – ${to12h(d.leave!)}${noMatch ? ` · ${d.cash_diff! > 0 ? "le sobran" : "le faltan"} ${money(Math.abs(d.cash_diff!))}` : " · cuadra"}`
+            ? `${to12h(d.arrival)} – ${to12h(d.leave!)}${noMatch ? ` · ${cashDiffWords(d, money)}` : " · cuadra"}`
             : d.status === "PRESENT" ? "Presente, marcado a mano (sin hora de llegada)" : STATUS[d.status];
   const needsLook = noMatch && !d?.cash_reviewed;
 
@@ -215,7 +215,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
           )}
           {noMatch && (
             <div className="flex flex-wrap items-center gap-2">
-              <p className={d.cash_reviewed ? "text-soft-light" : "text-error"}>No cuadra: {d.cash_diff! > 0 ? "le sobran " : "le faltan "}{money(Math.abs(d.cash_diff!))}</p>
+              <p className={d.cash_reviewed ? "text-soft-light" : "text-error"}>No cuadra: {cashDiffWords(d, money)}</p>
               <Button size="sm" variant="flat" onPress={review}>
                 {d.cash_reviewed ? "Revisado ✓" : "Marcar revisado"}
               </Button>
@@ -1029,14 +1029,14 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
               <>
                 <Row label="Salió" value={to12h(d.leave)} />
                 {d.cash_out != null && <Row label="Dinero con el que salió" value={money(d.cash_out)} />}
-                {d.cash_out != null && <Row label="Diferencia" value={d.cash_diff ? `${d.cash_diff > 0 ? "le sobran" : "le faltan"} ${money(Math.abs(d.cash_diff))}` : "cuadra"} strong />}
+                {d.cash_out != null && <Row label="Diferencia" value={cashDiffWords(d, money)} strong />}
               </>
             )}
           </>
         )}
         {d.note && <p className="text-sm text-soft-light">Nota: {d.note}</p>}
       </div>
-      {!locked && d.leave && d.cash_diff != null && d.cash_diff !== 0 && !d.cash_reviewed && (
+      {!locked && d.leave && cashOff(d) && !d.cash_reviewed && (
         <Button color="danger" variant="flat" isLoading={busy} onPress={() => put({ cash_reviewed: true })}>
           Marcar diferencia como revisada
         </Button>

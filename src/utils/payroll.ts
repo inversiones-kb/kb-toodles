@@ -166,7 +166,8 @@ export type CashBreak = { out_at: string; out_cash?: number; back_at?: string; b
  * When the administrator counts them going to lunch, that count settles the morning (its difference is kept) and the account is left in peace: the
  * afternoon starts from what they bring back if she records it ("back_cash": they may have left money at home and return with another amount), otherwise
  * from the count they left with. Nothing counted at lunch: the morning just flows on. At the exit the last part is measured against her count.
- * `expected` is what they should have right now; `diff` adds the differences of every counted part (null while nothing was counted).
+ * `expected` is what they should have right now; `parts` are the differences of the counted parts (morning, then afternoon) and `diff` their sum (null
+ * while nothing was counted). Each part is its own account (owner decision 2026-12-17): a shortage of one never cancels a surplus of the other, see `cashOff`.
  */
 export function cashDay(a: { cash_in?: number; expenses?: CashMove[]; income?: CashMove[]; breaks?: CashBreak[]; cash_out?: number | null }) {
   const net = (from: number, to: number) => {
@@ -179,14 +180,12 @@ export function cashDay(a: { cash_in?: number; expenses?: CashMove[]; income?: C
   };
   let start = a.cash_in ?? 0;
   let since = -Infinity;
-  let diff = 0;
-  let counted = false;
+  const parts: number[] = [];
   for (const b of a.breaks ?? []) {
     const out = Date.parse(b.out_at);
     const expected = start + net(since, out);
     if (b.out_cash != null) {
-      diff += b.out_cash - expected;
-      counted = true;
+      parts.push(b.out_cash - expected);
       start = b.out_cash;
     } else start = expected;
     if (b.back_cash != null) {
@@ -195,9 +194,17 @@ export function cashDay(a: { cash_in?: number; expenses?: CashMove[]; income?: C
     } else since = out;
   }
   const expected = start + net(since, Infinity);
-  if (a.cash_out != null) {
-    diff += a.cash_out - expected;
-    counted = true;
-  }
-  return { expected, diff: counted ? diff : null };
+  if (a.cash_out != null) parts.push(a.cash_out - expected);
+  return { expected, diff: parts.length ? parts.reduce((s, x) => s + x, 0) : null, parts };
+}
+
+type CashFields = { cash_diff?: number | null; cash_parts?: number[] | null };
+/** Does any counted part of the day not match? (The sum alone could hide a shortage behind a surplus.) */
+export const cashOff = (a: CashFields) => !!a.cash_parts?.some((x) => x !== 0) || (a.cash_diff ?? 0) !== 0;
+/** The difference in words: "le faltan $6.000", or with two counted parts "Mañana: faltan $6.000 · Tarde: sobran $6.000". */
+export function cashDiffWords(a: CashFields, fmt: (n: number) => string) {
+  const word = (x: number, plural: boolean) => (x === 0 ? "cuadra" : `${plural ? (x > 0 ? "sobran" : "faltan") : x > 0 ? "le sobran" : "le faltan"} ${fmt(Math.abs(x))}`);
+  const parts = a.cash_parts ?? [];
+  if (parts.length > 1) return parts.map((x, i) => `${i === 0 ? "Mañana" : "Tarde"}: ${word(x, true)}`).join(" · ");
+  return word(parts.length === 1 ? parts[0] : (a.cash_diff ?? 0), false);
 }

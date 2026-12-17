@@ -4,7 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, onLunch } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
-import { lateAlert, caracasTime } from "@/utils/payroll";
+import { lateAlert, cashOff, caracasTime } from "@/utils/payroll";
 
 // What the day sheet shows for today at a glance: arrival, the money they came with, their own expenses, lunch and the exit hour.
 function detail(a: Attendance) {
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
   for (const d of marks.docs) {
     const a = d.data() as Attendance;
     if (a.branch !== branch.data) continue;
-    (days[a.employee_id] ??= {})[a.date] = { s: a.status, in: !!a.in_at, on: !!a.in_at && !a.leave, lunch: onLunch(a), rv: a.cash_diff != null && a.cash_diff !== 0 && !a.cash_reviewed, late: lateAlert(a), j: !!a.justified, ...detail(a) };
+    (days[a.employee_id] ??= {})[a.date] = { s: a.status, in: !!a.in_at, on: !!a.in_at && !a.leave, lunch: onLunch(a), rv: cashOff(a) && !a.cash_reviewed, late: lateAlert(a), j: !!a.justified, ...detail(a) };
   }
   const employees = people.docs
     .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status) && d.data().in_payroll !== false)
