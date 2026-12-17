@@ -31,6 +31,9 @@ const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 
 const STATUS: Record<Attendance["status"], string> = { PRESENT: "Presente", ABSENT: "Falta", REST: "Descanso", WORKED_REST: "Trabajó su descanso" };
 
+/** What a row of "Hoy" opens: the expenses window, the exit window, or the review of money after they left. */
+type Act = "expenses" | "exit" | "review";
+
 type Fix = { arrival: string; cash_in: string; leave: string; cash_out: string; expenses: { amount: string; concept: string }[] };
 
 // Fixes what the person wrote at the post, or records a day they forgot. The old values stay in the record (who changed it and when).
@@ -487,7 +490,7 @@ function FullQuincena({ sheet, dates, onOpen, onClose }: { sheet: Sheet; dates: 
   );
 }
 
-function Notebook({ sheet, shifts, date, branch, onOpen, onNote, onAct, onSaved }: { sheet: Sheet | null; shifts: Shift[] | null; date: string; branch: BusinessBranch; onOpen: (id: string, d: string) => void; onNote: (id: string) => void; onAct: (id: string) => void; onSaved: () => void }) {
+function Notebook({ sheet, shifts, date, branch, onOpen, onNote, onAct, onSaved }: { sheet: Sheet | null; shifts: Shift[] | null; date: string; branch: BusinessBranch; onOpen: (id: string, d: string) => void; onNote: (id: string) => void; onAct: (id: string, act: Act) => void; onSaved: () => void }) {
   const user = useAuthStore((st) => st.user);
   const isAdmin = !!user && rolesOf(user).includes("ADMIN");
   const dates = quincenaDates(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8, 10) <= 15 ? 1 : 2);
@@ -809,6 +812,75 @@ function ExpensesPanel({ p, busy, put }: { p: Person; busy: boolean; put: (patch
   );
 }
 
+async function putDay(employee_id: string, date: string, patch: object) {
+  const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id, date, ...patch }) });
+  if (!res.ok) {
+    toast.error("No se pudo guardar");
+    return false;
+  }
+  return true;
+}
+
+/** Expenses or exit of one person, each in its own small window (so saving one thing never makes the other wait). */
+function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit"; p: Person; date: string; onSaved: () => void; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const d = p.day;
+  const put = async (patch: object) => {
+    setBusy(true);
+    const ok = await putDay(p.id, date, patch);
+    setBusy(false);
+    if (ok) {
+      onSaved();
+      if ("end_cash" in patch) onClose();
+    }
+    return ok;
+  };
+  const spent = (d?.expenses ?? []).reduce((t, e) => t + e.amount, 0);
+  const first = p.name.split(" ")[0];
+  return (
+    <Modal isOpen onClose={onClose} placement="center" size="lg" scrollBehavior="inside">
+      <ModalContent>
+        <ModalHeader>{act === "expenses" ? `Gastos de ${first}` : `Salida de ${first}`}</ModalHeader>
+        <ModalBody className="gap-4 px-6 pb-6">
+          {!d ? null : act === "expenses" ? (
+            <>
+              <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
+                <div className="flex justify-between gap-4">
+                  <span className="text-soft-light">Llegó con</span>
+                  <span>{money(d.cash_in ?? 0)}</span>
+                </div>
+                {(d.expenses ?? []).map((e) => (
+                  <p key={e.at} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
+                    <span>
+                      {to12h(caracasTime(new Date(e.at)))} · {e.concept || "Sin concepto"}
+                    </span>
+                    <span className="flex items-baseline gap-3">
+                      − {money(e.amount)}
+                      <button type="button" className="cursor-pointer text-xs underline disabled:opacity-50" disabled={busy} onClick={() => put({ remove_expense: e.at })}>
+                        quitar
+                      </button>
+                    </span>
+                  </p>
+                ))}
+                <div className="flex justify-between gap-4 font-medium">
+                  <span className="text-soft-light">Debería tener ahora</span>
+                  <span>{money((d.cash_in ?? 0) - spent)}</span>
+                </div>
+              </div>
+              <ExpensesPanel p={p} busy={busy} put={put} />
+              <Button size="lg" variant="flat" onPress={onClose}>
+                Listo
+              </Button>
+            </>
+          ) : (
+            <EndPanel p={p} d={d} busy={busy} put={put} />
+          )}
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
 function ExitPanel({ title, hint, button, busy, disabled, warn, onGo }: { title: string; hint: string; button: string; busy: boolean; disabled?: boolean; warn?: boolean; onGo: () => void }) {
   return (
     <div className="flex flex-col gap-2" aria-label={title}>
@@ -888,17 +960,10 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
                   {e.at ? time(e.at) + " · " : ""}
                   {e.concept || "Sin concepto"}
                 </span>
-                <span className="flex items-baseline gap-3">
-                  {money(e.amount)}
-                  {onShift && (
-                    <button type="button" className="cursor-pointer text-xs underline disabled:opacity-50" disabled={busy} onClick={() => put({ remove_expense: e.at })}>
-                      quitar
-                    </button>
-                  )}
-                </span>
+                <span>{money(e.amount)}</span>
               </p>
             ))}
-            {(spent > 0 || onShift) && <Row label="Debería tener ahora" value={money(expected)} strong />}
+            {spent > 0 && <Row label="Debería tener" value={money(expected)} strong />}
             {(d.breaks ?? []).map((b, i) => (
               <Row key={i} label="Almuerzo" value={`${time(b.out_at)} – ${b.back_at ? `${time(b.back_at)} (${Math.round((new Date(b.back_at).getTime() - new Date(b.out_at).getTime()) / 60000)} min)` : "sin volver"} ${b.out_cash != null ? ` · ${money(b.out_cash)}${b.back_cash != null ? ` → ${money(b.back_cash)}` : ""}` : ""}`} />
             ))}
@@ -913,16 +978,6 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
         )}
         {d.note && <p className="text-sm text-soft-light">Nota: {d.note}</p>}
       </div>
-      {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && <ExpensesPanel p={p} busy={busy} put={put} />}
-      {onShift && (d.worked_shift ?? p.shift) === "FULL" && (d.breaks ?? []).length === 0 && (
-        <ExitPanel key="out" title="Salida a almorzar" hint="Confirma su dinero en la hoja antes de que se vaya." button="Salió a almorzar" busy={busy} onGo={() => put({ lunch_cash: null })} />
-      )}
-      {onShift && (d.breaks ?? []).length > 0 && !d.breaks![d.breaks!.length - 1].back_at && (
-        <ExitPanel key="back" title="Regreso del almuerzo" hint="Ya está de vuelta en la tienda." button="Volvió del almuerzo" busy={busy} onGo={() => put({ lunch_cash: null })} />
-      )}
-      {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && (
-        <EndPanel key="end" p={p} d={d} busy={busy} put={put} />
-      )}
       {!locked && d.leave && d.cash_diff != null && d.cash_diff !== 0 && !d.cash_reviewed && (
         <Button color="danger" variant="flat" isLoading={busy} onPress={() => put({ cash_reviewed: true })}>
           Marcar diferencia como revisada
@@ -1085,7 +1140,7 @@ function ModalSummaryTitle({ name }: { name: string }) {
   return <p className="text-xl font-medium">{name}</p>;
 }
 
-function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { target: { id: string; date: string; act?: boolean } | null; readOnly: boolean; preload: string; branch: BusinessBranch; onClose: () => void; onSaved: () => void }) {
+function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { target: { id: string; date: string; act?: Act } | null; readOnly: boolean; preload: string; branch: BusinessBranch; onClose: () => void; onSaved: () => void }) {
   const user = useAuthStore((st) => st.user);
   const isAdmin = !!user && rolesOf(user).includes("ADMIN");
   // The request brings the whole day, so it is kept per date: opening another person of the same day is instant; saving refreshes it.
@@ -1103,6 +1158,10 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
   }, [load]);
   const person = day && day.date === date ? (day.people.find((p) => p.id === target?.id) ?? null) : null;
   const when = target ? new Date(target.date + "T12:00:00").toLocaleDateString("es-VE", { weekday: "long", day: "numeric", month: "long" }) : "";
+  if (target?.act === "expenses" || target?.act === "exit") {
+    // the window opens when the day has loaded (a moment); the list inside follows each save
+    return person ? <ActWindow act={target.act} p={person} date={target.date} onSaved={() => { load(); onSaved(); }} onClose={onClose} /> : null;
+  }
   return (
     <Modal isOpen={!!target} onClose={onClose} size="2xl" scrollBehavior="inside">
       <ModalContent>
@@ -1154,7 +1213,7 @@ function TodayLine({ c }: { c: Cell }) {
   return <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-soft-light">{bits}</div>;
 }
 
-function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string; name: string; shift: Shift }; c?: Cell; isToday: boolean; branch: BusinessBranch; onSaved: () => void; onAct: (id: string) => void }) {
+function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string; name: string; shift: Shift }; c?: Cell; isToday: boolean; branch: BusinessBranch; onSaved: () => void; onAct: (id: string, act: Act) => void }) {
   const [cash, setCash] = useState("");
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   // An arrival that is not normal (another shift, late, outside every shift) opens a window first: the hour is frozen when it opens, and the reason is required.
@@ -1220,8 +1279,18 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
             Volvió de almorzar
           </Button>
         )}
-        {!c.lunch && (
-          <Button size="sm" variant="flat" color={c.on ? "default" : "danger"} onPress={() => onAct(p.id)}>
+        {!c.lunch && c.on && (
+          <>
+            <Button size="sm" variant="light" onPress={() => onAct(p.id, "expenses")}>
+              Gastos
+            </Button>
+            <Button size="sm" variant="flat" onPress={() => onAct(p.id, "exit")}>
+              Salida
+            </Button>
+          </>
+        )}
+        {!c.lunch && !c.on && (
+          <Button size="sm" variant="flat" color="danger" onPress={() => onAct(p.id, "review")}>
             {action}
           </Button>
         )}
@@ -1359,7 +1428,7 @@ export default function DayPage() {
   const arriving: Shift[] = afternoon ? ["AFTERNOON"] : ["MORNING", "FULL"];
   const shifts: Shift[] | null = tab === "NOW" ? arriving : null;
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [picked, setPicked] = useState<{ id: string; date: string; act?: boolean } | null>(null);
+  const [picked, setPicked] = useState<{ id: string; date: string; act?: Act } | null>(null);
   const [adding, setAdding] = useState(false);
   const [cashierUser, setCashierUser] = useState(false);
   const [noteFor, setNoteFor] = useState<string | null>(null);
@@ -1412,7 +1481,7 @@ export default function DayPage() {
           {toReview} con dinero por revisar
         </Chip>
       )}
-      <Notebook sheet={sheet} shifts={shifts} date={date} branch={branch} onOpen={(id, d) => setPicked({ id, date: d })} onNote={setNoteFor} onAct={(id) => setPicked({ id, date: caracasDay(new Date()), act: true })} onSaved={load} />
+      <Notebook sheet={sheet} shifts={shifts} date={date} branch={branch} onOpen={(id, d) => setPicked({ id, date: d })} onNote={setNoteFor} onAct={(id, act) => setPicked({ id, date: caracasDay(new Date()), act })} onSaved={load} />
       {noteFor && sheet && <NoteModal branch={branch} minDate={from} date={date > caracasDay(new Date()) ? caracasDay(new Date()) : date} people={sheet.employees.map((p) => ({ id: p.id, name: p.name }))} initialId={noteFor} onClose={() => setNoteFor(null)} onSaved={load} />}
       <NewCashierUser branch={branch} isOpen={cashierUser} onClose={() => setCashierUser(false)} />
       <NewEmployee branch={branch} isOpen={adding} onClose={() => setAdding(false)} onCreated={() => { setTab("ALL"); load(); }} />
