@@ -86,7 +86,7 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
 }
 
 /** Which shift (and expense) a video belongs to, for the modal's heading. */
-export type ClipMeta = { caja: number; cashier: string; opened?: string; closed?: string; expense?: { description: string; amount: number; currency: string; at: string } };
+export type ClipMeta = { caja: number; cashier: string; opened?: string; closed?: string; expense?: { description: string; amount: number; currency: string; at: string; ago?: number } };
 export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number; meta?: ClipMeta };
 
 const iso = (v: unknown) => (v ? toDate(v).toISOString() : undefined);
@@ -177,7 +177,7 @@ async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force =
   return !cur || cur.status === "done" ? "new" : "ok";
 }
 
-const asExpense = (id: string, d: FirebaseFirestore.DocumentData): ClipExpense => ({ id, shift_id: d.shift_id, checkout_number: d.checkout_number, created_at: toDate(d.created_at), amount: d.amount, currency: d.currency });
+const asExpense = (id: string, d: FirebaseFirestore.DocumentData): ClipExpense => ({ id, shift_id: d.shift_id, checkout_number: d.checkout_number, created_at: toDate(d.created_at), amount: d.amount, currency: d.currency, money_out_min_ago: typeof d.money_out_min_ago === "number" ? d.money_out_min_ago : undefined });
 
 /** Big expenses of the last days get their video without anyone asking. Only the created_at range is queried (no composite index); the rest is filtered here. */
 async function planExpenseClips(branch: BusinessBranch, sinceMs = SINCE_DAYS * 864e5): Promise<number> {
@@ -204,9 +204,13 @@ export async function expenseClipInfo(expenseId: string): Promise<ClipInfo> {
   const can_request = !!x && !x.is_deleted && !!CAMERA_CHANNEL[x.branch as BusinessBranch]?.[x.checkout_number];
   const shift = x ? (await adminDb.collection("register_balances").doc(x.shift_id).get()).data() : undefined;
   const base = shiftMeta(shift) ?? (x ? { caja: Number(x.checkout_number), cashier: "" } : undefined);
-  const meta = base && x ? { ...base, expense: { description: String(x.description ?? ""), amount: Number(x.amount), currency: String(x.currency), at: toDate(x.created_at).toISOString() } } : undefined;
-  const done = snap.docs.find((d) => d.data().status === "done" && d.data().done_at && Date.now() - toDate(d.data().done_at).getTime() < FRESH_MS);
-  if (!done) return { status: snap.docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request, meta };
+  const meta = base && x ? { ...base, expense: { description: String(x.description ?? ""), amount: Number(x.amount), currency: String(x.currency), at: toDate(x.created_at).toISOString(), ago: typeof x.money_out_min_ago === "number" && x.money_out_min_ago > 0 ? x.money_out_min_ago : undefined } } : undefined;
+  // the clip of the CURRENT window wins (an older, shorter one may still be around from when the rules were different)
+  const w = x ? expenseWindow(asExpense(exp.id, x), CAMERA_CHANNEL[x.branch as BusinessBranch] ?? {}) : null;
+  const current = w ? snap.docs.find((d) => d.id === clipId(x!.branch, w)) : undefined;
+  const docs = current ? [current] : snap.docs;
+  const done = docs.find((d) => d.data().status === "done" && d.data().done_at && Date.now() - toDate(d.data().done_at).getTime() < FRESH_MS);
+  if (!done) return { status: docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request, meta };
   const c = done.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
   return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number, meta };

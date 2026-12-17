@@ -32,11 +32,13 @@ test("parseWhen reads a bare time as Caracas and keeps explicit offsets", () => 
 
 import { expenseWindow, wantsAutoClip } from "./clips";
 
-test("expense: 3 minutes either side on its register's camera; none without camera", () => {
+test("expense: 10 minutes before and 3 after on its register's camera; none without camera", () => {
   const w = expenseWindow({ checkout_number: 3, created_at: at(15) }, ch)!;
   assert.equal(w.channel, 5);
-  assert.equal(w.start.getTime(), at(14, 57).getTime());
+  assert.equal(w.start.getTime(), at(14, 50).getTime());
   assert.equal(w.end.getTime(), at(15, 3).getTime());
+  // the cashier said the money left 15 minutes ago: the window starts that much earlier
+  assert.equal(expenseWindow({ checkout_number: 3, created_at: at(15), money_out_min_ago: 15 }, ch)!.start.getTime(), at(14, 35).getTime());
   assert.equal(expenseWindow({ checkout_number: 4, created_at: at(15) }, ch), null);
 });
 

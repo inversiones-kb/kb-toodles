@@ -27,6 +27,7 @@ import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
 import { useCheckoutStore } from "@/store/useCheckoutStore";
 import { useDoc } from "@/hooks/useDoc";
 import { useFocusNextFieldOnEnter } from "@/utils/formKeyNav";
+import { EXPENSE_AUTO_MIN_COP, MONEY_OUT_CHOICES } from "@/utils/clips";
 
 export default function CashierNewExpensePage() {
   const branch = useParams().branch as BusinessBranch;
@@ -204,11 +205,48 @@ export default function CashierNewExpensePage() {
                     </div>
                   </div> */}
 
+                  <p className="w-full rounded-xl bg-primary/10 px-3 py-2 text-sm">
+                    Registra el gasto <b>antes</b> de entregar el dinero. Así
+                    queda guardada la hora real y el video del momento.
+                  </p>
+
                   <FormattedNumberInput
                     control={control}
                     name="amount"
                     placeholder="Cantidad"
                   />
+
+                  {Number(watch("amount")) >= EXPENSE_AUTO_MIN_COP ? (
+                    <div className="w-full flex flex-col gap-1.5">
+                      <p className="text-sm text-soft-light">
+                        ¿Hace cuánto salió el dinero de la caja?
+                      </p>
+                      <div className="flex gap-1.5">
+                        {MONEY_OUT_CHOICES.map((m) => (
+                          <Button
+                            key={m}
+                            type="button"
+                            size="sm"
+                            radius="lg"
+                            variant={
+                              (watch("money_out_min_ago") ?? 0) === m
+                                ? "solid"
+                                : "faded"
+                            }
+                            color={
+                              (watch("money_out_min_ago") ?? 0) === m
+                                ? "primary"
+                                : "default"
+                            }
+                            className="flex-1"
+                            onPress={() => setValue("money_out_min_ago", m)}
+                          >
+                            {m === 0 ? "Ahora" : `${m} min`}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <Textarea
                     aria-label="Motivo del gasto"

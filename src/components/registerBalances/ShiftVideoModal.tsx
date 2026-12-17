@@ -40,6 +40,7 @@ type ClipMeta = {
     amount: number;
     currency: string;
     at: string;
+    ago?: number;
   };
 };
 const day = (iso: string) =>
@@ -130,11 +131,14 @@ function Heading({ meta, clip }: { meta: ClipMeta; clip: ClipInfo }) {
         ) : null}
         {when ? <span className={chip}>{day(when)}</span> : null}
         {meta.expense ? (
-          <span className={chip}>{hm(meta.expense.at)}</span>
+          <span className={chip}>Registrado {hm(meta.expense.at)}</span>
         ) : meta.opened && meta.closed ? (
           <span className={chip}>
             Turno {hm(meta.opened)} – {hm(meta.closed)}
           </span>
+        ) : null}
+        {meta.expense?.ago ? (
+          <span className={chip}>Salió hace {meta.expense.ago} min</span>
         ) : null}
       </div>
       {clip.status === "done" ? (
