@@ -1,6 +1,6 @@
 import { adminDb } from "@/config/firebase-admin";
 import type { BusinessBranch } from "@/types/businessBranch.types";
-import { caracasTime, cashDiff } from "@/utils/payroll";
+import { caracasTime, cashDay } from "@/utils/payroll";
 
 // One document per employee per day (`{employeeId}_{YYYY-MM-DD}`): what the attendance post recorded (arrival, their own money, expenses,
 // exit) and what the admin decided for the day (absence, rest). Server only.
@@ -31,6 +31,10 @@ export type Attendance = {
   in_at?: string;
   cash_in?: number;
   expenses?: Expense[];
+  /** Money that came in during the day (given to them, back from lunch with more...): adds to what they should have. */
+  income?: Expense[];
+  /** The moment the arrival was written down (the hour typed in `arrival` may be earlier). */
+  arrival_logged_at?: string;
   leave?: string;
   out_at?: string;
   cash_out?: number;
@@ -70,8 +74,8 @@ export async function settleRequest(employeeId: string, date: string, counted: n
   if (!a || !r) return null;
   const patch: Partial<Attendance> = { exit_request: null };
   if (r.kind === "END") {
-    // Without a count (interim mode: she verified the money on paper) the exit is just recorded and approved: no difference is measured.
-    const counts = counted === null ? {} : { cash_out: counted, cash_diff: cashDiff(a.cash_in ?? 0, (a.expenses ?? []).map((x) => x.amount), counted).diff };
+    // Without a count (interim mode: she verified the money on paper) the exit is just recorded and approved: no new difference is measured.
+    const counts = counted === null ? {} : { cash_out: counted };
     Object.assign(patch, { leave: caracasTime(new Date(r.at)), out_at: r.at, cash_declared: r.cash, ...counts, exit_approved: { by, at: new Date().toISOString() } });
   } else if (r.kind === "LUNCH_OUT") {
     patch.breaks = [...(a.breaks ?? []), { out_at: r.at, ...(counted === null ? {} : { out_cash: counted }) }];
@@ -80,6 +84,9 @@ export async function settleRequest(employeeId: string, date: string, counted: n
     if (breaks.length) breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], back_at: r.at, ...(counted === null ? {} : { back_cash: counted }) };
     patch.breaks = breaks;
   }
+  // The difference of the day: every counted part (lunch and exit) against what they should have had (see `cashDay`).
+  const diff = cashDay({ ...a, ...patch } as Attendance).diff;
+  if (diff !== null) patch.cash_diff = diff;
   await ref.set(patch, { merge: true });
   return { ...a, ...patch } as Attendance;
 }

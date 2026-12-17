@@ -4,7 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, attendanceRef, onLunch, readAttendance, settleRequest } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, caracasTime, cashDiff, LATE_TOLERANCE_MIN, lateRefShift, minutesEarly, minutesLate, shiftOnExit, type PayShift } from "@/utils/payroll";
+import { arrivalAnomaly, BACKDATED_ARRIVAL_MIN, caracasTime, cashDay, LATE_TOLERANCE_MIN, lateRefShift, minutesEarly, minutesLate, shiftOnExit, type PayShift } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { SHIFTS } from "@/types/employee.types";
 import { FieldValue } from "firebase-admin/firestore";
@@ -191,8 +191,11 @@ const expenseOp = z
     date,
     add_expense: z.object({ amount: z.number().int().min(1).max(1e9), concept: z.string().trim().max(80) }).optional(),
     remove_expense: z.string().min(1).max(40).optional(),
+    // Money that came in during the day (owner decision 2026-12-17): it adds to what they should have, like an expense subtracts.
+    add_income: z.object({ amount: z.number().int().min(1).max(1e9), concept: z.string().trim().max(80) }).optional(),
+    remove_income: z.string().min(1).max(40).optional(),
   })
-  .refine((o) => !!o.add_expense !== !!o.remove_expense);
+  .refine((o) => [o.add_expense, o.remove_expense, o.add_income, o.remove_income].filter((v) => v !== undefined).length === 1);
 
 async function changeExpenses(staff: { uid: string; role: string; extra: string[]; branch: string }, input: z.infer<typeof expenseOp>, isAdmin: boolean) {
   const ref = attendanceRef(input.employee_id, input.date);
@@ -200,13 +203,17 @@ async function changeExpenses(staff: { uid: string; role: string; extra: string[
   if (!a || !mayUseBranch(staff, a.branch)) return fail("No autorizado", 403);
   if (!a.in_at) return fail("Primero marca su llegada de ese día.", 409);
   if (a.leave && !isAdmin) return fail("Esa persona ya salió: sus gastos ya no se cambian aquí.", 409);
-  const before = a.expenses ?? [];
+  const field = input.add_income || input.remove_income ? "income" : "expenses";
+  const before = a[field] ?? [];
   const now = new Date().toISOString();
-  const next = input.add_expense ? [...before, { amount: input.add_expense.amount, concept: input.add_expense.concept, at: now }] : before.filter((e) => e.at !== input.remove_expense);
-  if (next.length === before.length) return fail("Ese gasto ya no está.", 404);
-  const patch: Record<string, unknown> = { expenses: next };
-  if (a.cash_out != null) patch.cash_diff = cashDiff(a.cash_in ?? 0, next.map((e) => e.amount), a.cash_out).diff;
-  if (input.remove_expense) patch.corrections = [...(a.corrections ?? []), { by: staff.uid, at: now, was: { expenses: before } }];
+  const added = input.add_expense ?? input.add_income;
+  const gone = input.remove_expense ?? input.remove_income;
+  const next = added ? [...before, { amount: added.amount, concept: added.concept, at: now }] : before.filter((e) => e.at !== gone);
+  if (next.length === before.length) return fail(field === "income" ? "Ese ingreso ya no está." : "Ese gasto ya no está.", 404);
+  const patch: Record<string, unknown> = { [field]: next };
+  const diff = cashDay({ ...a, [field]: next }).diff;
+  if (diff !== null) patch.cash_diff = diff;
+  if (gone) patch.corrections = [...(a.corrections ?? []), { by: staff.uid, at: now, was: { [field]: before } }];
   await ref.update(patch);
   return NextResponse.json({ success: true });
 }
@@ -233,6 +240,16 @@ async function correct(staff: { uid: string; role: string; extra: string[]; bran
   const byAppAdmin = staff.role === "ADMIN" || staff.extra.includes("ADMIN");
   const arrivalNote = c.arrival_note?.trim();
   if (first && anomaly?.kind && !byAppAdmin && !arrivalNote) return fail("Escribe el motivo: la llegada tiene algo distinto a lo normal.", 400);
+  // The hour of today's arrival may be typed (people arrive before she can write it down), but never in the future, and an hour well before now
+  // needs her reason; the moment she wrote it down is kept next to it (owner decision 2026-12-17).
+  let backdated = false;
+  if (first && c.arrival !== undefined && day === caracasDay(new Date())) {
+    const typed = Date.parse(instant(c.arrival));
+    if (typed > Date.now() + 3 * 60e3 && !byAppAdmin) return fail("La hora de llegada no puede ser futura.", 400);
+    backdated = Date.now() - typed > BACKDATED_ARRIVAL_MIN * 60e3;
+    if (backdated && !byAppAdmin && !arrivalNote) return fail("Escribe el motivo: la hora de llegada es anterior a la de ahora.", 400);
+    next.arrival_logged_at = new Date().toISOString();
+  }
   if (c.arrival !== undefined)
     Object.assign(next, {
       arrival: c.arrival,
@@ -242,13 +259,14 @@ async function correct(staff: { uid: string; role: string; extra: string[]; bran
     });
   if (first && anomaly) {
     if (anomaly.worked !== shift) Object.assign(next, { worked_shift: anomaly.worked, shift_set_by: { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() } });
-    if (anomaly.kind && arrivalNote) next.arrival_note = arrivalNote;
-  }
+    if ((anomaly.kind || backdated) && arrivalNote) next.arrival_note = arrivalNote;
+  } else if (first && backdated && arrivalNote) next.arrival_note = arrivalNote;
   if (c.cash_in !== undefined) next.cash_in = c.cash_in;
   if (c.expenses) next.expenses = c.expenses.map((e, i) => ({ ...e, at: before?.expenses?.[i]?.at ?? new Date().toISOString() }));
   if (c.leave !== undefined) Object.assign(next, { leave: c.leave, out_at: instant(c.leave) });
   if (c.cash_out !== undefined) next.cash_out = c.cash_out;
-  if (next.cash_out != null) next.cash_diff = cashDiff(next.cash_in ?? 0, (next.expenses ?? []).map((e) => e.amount), next.cash_out).diff;
+  const measured = cashDay(next).diff;
+  if (measured !== null) next.cash_diff = measured;
   const keys = ["arrival", "cash_in", "expenses", "leave", "cash_out", "status"] as const;
   const was = Object.fromEntries(keys.map((k) => [k, before?.[k] ?? null]));
   const log = [...(before?.corrections ?? []), { by: staff.uid, at: new Date().toISOString(), was }];

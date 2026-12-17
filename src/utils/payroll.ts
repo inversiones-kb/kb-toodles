@@ -10,6 +10,8 @@ export const effectiveSalary = (own: number | null | undefined, shift: PayShift)
 export const SHIFT_START: Record<PayShift, string> = { MORNING: "07:20", AFTERNOON: "13:50", FULL: "07:20" };
 /** The hours of each shift as people say them (the owner's schedule), for screens. */
 export const SHIFT_HOURS: Record<PayShift, string> = { MORNING: "7:20 am – 2:00 pm", AFTERNOON: "1:50 pm – 9:00 pm", FULL: "7:20 am – 9:00 pm" };
+/** From when lateness is counted (owner decision 2026-12-17): the morning starts at 7:20 but the minutes only count from 7:35. */
+export const LATE_FROM: Record<PayShift, string> = { MORNING: "07:35", AFTERNOON: "13:50", FULL: "07:35" };
 export const LATE_TOLERANCE_MIN = 30;
 /** When each shift ends (HH:mm, Caracas). Leaving more than the tolerance before it is an early exit. */
 export const SHIFT_END: Record<PayShift, string> = { MORNING: "14:00", AFTERNOON: "21:00", FULL: "21:00" };
@@ -27,8 +29,12 @@ const minutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return h * 60 + m;
 };
-/** Minutes after the shift's start (0 if on time or early). */
-export const minutesLate = (shift: PayShift, arrival: string) => Math.max(0, minutes(arrival) - minutes(SHIFT_START[shift]));
+/** Minutes since midnight of "HH:mm". */
+export const minutesOfDay = (hhmm: string) => minutes(hhmm);
+/** An arrival typed this many minutes before "now" needs the store administrator's reason. */
+export const BACKDATED_ARRIVAL_MIN = 10;
+/** Minutes after the hour lateness starts counting (`LATE_FROM`; 0 if on time or early). */
+export const minutesLate = (shift: PayShift, arrival: string) => Math.max(0, minutes(arrival) - minutes(LATE_FROM[shift]));
 /**
  * Which shift's start an arrival is measured against. People must arrive at their hour: a shift that starts LATER than their own, chosen by the store
  * administrator, never forgives lateness (a morning person arriving at 12:40 is still 5 h late); only the app admin can. Earlier or equal starts count as chosen.
@@ -145,4 +151,48 @@ export const to12h = (hhmm?: string | null) => {
 export function cashDiff(cashIn: number, expenses: number[], cashOut: number) {
   const expected = cashIn - expenses.reduce((s, e) => s + e, 0);
   return { expected, diff: cashOut - expected };
+}
+
+export type CashMove = { amount: number; at: string };
+export type CashBreak = { out_at: string; out_cash?: number; back_at?: string; back_cash?: number };
+
+/**
+ * Their own money across the whole day (owner decision 2026-12-17). It starts with what they came with; money that comes in adds, expenses subtract.
+ * When the administrator counts them going to lunch, that count settles the morning (its difference is kept) and the account is left in peace: the
+ * afternoon starts from what they bring back if she records it ("back_cash": they may have left money at home and return with another amount), otherwise
+ * from the count they left with. Nothing counted at lunch: the morning just flows on. At the exit the last part is measured against her count.
+ * `expected` is what they should have right now; `diff` adds the differences of every counted part (null while nothing was counted).
+ */
+export function cashDay(a: { cash_in?: number; expenses?: CashMove[]; income?: CashMove[]; breaks?: CashBreak[]; cash_out?: number | null }) {
+  const net = (from: number, to: number) => {
+    const inside = (m: CashMove) => {
+      const t = Date.parse(m.at);
+      return t >= from && t < to;
+    };
+    const sum = (l?: CashMove[]) => (l ?? []).filter(inside).reduce((s, m) => s + m.amount, 0);
+    return sum(a.income) - sum(a.expenses);
+  };
+  let start = a.cash_in ?? 0;
+  let since = -Infinity;
+  let diff = 0;
+  let counted = false;
+  for (const b of a.breaks ?? []) {
+    const out = Date.parse(b.out_at);
+    const expected = start + net(since, out);
+    if (b.out_cash != null) {
+      diff += b.out_cash - expected;
+      counted = true;
+      start = b.out_cash;
+    } else start = expected;
+    if (b.back_cash != null) {
+      start = b.back_cash;
+      since = b.back_at ? Date.parse(b.back_at) : out;
+    } else since = out;
+  }
+  const expected = start + net(since, Infinity);
+  if (a.cash_out != null) {
+    diff += a.cash_out - expected;
+    counted = true;
+  }
+  return { expected, diff: counted ? diff : null };
 }

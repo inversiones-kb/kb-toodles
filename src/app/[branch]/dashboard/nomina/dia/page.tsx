@@ -11,7 +11,7 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, shiftOnExit, caracasTime, to12h, hoursMinutes, SHIFT_START, LATE_TOLERANCE_MIN, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
+import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
 import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -32,8 +32,8 @@ const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 
 const STATUS: Record<Attendance["status"], string> = { PRESENT: "Presente", ABSENT: "Falta", REST: "Descanso", WORKED_REST: "Trabajó su descanso" };
 
-/** What a row of "Hoy" opens: the expenses window, the exit window, or the review of money after they left. */
-type Act = "expenses" | "exit" | "review";
+/** What a row of "Hoy" opens: the money window (expenses and money that came in), the exit window, lunch out / back, or the review of money after they left. */
+type Act = "expenses" | "exit" | "review" | "lunch_out" | "lunch_back";
 
 type Fix = { arrival: string; cash_in: string; leave: string; cash_out: string; expenses: { amount: string; concept: string }[] };
 
@@ -640,14 +640,18 @@ function Notebook({ sheet, shifts, date, branch, onOpen, onNote, onAct, onSaved 
 function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: string; branch: BusinessBranch; onSaved: () => void; absent: boolean }) {
   const isToday = date === caracasDay(new Date());
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
-  const [time, setTime] = useState("");
+  // Today the hour starts as "now" and she may move it back (people arrive before she can write it down); other days she types it.
+  const [time, setTime] = useState(() => (date === caracasDay(new Date()) ? caracasTime(new Date()) : ""));
   const [cash, setCash] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  // The system recognizes the shift from the arrival hour; anything odd (another shift, late, outside every shift) needs the reason written down.
-  const arrivalAt = isToday ? caracasTime(new Date()) : time;
+  // The system recognizes the shift from the arrival hour; anything odd (another shift, late, outside every shift, or an hour well before now) needs the reason written down.
+  const arrivalAt = time;
   const anomaly = arrivalAt ? arrivalAnomaly(p.shift, arrivalAt) : null;
-  const needsNote = !!anomaly?.kind && !isAdmin && !note.trim();
+  const behind = isToday && time ? minutesOfDay(caracasTime(new Date())) - minutesOfDay(time) : 0;
+  const backdated = behind > BACKDATED_ARRIVAL_MIN;
+  const future = isToday && behind < -3 && !isAdmin;
+  const needsNote = (!!anomaly?.kind || backdated) && !isAdmin && !note.trim();
   const call = async (body: object, fail: string) => {
     setBusy(true);
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, ...body }) });
@@ -659,18 +663,13 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
     <div className="flex flex-col gap-5">
       {absent && <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">Este día está marcado como falta. Si llegó, registra su llegada.</p>}
       <div className="flex flex-col gap-3">
-        {isToday ? (
-          <p className="flex items-center gap-2 text-sm text-soft-light">
-            <IconClockHour4 size={18} /> Llegada: <span className="font-medium text-light">ahora, {to12h(caracasTime(new Date()))}</span>
-          </p>
-        ) : (
-          <Input variant="bordered" classNames={FIELD} type="time" label="Hora de llegada de ese día" value={time} onValueChange={setTime} />
-        )}
-        {anomaly?.kind && <AnomalyBox title={ARRIVAL_TITLE[anomaly.kind]} lines={arrivalLines(p.shift, arrivalAt, anomaly)} note={note} onNote={setNote} required={!isAdmin} />}
+        <Input variant="bordered" classNames={FIELD} type="time" label={isToday ? "Hora de llegada (por defecto, ahora)" : "Hora de llegada de ese día"} value={time} onValueChange={setTime} />
+        {future && <p className="text-sm text-danger">La hora de llegada no puede ser futura.</p>}
+        {(anomaly?.kind || backdated) && <AnomalyBox title={anomaly?.kind ? ARRIVAL_TITLE[anomaly.kind] : "Hora anterior a la de ahora"} lines={[...(anomaly?.kind ? arrivalLines(p.shift, arrivalAt, anomaly) : []), ...(backdated ? [`Ahora son las ${to12h(caracasTime(new Date()))} y marcas la llegada a las ${to12h(arrivalAt)}.`] : [])]} note={note} onNote={setNote} required={!isAdmin} />}
         <MoneyInput variant="bordered" classNames={FIELD} size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
       </div>
       <div className="flex flex-col gap-2">
-        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={(!isToday && !time) || needsNote} onPress={() => call({ correct: { arrival: arrivalAt, cash_in: Number(cash) || 0, ...(anomaly?.kind && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
+        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={!time || future || needsNote} onPress={() => call({ correct: { arrival: arrivalAt, cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
           Registrar llegada
         </Button>
         {needsNote && <p className="text-center text-xs text-soft-light">Escribe el motivo para poder registrar la llegada.</p>}
@@ -687,7 +686,7 @@ function arrivalLines(ficha: Shift, arrival: string, a: ReturnType<typeof arriva
   const at = to12h(arrival);
   if (a.kind === "shift") return [`Llegó a las ${at}. Su turno es ${SHIFT_MAP[ficha].title.toLowerCase()}, pero a esta hora entra al turno ${SHIFT_MAP[a.worked].title.toLowerCase()}.`];
   if (a.kind === "outside") return [`Llegó a las ${at}, fuera de todos los turnos. Queda como tardanza de su turno (${SHIFT_MAP[ficha].title.toLowerCase()}).`];
-  return [`Llegó a las ${at}, ${hoursMinutes(a.late)} después de su hora (${to12h(SHIFT_START[a.worked])}). Queda como tardanza.`];
+  return [`Llegó a las ${at}, ${hoursMinutes(a.late)} después de las ${to12h(LATE_FROM[a.worked])}. Queda como tardanza.`];
 }
 
 /** A yellow box that says in plain words what is different today and asks for the reason, which stays in the record of the day. The shift is never chosen here: the system decides it. */
@@ -730,7 +729,7 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
   const at = asking !== null ? judge(asking) : null;
   // The money they leave with is counted here and measured against what they should have (came with − expenses): the app does the sum.
   const [count, setCount] = useState("");
-  const expected = (d.cash_in ?? 0) - (d.expenses ?? []).reduce((t, e) => t + e.amount, 0);
+  const expected = cashDay(d).expected;
   const counted = count === "" ? null : Number(count);
   const diff = counted === null ? null : counted - expected;
   const send = (odd: boolean) => put({ end_cash: counted ?? 0, ...(odd && why.trim() ? { exit_note: why.trim() } : {}) });
@@ -789,26 +788,67 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
   );
 }
 
-/** The expenses of someone's own money during their shift, written the moment they happen (instead of the paper notebook). */
+/** Money of someone's own that moves during their shift, written the moment it happens (instead of the paper notebook): an expense, or money that came in. */
 function ExpensesPanel({ p, busy, put }: { p: Person; busy: boolean; put: (patch: object) => Promise<boolean> }) {
+  const [kind, setKind] = useState<"expense" | "income">("expense");
   const [amount, setAmount] = useState("");
   const [concept, setConcept] = useState("");
   const add = async () => {
-    if (await put({ add_expense: { amount: Math.round(Number(amount)), concept: concept.trim() } })) {
+    const entry = { amount: Math.round(Number(amount)), concept: concept.trim() };
+    if (await put(kind === "expense" ? { add_expense: entry } : { add_income: entry })) {
       setAmount("");
       setConcept("");
     }
   };
   return (
     <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
-      <p className="font-medium">Registrar un gasto de {p.name.split(" ")[0]}</p>
+      <Tabs size="sm" fullWidth selectedKey={kind} onSelectionChange={(k) => setKind(k as "expense" | "income")} aria-label="Tipo de movimiento">
+        <Tab key="expense" title="Gasto" />
+        <Tab key="income" title="Le entró dinero" />
+      </Tabs>
+      <p className="font-medium">{kind === "expense" ? `Registrar un gasto de ${p.name.split(" ")[0]}` : `Dinero que le entró a ${p.name.split(" ")[0]}`}</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <MoneyInput size="sm" variant="bordered" classNames={FIELD} label="Monto (pesos)" value={amount} onValueChange={setAmount} />
-        <Input size="sm" variant="bordered" classNames={FIELD} label="¿En qué?" value={concept} maxLength={80} onValueChange={setConcept} />
+        <Input size="sm" variant="bordered" classNames={FIELD} label={kind === "expense" ? "¿En qué?" : "¿De qué?"} value={concept} maxLength={80} onValueChange={setConcept} />
         <Button color="primary" size="lg" className="shrink-0 font-medium" isLoading={busy} isDisabled={!(Number(amount) >= 1)} onPress={add}>
           Agregar
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Going to lunch, or coming back from it. Going: she counts their money and the morning is left settled (optional). Coming back: from here it counts as a
+ * new shift: she writes what they come back with (they may have left money at home), and "lo que le quedó" fills the usual case in one tap.
+ */
+function LunchPanel({ back, d, busy, put }: { back: boolean; d: NonNullable<Person["day"]>; busy: boolean; put: (patch: object) => Promise<boolean> }) {
+  const [count, setCount] = useState("");
+  const expected = cashDay(d).expected;
+  const counted = count === "" ? null : Number(count);
+  const diff = counted === null ? null : counted - expected;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
+        <div className="flex items-baseline justify-between gap-4">
+          <span className="text-soft-light">{back ? "Lo que le quedó al salir" : "Debería tener"}</span>
+          <span className="font-medium">{money(expected)}</span>
+        </div>
+        <MoneyInput size="sm" variant="bordered" classNames={FIELD} label={back ? "Dinero con el que vuelve (pesos)" : "Dinero con el que sale a almorzar (pesos)"} value={count} onValueChange={setCount} />
+        {back && (
+          <div>
+            <Button size="sm" variant="flat" onPress={() => setCount(String(expected))}>
+              Lo que le quedó: {money(expected)}
+            </Button>
+          </div>
+        )}
+        {!back && diff !== null && <p className={"text-sm font-medium " + (diff === 0 ? "text-success" : "text-danger")}>{diff === 0 ? "Cuadra: la mañana queda cerrada" : diff > 0 ? `Le sobran ${money(diff)}` : `Le faltan ${money(-diff)}`}</p>}
+        {back && <p className="text-sm text-soft-light">Si vuelve con otro monto (por ejemplo dejó dinero en casa), escríbelo: desde aquí cuenta como un turno nuevo.</p>}
+      </div>
+      <Button color="primary" size="lg" className="font-medium" isLoading={busy} onPress={() => put({ lunch_cash: counted })}>
+        {back ? "Volvió de almorzar" : "Salió a almorzar"}
+      </Button>
+      <p className="text-center text-xs text-soft-light">{back ? "Sin escribir nada, sigue con lo que tenía." : "Si no cuentas su dinero ahora, la cuenta sigue corriendo hasta la salida."}</p>
     </div>
   );
 }
@@ -823,7 +863,7 @@ async function putDay(employee_id: string, date: string, patch: object) {
 }
 
 /** Expenses or exit of one person, each in its own small window (so saving one thing never makes the other wait). */
-function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit"; p: Person; date: string; onSaved: () => void; onClose: () => void }) {
+function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit" | "lunch_out" | "lunch_back"; p: Person; date: string; onSaved: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const d = p.day;
   const put = async (patch: object) => {
@@ -832,16 +872,15 @@ function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit
     setBusy(false);
     if (ok) {
       onSaved();
-      if ("end_cash" in patch) onClose();
+      if ("end_cash" in patch || "lunch_cash" in patch) onClose();
     }
     return ok;
   };
-  const spent = (d?.expenses ?? []).reduce((t, e) => t + e.amount, 0);
   const first = p.name.split(" ")[0];
   return (
     <Modal isOpen onClose={onClose} placement="center" size="lg" scrollBehavior="inside">
       <ModalContent>
-        <ModalHeader>{act === "expenses" ? `Gastos de ${first}` : `Salida de ${first}`}</ModalHeader>
+        <ModalHeader>{act === "expenses" ? `Dinero de ${first}` : act === "exit" ? `Salida de ${first}` : act === "lunch_out" ? `Almuerzo de ${first}` : `${first} vuelve de almorzar`}</ModalHeader>
         <ModalBody className="gap-4 px-6 pb-6">
           {!d ? null : act === "expenses" ? (
             <>
@@ -850,22 +889,24 @@ function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit
                   <span className="text-soft-light">Llegó con</span>
                   <span>{money(d.cash_in ?? 0)}</span>
                 </div>
-                {(d.expenses ?? []).map((e) => (
-                  <p key={e.at} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
-                    <span>
-                      {to12h(caracasTime(new Date(e.at)))} · {e.concept || "Sin concepto"}
-                    </span>
-                    <span className="flex items-baseline gap-3">
-                      − {money(e.amount)}
-                      <button type="button" className="cursor-pointer text-xs underline disabled:opacity-50" disabled={busy} onClick={() => put({ remove_expense: e.at })}>
-                        quitar
-                      </button>
-                    </span>
-                  </p>
-                ))}
+                {[...(d.expenses ?? []).map((e) => ({ ...e, sign: -1 })), ...(d.income ?? []).map((e) => ({ ...e, sign: 1 }))]
+                  .sort((x, y) => x.at.localeCompare(y.at))
+                  .map((e) => (
+                    <p key={e.sign + e.at} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
+                      <span>
+                        {to12h(caracasTime(new Date(e.at)))} · {e.concept || (e.sign > 0 ? "Sin motivo" : "Sin concepto")}
+                      </span>
+                      <span className="flex items-baseline gap-3">
+                        {e.sign > 0 ? "+" : "−"} {money(e.amount)}
+                        <button type="button" className="cursor-pointer text-xs underline disabled:opacity-50" disabled={busy} onClick={() => put(e.sign > 0 ? { remove_income: e.at } : { remove_expense: e.at })}>
+                          quitar
+                        </button>
+                      </span>
+                    </p>
+                  ))}
                 <div className="flex justify-between gap-4 font-medium">
                   <span className="text-soft-light">Debería tener ahora</span>
-                  <span>{money((d.cash_in ?? 0) - spent)}</span>
+                  <span>{money(cashDay(d).expected)}</span>
                 </div>
               </div>
               <ExpensesPanel p={p} busy={busy} put={put} />
@@ -873,8 +914,10 @@ function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit
                 Listo
               </Button>
             </>
-          ) : (
+          ) : act === "exit" ? (
             <EndPanel p={p} d={d} busy={busy} put={put} />
+          ) : (
+            <LunchPanel back={act === "lunch_back"} d={d} busy={busy} put={put} />
           )}
         </ModalBody>
       </ModalContent>
@@ -919,7 +962,8 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
     </div>
   );
   const spent = (d.expenses ?? []).reduce((t, e) => t + e.amount, 0);
-  const expected = (d.cash_in ?? 0) - spent;
+  const income = (d.income ?? []).reduce((t, e) => t + e.amount, 0);
+  const expected = cashDay(d).expected;
   const onShift = !!d.in_at && !d.leave && !locked;
   const time = (iso?: string) => (iso ? to12h(caracasTime(new Date(iso))) : "");
   const put = async (patch: object) => {
@@ -964,7 +1008,17 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
                 <span>{money(e.amount)}</span>
               </p>
             ))}
-            {spent > 0 && <Row label="Debería tener" value={money(expected)} strong />}
+            {income > 0 && <Row label={`Dinero que le entró (${d.income!.length})`} value={"+ " + money(income)} />}
+            {(d.income ?? []).map((e, i) => (
+              <p key={i} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
+                <span>
+                  {e.at ? time(e.at) + " · " : ""}
+                  {e.concept || "Sin motivo"}
+                </span>
+                <span>{money(e.amount)}</span>
+              </p>
+            ))}
+            {(spent > 0 || income > 0 || (d.breaks ?? []).some((b) => b.back_cash != null)) && <Row label="Debería tener" value={money(expected)} strong />}
             {(d.breaks ?? []).map((b, i) => (
               <Row key={i} label="Almuerzo" value={`${time(b.out_at)} – ${b.back_at ? `${time(b.back_at)} (${Math.round((new Date(b.back_at).getTime() - new Date(b.out_at).getTime()) / 60000)} min)` : "sin volver"} ${b.out_cash != null ? ` · ${money(b.out_cash)}${b.back_cash != null ? ` → ${money(b.back_cash)}` : ""}` : ""}`} />
             ))}
@@ -1159,7 +1213,7 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
   }, [load]);
   const person = day && day.date === date ? (day.people.find((p) => p.id === target?.id) ?? null) : null;
   const when = target ? new Date(target.date + "T12:00:00").toLocaleDateString("es-VE", { weekday: "long", day: "numeric", month: "long" }) : "";
-  if (target?.act === "expenses" || target?.act === "exit") {
+  if (target?.act === "expenses" || target?.act === "exit" || target?.act === "lunch_out" || target?.act === "lunch_back") {
     // the window opens when the day has loaded (a moment); the list inside follows each save
     return person ? <ActWindow act={target.act} p={person} date={target.date} onSaved={() => { load(); onSaved(); }} onClose={onClose} /> : null;
   }
@@ -1218,7 +1272,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
   const [cash, setCash] = useState("");
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   // An arrival that is not normal (another shift, late, outside every shift) opens a window first: the hour is frozen when it opens, and the reason is required.
-  const [asking, setAsking] = useState<{ id: string; at: string } | null>(null);
+  const [asking, setAsking] = useState<{ id: string; at: string; edit?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   // "No vino" is never one tap: a window asks first and takes an optional reason for the app admin.
@@ -1240,6 +1294,10 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
     setAsking({ id: p.id, at });
   };
   const anomaly = asking ? arrivalAnomaly(shift, asking.at) : null;
+  // Another arrival hour than "now": people arrive before she can write it down. An hour well before now needs her reason; a future one is refused.
+  const behind = asking ? minutesOfDay(caracasTime(new Date())) - minutesOfDay(asking.at || caracasTime(new Date())) : 0;
+  const backdated = !!asking?.edit && behind > BACKDATED_ARRIVAL_MIN;
+  const future = !!asking?.edit && behind < -3 && !isAdmin;
 
   let body: React.ReactNode;
   if (!isToday) body = <span className="text-soft-light">—</span>;
@@ -1250,6 +1308,11 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <Button size="sm" color="success" variant="flat" startContent={<IconCheck size={18} />} isLoading={busy} onPress={arrive} aria-label={"Llegó " + p.name}>
           Llegó
         </Button>
+        <Tooltip content="Llegó a otra hora">
+          <Button isIconOnly size="sm" variant="light" aria-label={"Llegó antes: " + p.name} isDisabled={busy} onPress={() => { setNote(""); setAsking({ id: p.id, at: caracasTime(new Date()), edit: true }); }}>
+            <IconClockHour4 size={20} />
+          </Button>
+        </Tooltip>
         <Button size="sm" color="danger" variant="light" startContent={<IconX size={18} />} isDisabled={busy} onPress={() => { setAbsentNote(""); setAbsentFor(p.id); }} aria-label={"No vino " + p.name}>
           No vino
         </Button>
@@ -1270,20 +1333,20 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         </div>
         {c.on && !c.lunch && !c.lo && p.shift === "FULL" && (
           <Tooltip content="Fue a almorzar">
-            <Button isIconOnly size="sm" variant="light" aria-label={"Fue a almorzar: " + p.name} isLoading={busy} onPress={() => send({ lunch_cash: null })}>
+            <Button isIconOnly size="sm" variant="light" aria-label={"Fue a almorzar: " + p.name} isLoading={busy} onPress={() => onAct(p.id, "lunch_out")}>
               <IconToolsKitchen2 size={20} />
             </Button>
           </Tooltip>
         )}
         {c.lunch && (
-          <Button size="sm" color="warning" startContent={<IconToolsKitchen2 size={18} />} isLoading={busy} onPress={() => send({ lunch_cash: null })}>
+          <Button size="sm" color="warning" startContent={<IconToolsKitchen2 size={18} />} onPress={() => onAct(p.id, "lunch_back")}>
             Volvió de almorzar
           </Button>
         )}
         {!c.lunch && c.on && (
           <>
             <Button size="sm" variant="light" startContent={<IconCash size={18} />} onPress={() => onAct(p.id, "expenses")}>
-              Gastos
+              Dinero
             </Button>
             <Button size="sm" variant="flat" color="danger" onPress={() => onAct(p.id, "exit")}>
               Salida
@@ -1333,17 +1396,19 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <ModalContent>
           <ModalHeader>{p.name}</ModalHeader>
           <ModalBody className="gap-6 px-6 pb-8">
-            {asking && anomaly?.kind && <AnomalyBox title={ARRIVAL_TITLE[anomaly.kind]} lines={arrivalLines(shift, asking.at, anomaly)} note={note} onNote={setNote} required={!isAdmin} />}
+            {asking?.edit && <Input variant="bordered" classNames={FIELD} type="time" label="Hora de llegada" value={asking.at} onValueChange={(v) => setAsking({ ...asking, at: v })} />}
+            {future && <p className="text-sm text-danger">La hora de llegada no puede ser futura.</p>}
+            {asking && (anomaly?.kind || backdated) && <AnomalyBox title={anomaly?.kind ? ARRIVAL_TITLE[anomaly.kind] : "Hora anterior a la de ahora"} lines={[...(anomaly?.kind ? arrivalLines(shift, asking.at, anomaly) : []), ...(backdated ? [`Ahora son las ${to12h(caracasTime(new Date()))} y marcas la llegada a las ${to12h(asking.at)}.`] : [])]} note={note} onNote={setNote} required={!isAdmin} />}
             <div className="flex gap-2">
               <Button
                 color="primary"
                 size="lg"
                 className="flex-1 font-medium"
                 isLoading={busy}
-                isDisabled={!isAdmin && !note.trim()}
+                isDisabled={!asking?.at || future || (!isAdmin && !!(anomaly?.kind || backdated) && !note.trim())}
                 onPress={async () => {
                   if (!asking) return;
-                  await send({ correct: { arrival: asking.at, cash_in: Number(cash) || 0, ...(note.trim() ? { arrival_note: note.trim() } : {}) } });
+                  await send({ correct: { arrival: asking.at, cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } });
                   setAsking(null);
                 }}
               >

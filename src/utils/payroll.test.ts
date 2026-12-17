@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayValue, effectiveSalary, isLate, minutesLate, quincenaDates, quincenaPay } from "./payroll";
+import { cashDay, dayValue, effectiveSalary, isLate, minutesLate, quincenaDates, quincenaPay } from "./payroll";
 
 test("day value is the monthly salary over 30", () => assert.equal(dayValue(600_000), 20_000));
 
-test("lateness counts from the shift start, with 30 minutes of tolerance", () => {
-  assert.equal(minutesLate("MORNING", "07:50"), 30);
+test("lateness counts from 7:35 (morning) or the shift start, with 30 minutes of tolerance", () => {
+  assert.equal(minutesLate("MORNING", "07:50"), 15);
+  assert.equal(minutesLate("MORNING", "07:33"), 0);
   assert.equal(minutesLate("AFTERNOON", "13:40"), 0);
-  assert.equal(isLate("MORNING", "07:50"), false);
-  assert.equal(isLate("MORNING", "07:51"), true);
+  assert.equal(isLate("MORNING", "08:05"), false);
+  assert.equal(isLate("MORNING", "08:06"), true);
   assert.equal(isLate("AFTERNOON", "14:30"), true);
 });
 
@@ -84,7 +85,7 @@ import { lateRefShift, minutesEarly, shiftOnArrival, arrivalAnomaly, shiftOnExit
 test("changing the shift of the day never forgives lateness unless the app admin does it", () => {
   // A morning person arriving at 12:40 and labelled afternoon by the store administrator: still measured from 7:20.
   assert.equal(lateRefShift("MORNING", "AFTERNOON", false), "MORNING");
-  assert.equal(minutesLate(lateRefShift("MORNING", "AFTERNOON", false), "12:40"), 320);
+  assert.equal(minutesLate(lateRefShift("MORNING", "AFTERNOON", false), "12:40"), 305);
   // The app admin decides: afternoon counts.
   assert.equal(lateRefShift("MORNING", "AFTERNOON", true), "AFTERNOON");
   // A full person doing only the morning (same start) or an afternoon person arriving for a full day (earlier start): the worked shift counts.
@@ -109,7 +110,7 @@ test("the system recognizes the shift from the hours, and says what is odd", () 
   assert.equal(shiftOnArrival("FULL", "22:00").outside, true);
   assert.equal(arrivalAnomaly("FULL", "07:30").kind, null);
   assert.equal(arrivalAnomaly("MORNING", "10:00").kind, "late");
-  assert.equal(arrivalAnomaly("MORNING", "10:00").late, 160);
+  assert.equal(arrivalAnomaly("MORNING", "10:00").late, 145);
   assert.equal(arrivalAnomaly("FULL", "13:55").kind, "shift");
   assert.equal(arrivalAnomaly("MORNING", "22:00").kind, "outside");
   assert.equal(arrivalAnomaly("AFTERNOON", "14:00").kind, null);
@@ -135,4 +136,28 @@ import { dayLabel } from "./payroll";
 test("days read as weekday, number and month", () => {
   assert.equal(dayLabel("2026-12-16"), "mié 16 dic");
   assert.equal(dayLabel("2026-12-31", true), "jue 31 dic 2026");
+});
+
+test("cashDay: income adds, expenses subtract, the exit is measured against the sum", () => {
+  const a = { cash_in: 50000, expenses: [{ amount: 4000, at: "2026-12-17T13:00:00Z" }], income: [{ amount: 20000, at: "2026-12-17T14:00:00Z" }] };
+  assert.deepEqual(cashDay(a), { expected: 66000, diff: null });
+  assert.deepEqual(cashDay({ ...a, cash_out: 66000 }), { expected: 66000, diff: 0 });
+  assert.equal(cashDay({ ...a, cash_out: 60000 }).diff, -6000);
+});
+
+test("cashDay: lunch count settles the morning and the afternoon may start from another amount", () => {
+  const base = { cash_in: 50000, expenses: [{ amount: 4000, at: "2026-12-17T13:35:00Z" }] };
+  const lunch = { out_at: "2026-12-17T18:00:00Z", out_cash: 46000, back_at: "2026-12-17T19:11:00Z" };
+  // counted right at lunch, nothing else: the morning is fine and the afternoon continues from what they left with
+  assert.deepEqual(cashDay({ ...base, breaks: [lunch] }), { expected: 46000, diff: 0 });
+  // they left money at home and return with 80.000: the afternoon starts from there, the morning stays settled
+  const back = { ...lunch, back_cash: 80000 };
+  assert.deepEqual(cashDay({ ...base, breaks: [back] }), { expected: 80000, diff: 0 });
+  // afternoon expense and income count only after the return; the exit measures the afternoon alone
+  const pm = { ...base, breaks: [back], expenses: [...base.expenses, { amount: 10000, at: "2026-12-17T20:00:00Z" }], income: [{ amount: 5000, at: "2026-12-17T21:00:00Z" }], cash_out: 75000 };
+  assert.deepEqual(cashDay(pm), { expected: 75000, diff: 0 });
+  // a morning shortage found at lunch is kept even when the afternoon is right
+  assert.equal(cashDay({ ...base, breaks: [{ ...lunch, out_cash: 40000 }], cash_out: 40000 }).diff, -6000);
+  // nothing counted at lunch: the day flows on as one
+  assert.deepEqual(cashDay({ ...base, breaks: [{ out_at: lunch.out_at, back_at: lunch.back_at }], cash_out: 46000 }), { expected: 46000, diff: 0 });
 });
