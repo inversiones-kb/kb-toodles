@@ -85,7 +85,14 @@ export async function finishClip(id: string, result: { bytes?: number; error?: s
   return true;
 }
 
-export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number };
+/** Which shift (and expense) a video belongs to, for the modal's heading. */
+export type ClipMeta = { caja: number; cashier: string; opened?: string; closed?: string; expense?: { description: string; amount: number; currency: string; at: string } };
+export type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number; meta?: ClipMeta };
+
+const iso = (v: unknown) => (v ? toDate(v).toISOString() : undefined);
+const firstWords = (u?: { name?: string; last_name?: string }) => `${String(u?.name ?? "").split(" ")[0]} ${String(u?.last_name ?? "").split(" ")[0]}`.trim();
+const shiftMeta = (b: { checkout_number?: number; user_snapshot?: { name?: string; last_name?: string }; open_at?: unknown; closed_at?: unknown } | undefined): ClipMeta | undefined =>
+  b ? { caja: Number(b.checkout_number), cashier: firstWords(b.user_snapshot), opened: iso(b.open_at), closed: iso(b.closed_at) } : undefined;
 
 /** What the shift's page shows: no clip, one on its way, or a short-lived link to watch it. */
 export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
@@ -100,10 +107,11 @@ export async function clipInfoFor(balanceId: string): Promise<ClipInfo> {
   // the shortest done clip wins: a shift is covered by its own 30 min, not by an older merged one
   const length = (d: { data: () => FirebaseFirestore.DocumentData }) => toDate(d.data().end).getTime() - toDate(d.data().start).getTime();
   const doc = snap.docs.filter((d) => d.data().status === "done").sort((x, y) => length(x) - length(y))[0];
-  if (!doc) return { status: snap.empty ? "none" : "pending", can_request };
+  const meta = shiftMeta(b);
+  if (!doc) return { status: snap.empty ? "none" : "pending", can_request, meta };
   const c = doc.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
-  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number };
+  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number, meta };
 }
 
 /**
@@ -194,11 +202,14 @@ export async function expenseClipInfo(expenseId: string): Promise<ClipInfo> {
   const [snap, exp] = await Promise.all([adminDb.collection("clips").where("expense_ids", "array-contains", expenseId).get(), adminDb.collection("expenses").doc(expenseId).get()]);
   const x = exp.data();
   const can_request = !!x && !x.is_deleted && !!CAMERA_CHANNEL[x.branch as BusinessBranch]?.[x.checkout_number];
+  const shift = x ? (await adminDb.collection("register_balances").doc(x.shift_id).get()).data() : undefined;
+  const base = shiftMeta(shift) ?? (x ? { caja: Number(x.checkout_number), cashier: "" } : undefined);
+  const meta = base && x ? { ...base, expense: { description: String(x.description ?? ""), amount: Number(x.amount), currency: String(x.currency), at: toDate(x.created_at).toISOString() } } : undefined;
   const done = snap.docs.find((d) => d.data().status === "done" && d.data().done_at && Date.now() - toDate(d.data().done_at).getTime() < FRESH_MS);
-  if (!done) return { status: snap.docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request };
+  if (!done) return { status: snap.docs.some((d) => d.data().status === "pending") ? "pending" : "none", can_request, meta };
   const c = done.data();
   const [url] = await bucket().file(c.path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 });
-  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number };
+  return { status: "done", can_request, url, start: toDate(c.start).toISOString(), end: toDate(c.end).toISOString(), channel: c.channel as number, meta };
 }
 
 /** An admin asks for an expense's video (or cuts it again). The caller rings the clipper afterwards. */

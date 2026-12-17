@@ -1,31 +1,107 @@
 "use client";
 
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Progress, Spinner } from "@heroui/react";
-import { IconDownload, IconRefresh, IconVideoOff, IconVideoPlus } from "@tabler/icons-react";
+import {
+  Button,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  Progress,
+  Spinner,
+} from "@heroui/react";
+import {
+  IconDownload,
+  IconRefresh,
+  IconVideoOff,
+  IconVideoPlus,
+} from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/auth-fetch";
 import { CHANNEL_STRETCH } from "@/utils/clips";
 
-type ClipInfo = { status: "none" | "pending" | "done"; can_request: boolean; url?: string; start?: string; end?: string; channel?: number };
-const hm = (iso: string) => new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
-const stage = "relative w-full aspect-video rounded-xl bg-black/40 flex flex-col items-center justify-center gap-3 text-center p-6";
+type ClipInfo = {
+  status: "none" | "pending" | "done";
+  can_request: boolean;
+  url?: string;
+  start?: string;
+  end?: string;
+  channel?: number;
+  meta?: ClipMeta;
+};
+type ClipMeta = {
+  caja: number;
+  cashier: string;
+  opened?: string;
+  closed?: string;
+  expense?: {
+    description: string;
+    amount: number;
+    currency: string;
+    at: string;
+  };
+};
+const day = (iso: string) =>
+  new Intl.DateTimeFormat("es-VE", {
+    timeZone: "America/Caracas",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(iso));
+const money = (n: number, cur: string) =>
+  (cur === "COP" ? "$" : cur + " ") + Math.round(n).toLocaleString("es-CO");
+const hm = (iso: string) =>
+  new Intl.DateTimeFormat("es-VE", {
+    timeZone: "America/Caracas",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+const stage =
+  "relative w-full aspect-video rounded-xl bg-black/40 flex flex-col items-center justify-center gap-3 text-center p-6";
 
 // The camera's video of a closed shift's count (its last 25 minutes), cut by the store's clipper. Everything about it
 // lives here: look for it, ask for it, wait while it is cut, watch it, cut it again. State is per opening (Body mounts
 // with the modal), so each visit starts fresh.
-export default function ShiftVideoModal({ balanceId, expenseId, isOpen, onOpenChange }: { balanceId?: string; expenseId?: string; isOpen: boolean; onOpenChange: (open: boolean) => void }) {
+export default function ShiftVideoModal({
+  balanceId,
+  expenseId,
+  isOpen,
+  onOpenChange,
+}: {
+  balanceId?: string;
+  expenseId?: string;
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   // a shift's count video, or the video of one expense (3 minutes either side of it): same states, other endpoint
-  const base = expenseId ? `/api/clips/expense/${expenseId}` : `/api/clips/${balanceId}`;
+  const base = expenseId
+    ? `/api/clips/expense/${expenseId}`
+    : `/api/clips/${balanceId}`;
   const title = expenseId ? "Video del gasto" : "Video del cierre";
   return (
-    <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="4xl" scrollBehavior="inside">
-      <ModalContent>{(onClose) => <Body base={base} title={title} onClose={onClose} />}</ModalContent>
+    <Modal
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      size="4xl"
+      scrollBehavior="inside"
+    >
+      <ModalContent>
+        {(onClose) => <Body base={base} title={title} onClose={onClose} />}
+      </ModalContent>
     </Modal>
   );
 }
 
-function Body({ base, title, onClose }: { base: string; title: string; onClose: () => void }) {
+function Body({
+  base,
+  title,
+  onClose,
+}: {
+  base: string;
+  title: string;
+  onClose: () => void;
+}) {
   const [clip, setClip] = useState<ClipInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false); // the browser can start playing
@@ -54,10 +130,19 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
   const ask = async (force: boolean) => {
     setBusy(true);
     try {
-      const j = await (await authFetch(base, { method: "POST", body: JSON.stringify({ force }) })).json();
+      const j = await (
+        await authFetch(base, {
+          method: "POST",
+          body: JSON.stringify({ force }),
+        })
+      ).json();
       if (!j.success) toast.error(j.message ?? "No se pudo pedir el video");
       else {
-        toast.success(j.rung ? "Pedido enviado: estará listo en un minuto" : "Pedido guardado: el servidor lo recogerá en menos de una hora");
+        toast.success(
+          j.rung
+            ? "Pedido enviado: estará listo en un minuto"
+            : "Pedido guardado: el servidor lo recogerá en menos de una hora",
+        );
         setReady(false);
         setFailed(false);
       }
@@ -71,9 +156,39 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
 
   return (
     <>
-      <ModalHeader className="flex items-baseline gap-3">
-        {title}
-        {clip?.status === "done" ? <span className="text-sm font-normal text-soft-light">{hm(clip.start!)} a {hm(clip.end!)}</span> : null}
+      <ModalHeader className="flex flex-col items-start gap-1 pr-12">
+        <span>{title}</span>
+        {clip?.meta ? (
+          <div className="flex flex-col gap-0.5 text-sm font-normal text-soft-light">
+            <span>
+              Caja #{clip.meta.caja}
+              {clip.meta.cashier ? " · " + clip.meta.cashier : ""}
+              {" · " +
+                day(
+                  clip.meta.expense?.at ??
+                    clip.meta.closed ??
+                    clip.meta.opened ??
+                    new Date().toISOString(),
+                )}
+            </span>
+            {clip.meta.expense ? (
+              <span>
+                {hm(clip.meta.expense.at)} ·{" "}
+                {money(clip.meta.expense.amount, clip.meta.expense.currency)} ·{" "}
+                {clip.meta.expense.description.trim() || "sin concepto"}
+              </span>
+            ) : clip.meta.opened && clip.meta.closed ? (
+              <span>
+                Turno {hm(clip.meta.opened)} a {hm(clip.meta.closed)}
+              </span>
+            ) : null}
+            {clip.status === "done" ? (
+              <span>
+                Video {hm(clip.start!)} a {hm(clip.end!)}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </ModalHeader>
 
       <ModalBody>
@@ -85,9 +200,20 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
         ) : clip.status === "none" ? (
           <div className={stage}>
             <IconVideoOff size={40} className="text-soft-light" />
-            <p>{clip.can_request ? (title === "Video del gasto" ? "Todavía no hay video de este gasto." : "Todavía no hay video de este cierre.") : "Esta caja no tiene cámara."}</p>
+            <p>
+              {clip.can_request
+                ? title === "Video del gasto"
+                  ? "Todavía no hay video de este gasto."
+                  : "Todavía no hay video de este cierre."
+                : "Esta caja no tiene cámara."}
+            </p>
             {clip.can_request ? (
-              <Button color="primary" startContent={<IconVideoPlus size={18} />} isLoading={busy} onPress={() => ask(false)}>
+              <Button
+                color="primary"
+                startContent={<IconVideoPlus size={18} className="shrink-0" />}
+                isLoading={busy}
+                onPress={() => ask(false)}
+              >
                 Pedir video
               </Button>
             ) : null}
@@ -96,12 +222,17 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
           <div className={stage}>
             <Spinner size="lg" />
             <p>Cortando el video de la cámara…</p>
-            <p className="text-sm text-soft-light">Suele tardar menos de un minuto. Esta ventana se actualiza sola.</p>
+            <p className="text-sm text-soft-light">
+              Suele tardar menos de un minuto. Esta ventana se actualiza sola.
+            </p>
           </div>
         ) : (
           <div
             className="relative mx-auto max-w-full rounded-xl overflow-hidden bg-black"
-            style={{ aspectRatio: ratio, width: `min(100%, calc(72vh * ${ratio}))` }}
+            style={{
+              aspectRatio: ratio,
+              width: `min(100%, calc(72vh * ${ratio}))`,
+            }}
           >
             <video
               key={clip.url}
@@ -111,10 +242,21 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
               playsInline
               preload="auto"
               className="w-full h-full object-fill"
-              onLoadedMetadata={(e) => setRatio((e.currentTarget.videoWidth / e.currentTarget.videoHeight) * (CHANNEL_STRETCH[clip.channel ?? 0] ?? 1))}
+              onLoadedMetadata={(e) =>
+                setRatio(
+                  (e.currentTarget.videoWidth / e.currentTarget.videoHeight) *
+                    (CHANNEL_STRETCH[clip.channel ?? 0] ?? 1),
+                )
+              }
               onProgress={(e) => {
                 const v = e.currentTarget;
-                if (v.duration && v.buffered.length) setLoaded(Math.min(1, v.buffered.end(v.buffered.length - 1) / v.duration));
+                if (v.duration && v.buffered.length)
+                  setLoaded(
+                    Math.min(
+                      1,
+                      v.buffered.end(v.buffered.length - 1) / v.duration,
+                    ),
+                  );
               }}
               onCanPlay={() => setReady(true)}
               onError={() => setFailed(true)}
@@ -124,11 +266,24 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
                 <Spinner size="md" />
                 <div className="flex flex-col items-center gap-1">
                   <p className="text-base font-medium">Preparando el video…</p>
-                  <p className="text-sm text-soft-light">Son unos 200 MB. Empieza a verse en cuanto llegue lo primero.</p>
+                  <p className="text-sm text-soft-light">
+                    Son unos 200 MB. Empieza a verse en cuanto llegue lo
+                    primero.
+                  </p>
                 </div>
                 <div className="w-full max-w-xs flex flex-col gap-1.5">
-                  <Progress aria-label="Descarga del video" size="sm" color="primary" isIndeterminate={loaded === 0} value={loaded * 100} />
-                  <p className="text-xs text-soft-light tabular-nums">{loaded > 0 ? `${Math.round(loaded * 100)} % descargado` : "Conectando…"}</p>
+                  <Progress
+                    aria-label="Descarga del video"
+                    size="sm"
+                    color="primary"
+                    isIndeterminate={loaded === 0}
+                    value={loaded * 100}
+                  />
+                  <p className="text-xs text-soft-light tabular-nums">
+                    {loaded > 0
+                      ? `${Math.round(loaded * 100)} % descargado`
+                      : "Conectando…"}
+                  </p>
                 </div>
               </div>
             ) : null}
@@ -136,21 +291,36 @@ function Body({ base, title, onClose }: { base: string; title: string; onClose: 
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 p-6 text-center">
                 <IconVideoOff size={40} className="text-danger" />
                 <p>Este navegador no pudo reproducir el video.</p>
-                <p className="text-sm text-soft-light">Descárgalo y ábrelo con otro reproductor, o prueba en Chrome o Safari.</p>
+                <p className="text-sm text-soft-light">
+                  Descárgalo y ábrelo con otro reproductor, o prueba en Chrome o
+                  Safari.
+                </p>
               </div>
             ) : null}
           </div>
         )}
       </ModalBody>
 
-      <ModalFooter>
+      <ModalFooter className="flex-wrap justify-end gap-2">
         {clip?.status === "done" ? (
-          <Button as="a" href={clip.url} download target="_blank" variant="light" startContent={<IconDownload size={18} />}>
+          <Button
+            as="a"
+            href={clip.url}
+            download
+            target="_blank"
+            variant="light"
+            startContent={<IconDownload size={18} className="shrink-0" />}
+          >
             Descargar
           </Button>
         ) : null}
         {clip && clip.status !== "none" && clip.can_request ? (
-          <Button variant="flat" startContent={<IconRefresh size={18} />} isLoading={busy} onPress={() => ask(true)}>
+          <Button
+            variant="flat"
+            startContent={<IconRefresh size={18} className="shrink-0" />}
+            isLoading={busy}
+            onPress={() => ask(true)}
+          >
             {clip.status === "pending" ? "Pedir de nuevo" : "Recalcular"}
           </Button>
         ) : null}
