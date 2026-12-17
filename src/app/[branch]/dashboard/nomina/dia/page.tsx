@@ -724,14 +724,28 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
   };
   const nowOdd = judge(caracasTime(new Date())).odd;
   const at = asking !== null ? judge(asking) : null;
-  const send = (odd: boolean) => put({ end_cash: null, ...(odd && why.trim() ? { exit_note: why.trim() } : {}) });
+  // The money they leave with is counted here and measured against what they should have (came with − expenses): the app does the sum.
+  const [count, setCount] = useState("");
+  const expected = (d.cash_in ?? 0) - (d.expenses ?? []).reduce((t, e) => t + e.amount, 0);
+  const counted = count === "" ? null : Number(count);
+  const diff = counted === null ? null : counted - expected;
+  const send = (odd: boolean) => put({ end_cash: counted ?? 0, ...(odd && why.trim() ? { exit_note: why.trim() } : {}) });
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
+        <div className="flex items-baseline justify-between gap-4">
+          <span className="text-soft-light">Debería tener</span>
+          <span className="font-medium">{money(expected)}</span>
+        </div>
+        <MoneyInput size="sm" label="Dinero con el que sale (pesos)" value={count} onValueChange={setCount} />
+        {diff !== null && <p className={"text-sm font-medium " + (diff === 0 ? "text-success" : "text-danger")}>{diff === 0 ? "Cuadra" : diff > 0 ? `Le sobran ${money(diff)}` : `Le faltan ${money(-diff)}`}</p>}
+      </div>
       <ExitPanel
         title={`Salida de ${p.name.split(" ")[0]}`}
-        hint={nowOdd ? "Esta salida tiene una advertencia: la verás al marcarla." : "Al marcarla, se da por verificado su dinero con la hoja de gastos."}
+        hint={nowOdd ? "Esta salida tiene una advertencia: la verás al marcarla." : "Cuenta su dinero y escríbelo: la app calcula la diferencia."}
         button="Marcar salida del local"
         warn={nowOdd}
+        disabled={counted === null}
         busy={busy}
         onGo={() => {
           const now = caracasTime(new Date());
@@ -766,6 +780,30 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
           </ModalBody>
         </ModalContent>
       </Modal>
+    </div>
+  );
+}
+
+/** The expenses of someone's own money during their shift, written the moment they happen (instead of the paper notebook). */
+function ExpensesPanel({ p, busy, put }: { p: Person; busy: boolean; put: (patch: object) => Promise<boolean> }) {
+  const [amount, setAmount] = useState("");
+  const [concept, setConcept] = useState("");
+  const add = async () => {
+    if (await put({ add_expense: { amount: Math.round(Number(amount)), concept: concept.trim() } })) {
+      setAmount("");
+      setConcept("");
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
+      <p className="font-medium">Registrar un gasto de {p.name.split(" ")[0]}</p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <MoneyInput size="sm" label="Monto (pesos)" value={amount} onValueChange={setAmount} />
+        <Input size="sm" label="¿En qué? (opcional)" value={concept} maxLength={80} onValueChange={setConcept} />
+        <Button color="primary" size="lg" className="shrink-0 font-medium" isLoading={busy} isDisabled={!(Number(amount) >= 1)} onPress={add}>
+          Agregar
+        </Button>
+      </div>
     </div>
   );
 }
@@ -845,11 +883,21 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
             {spent > 0 && <Row label={`Gastos del día (${d.expenses!.length})`} value={"− " + money(spent)} />}
             {(d.expenses ?? []).map((e, i) => (
               <p key={i} className="flex justify-between gap-4 pl-3 text-sm text-soft-light">
-                <span>{e.concept || "Sin concepto"}</span>
-                <span>{money(e.amount)}</span>
+                <span>
+                  {e.at ? time(e.at) + " · " : ""}
+                  {e.concept || "Sin concepto"}
+                </span>
+                <span className="flex items-baseline gap-3">
+                  {money(e.amount)}
+                  {onShift && (
+                    <button type="button" className="cursor-pointer text-xs underline disabled:opacity-50" disabled={busy} onClick={() => put({ remove_expense: e.at })}>
+                      quitar
+                    </button>
+                  )}
+                </span>
               </p>
             ))}
-            {spent > 0 && <Row label="Debería tener" value={money(expected)} strong />}
+            {(spent > 0 || onShift) && <Row label="Debería tener ahora" value={money(expected)} strong />}
             {(d.breaks ?? []).map((b, i) => (
               <Row key={i} label="Almuerzo" value={`${time(b.out_at)} – ${b.back_at ? `${time(b.back_at)} (${Math.round((new Date(b.back_at).getTime() - new Date(b.out_at).getTime()) / 60000)} min)` : "sin volver"} ${b.out_cash != null ? ` · ${money(b.out_cash)}${b.back_cash != null ? ` → ${money(b.back_cash)}` : ""}` : ""}`} />
             ))}
@@ -864,6 +912,7 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
         )}
         {d.note && <p className="text-sm text-soft-light">Nota: {d.note}</p>}
       </div>
+      {onShift && !(d.breaks?.length && !d.breaks[d.breaks.length - 1].back_at) && <ExpensesPanel p={p} busy={busy} put={put} />}
       {onShift && (d.worked_shift ?? p.shift) === "FULL" && (d.breaks ?? []).length === 0 && (
         <ExitPanel key="out" title="Salida a almorzar" hint="Confirma su dinero en la hoja antes de que se vaya." button="Salió a almorzar" busy={busy} onGo={() => put({ lunch_cash: null })} />
       )}

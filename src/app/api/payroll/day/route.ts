@@ -73,6 +73,8 @@ export async function PUT(request: Request) {
   if (!isAdmin && typeof when === "string" && when !== caracasDay(new Date())) return fail("Solo puedes registrar el día de hoy.", 403);
   const corrected = correction.safeParse(raw);
   if (corrected.success) return correct(staff, corrected.data);
+  const expenseChange = expenseOp.safeParse(raw);
+  if (expenseChange.success && !("status" in (raw ?? {}))) return changeExpenses(staff, expenseChange.data, isAdmin);
   const shiftOfDay = workedShiftBody.safeParse(raw);
   if (shiftOfDay.success) return isAdmin ? setWorkedShift(staff, shiftOfDay.data, isAdmin) : fail("El turno del día lo decide el sistema por las horas; solo el administrador de la app puede cambiarlo.", 403);
   const reviewed = review.safeParse(raw);
@@ -180,6 +182,34 @@ const correction = z.object({
     })
     .refine((c) => Object.keys(c).length > 0),
 });
+
+// An expense of someone's own money during their shift, written by whoever runs the day sheet the moment it happens (replaces the paper notebook):
+// the amount leaves what they "should have", and at the exit her count is measured against that. Removing one keeps the old list in `corrections`.
+const expenseOp = z
+  .object({
+    employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
+    date,
+    add_expense: z.object({ amount: z.number().int().min(1).max(1e9), concept: z.string().trim().max(80) }).optional(),
+    remove_expense: z.string().min(1).max(40).optional(),
+  })
+  .refine((o) => !!o.add_expense !== !!o.remove_expense);
+
+async function changeExpenses(staff: { uid: string; role: string; extra: string[]; branch: string }, input: z.infer<typeof expenseOp>, isAdmin: boolean) {
+  const ref = attendanceRef(input.employee_id, input.date);
+  const a = (await ref.get()).data() as Attendance | undefined;
+  if (!a || !mayUseBranch(staff, a.branch)) return fail("No autorizado", 403);
+  if (!a.in_at) return fail("Primero marca su llegada de ese día.", 409);
+  if (a.leave && !isAdmin) return fail("Esa persona ya salió: sus gastos ya no se cambian aquí.", 409);
+  const before = a.expenses ?? [];
+  const now = new Date().toISOString();
+  const next = input.add_expense ? [...before, { amount: input.add_expense.amount, concept: input.add_expense.concept, at: now }] : before.filter((e) => e.at !== input.remove_expense);
+  if (next.length === before.length) return fail("Ese gasto ya no está.", 404);
+  const patch: Record<string, unknown> = { expenses: next };
+  if (a.cash_out != null) patch.cash_diff = cashDiff(a.cash_in ?? 0, next.map((e) => e.amount), a.cash_out).diff;
+  if (input.remove_expense) patch.corrections = [...(a.corrections ?? []), { by: staff.uid, at: now, was: { expenses: before } }];
+  await ref.update(patch);
+  return NextResponse.json({ success: true });
+}
 
 const nameOfUser = async (uid: string) => {
   const u = (await adminDb!.collection("users").doc(uid).get()).data();

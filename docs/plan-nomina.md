@@ -84,7 +84,7 @@ Pendiente: el programa del lector (depende del modelo y su SDK) y `FINGERPRINT_K
 - "Cajero Prueba" se eliminará cuando el chat pueda crear un usuario de cajero para un empleado de prueba y desactivarlo si no pasa la prueba; mientras tanto no cobra (dejar su sueldo vacío lo saca de la quincena).
 
 ## Decisiones y estado 2026-12-15 / 16 (modo interino: Verónica toma la asistencia)
-- **Sin autoservicio** (`EMPLOYEE_SELF_SERVICE = false`): la administradora de tienda (Verónica) registra llegada, almuerzo, salida, "No vino" y empleados nuevos desde el cuaderno `/nomina/dia`. Los gastos siguen en la hoja de papel hasta que exista la estación.
+- **Sin autoservicio** (`EMPLOYEE_SELF_SERVICE = false`): la administradora de tienda (Verónica) registra llegada, almuerzo, salida, "No vino" y empleados nuevos desde el cuaderno `/nomina/dia`. ~~Los gastos siguen en la hoja de papel hasta que exista la estación.~~ (2026-12-17: Verónica registra los gastos de cada persona al momento, en el modal del día, y cuenta su dinero a la salida; la app calcula la diferencia.)
 - **Turno del día lo decide el sistema por las horas** (`shiftOnArrival`/`shiftOnExit`); toda anomalía pide nota de la administradora; solo el admin de la app fija `worked_shift`. Sueldo por turno en `employees.shift_salaries`.
 - **Primera quincena visible: 2ª de diciembre 2026** (`FIRST_QUINCENA`); las anteriores no tienen datos y el servidor las rechaza.
 - **Anotaciones de Verónica (4 tipos, `utils/payroll-notes.ts`):** `JUSTIFICATION_SUGGESTION`, `BONUS_SUGGESTION`, `INCIDENT`, `PRAISE`. La admin las lee en Quincena agrupadas y por importancia y decide; bonos y descuentos son solo del admin de la app. Vocabulario: "anotación", no "novedad". Los textos de Verónica nunca hablan de pagos.
