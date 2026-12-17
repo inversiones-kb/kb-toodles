@@ -742,9 +742,10 @@ function EndPanel({ p, d, busy, put }: { p: Person; d: NonNullable<Person["day"]
       </div>
       <ExitPanel
         title={`Salida de ${p.name.split(" ")[0]}`}
-        hint={nowOdd ? "Esta salida tiene una advertencia: la verás al marcarla." : "Cuenta su dinero y escríbelo: la app calcula la diferencia."}
+        // the warning only shows once she has declared the exit by writing the money they leave with
+        hint={counted !== null && nowOdd ? "Esta salida tiene una advertencia: la verás al marcarla." : "Cuenta su dinero y escríbelo: la app calcula la diferencia."}
         button="Marcar salida del local"
-        warn={nowOdd}
+        warn={counted !== null && nowOdd}
         disabled={counted === null}
         busy={busy}
         onGo={() => {
