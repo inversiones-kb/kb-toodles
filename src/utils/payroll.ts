@@ -12,7 +12,12 @@ export const SHIFT_START: Record<PayShift, string> = { MORNING: "07:20", AFTERNO
 export const SHIFT_HOURS: Record<PayShift, string> = { MORNING: "7:20 am – 2:00 pm", AFTERNOON: "1:50 pm – 9:00 pm", FULL: "7:20 am – 9:00 pm" };
 /** From when lateness is counted (owner decision 2026-12-17): the morning starts at 7:20 but the minutes only count from 7:35. */
 export const LATE_FROM: Record<PayShift, string> = { MORNING: "07:35", AFTERNOON: "13:50", FULL: "07:35" };
+/** Early exits tolerate this many minutes before they are odd (and the afternoon shift tolerates it for arrivals too). */
 export const LATE_TOLERANCE_MIN = 30;
+/** Minutes counted from `LATE_FROM` before an arrival is "late" (alert, required note): 7:50 for the morning, 14:20 for the afternoon (owner decision 2026-12-17). */
+export const LATE_ALERT_MIN: Record<PayShift, number> = { MORNING: 15, AFTERNOON: 30, FULL: 15 };
+/** Is this day's arrival late enough to count (alerts, the notebook's mark)? Measured in the shift it was judged against. */
+export const lateAlert = (a: { late_min?: number | null; shift?: string; worked_shift?: string | null }) => (a.late_min ?? 0) > (LATE_ALERT_MIN[(a.worked_shift ?? a.shift) as PayShift] ?? LATE_TOLERANCE_MIN);
 /** When each shift ends (HH:mm, Caracas). Leaving more than the tolerance before it is an early exit. */
 export const SHIFT_END: Record<PayShift, string> = { MORNING: "14:00", AFTERNOON: "21:00", FULL: "21:00" };
 
@@ -67,7 +72,7 @@ export function shiftOnArrival(usual: PayShift, arrival: string): { shift: PaySh
 export function arrivalAnomaly(usual: PayShift, arrival: string): { worked: PayShift; late: number; kind: "outside" | "shift" | "late" | null } {
   const { shift, outside } = shiftOnArrival(usual, arrival);
   const late = minutesLate(shift, arrival);
-  return { worked: shift, late, kind: outside ? "outside" : shift !== usual ? "shift" : late > LATE_TOLERANCE_MIN ? "late" : null };
+  return { worked: shift, late, kind: outside ? "outside" : shift !== usual ? "shift" : late > LATE_ALERT_MIN[shift] ? "late" : null };
 }
 
 /** The shift of the whole day, decided when they leave: an afternoon arrival is an afternoon day; a morning arrival is a morning day if they leave by MORNING_EXIT_UNTIL, else a full one. */
@@ -84,7 +89,7 @@ export const hoursMinutes = (min: number) => {
   return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
 };
 /** Counts as late only past the tolerance. */
-export const isLate = (shift: PayShift, arrival: string, tolerance = LATE_TOLERANCE_MIN) => minutesLate(shift, arrival) > tolerance;
+export const isLate = (shift: PayShift, arrival: string, tolerance = LATE_ALERT_MIN[shift]) => minutesLate(shift, arrival) > tolerance;
 
 const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];

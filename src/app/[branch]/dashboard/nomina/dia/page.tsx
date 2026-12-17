@@ -11,7 +11,7 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
+import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
 import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -140,7 +140,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
     await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, date, cash_reviewed: !d?.cash_reviewed }) });
     onSaved();
   };
-  const late = (d?.late_min ?? 0) > LATE_TOLERANCE_MIN;
+  const late = !!d && lateAlert(d);
   const noMatch = d?.cash_diff != null && d.cash_diff !== 0;
 
   const [open, setOpen] = useState(!!defaultOpen);
@@ -642,11 +642,14 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   // Today the hour starts as "now" and she may move it back (people arrive before she can write it down); other days she types it.
   const [time, setTime] = useState(() => (date === caracasDay(new Date()) ? caracasTime(new Date()) : ""));
+  // Untouched, the hour is the system's at the moment she presses (nothing to type in the usual case); typing one freezes it.
+  const [edited, setEdited] = useState(false);
   const [cash, setCash] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const hourNow = () => (edited || !isToday ? time : caracasTime(new Date()));
   // The system recognizes the shift from the arrival hour; anything odd (another shift, late, outside every shift, or an hour well before now) needs the reason written down.
-  const arrivalAt = time;
+  const arrivalAt = hourNow();
   const anomaly = arrivalAt ? arrivalAnomaly(p.shift, arrivalAt) : null;
   const behind = isToday && time ? minutesOfDay(caracasTime(new Date())) - minutesOfDay(time) : 0;
   const backdated = behind > BACKDATED_ARRIVAL_MIN;
@@ -663,13 +666,13 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
     <div className="flex flex-col gap-5">
       {absent && <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">Este día está marcado como falta. Si llegó, registra su llegada.</p>}
       <div className="flex flex-col gap-3">
-        <Input variant="bordered" classNames={FIELD} type="time" label={isToday ? "Hora de llegada (por defecto, ahora)" : "Hora de llegada de ese día"} value={time} onValueChange={setTime} />
+        <Input variant="bordered" classNames={FIELD} type="time" label={isToday ? "Hora de llegada (por defecto, ahora)" : "Hora de llegada de ese día"} value={arrivalAt} onValueChange={(v) => { setEdited(true); setTime(v); }} />
         {future && <p className="text-sm text-danger">La hora de llegada no puede ser futura.</p>}
         {(anomaly?.kind || backdated) && <AnomalyBox title={anomaly?.kind ? ARRIVAL_TITLE[anomaly.kind] : "Hora anterior a la de ahora"} lines={[...(anomaly?.kind ? arrivalLines(p.shift, arrivalAt, anomaly) : []), ...(backdated ? [`Ahora son las ${to12h(caracasTime(new Date()))} y marcas la llegada a las ${to12h(arrivalAt)}.`] : [])]} note={note} onNote={setNote} required={!isAdmin} />}
         <MoneyInput variant="bordered" classNames={FIELD} size="lg" label="Dinero inicial (pesos)" placeholder="0 si no trae" value={cash} onValueChange={setCash} />
       </div>
       <div className="flex flex-col gap-2">
-        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={!time || future || needsNote} onPress={() => call({ correct: { arrival: arrivalAt, cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
+        <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={!arrivalAt || future || needsNote} onPress={() => call({ correct: { arrival: hourNow(), cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } }, "No se pudo registrar")}>
           Registrar llegada
         </Button>
         {needsNote && <p className="text-center text-xs text-soft-light">Escribe el motivo para poder registrar la llegada.</p>}
@@ -992,7 +995,7 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
           <Row label="Estado" value="Descanso" />
         ) : (
           <>
-            <Row label="Llegó" value={d.arrival ? `${to12h(d.arrival)}${(d.late_min ?? 0) > LATE_TOLERANCE_MIN ? ` · ${hoursMinutes(d.late_min!)} tarde` : ""}` : "sin hora"} />
+            <Row label="Llegó" value={d.arrival ? `${to12h(d.arrival)}${lateAlert(d) ? ` · ${hoursMinutes(d.late_min!)} tarde` : ""}` : "sin hora"} />
             {d.worked_shift && d.worked_shift !== p.shift && <Row label="Turno de este día" value={SHIFT_MAP[d.worked_shift as Shift]?.title + (d.shift_set_by ? ` · lo marcó ${d.shift_set_by.by_name.split(" ")[0]}` : "")} />}
             {d.arrival_note && <Row label="Nota de llegada" value={d.arrival_note} />}
             {d.early_exit_min ? <Row label="Salió temprano" value={`${hoursMinutes(d.early_exit_min)} antes`} /> : null}
@@ -1272,7 +1275,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
   const [cash, setCash] = useState("");
   const isAdmin = !!useAuthStore((st) => st.user && rolesOf(st.user).includes("ADMIN"));
   // An arrival that is not normal (another shift, late, outside every shift) opens a window first: the hour is frozen when it opens, and the reason is required.
-  const [asking, setAsking] = useState<{ id: string; at: string; edit?: boolean } | null>(null);
+  const [asking, setAsking] = useState<{ id: string; at: string; edit?: boolean; edited?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   // "No vino" is never one tap: a window asks first and takes an optional reason for the app admin.
@@ -1396,7 +1399,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <ModalContent>
           <ModalHeader>{p.name}</ModalHeader>
           <ModalBody className="gap-6 px-6 pb-8">
-            {asking?.edit && <Input variant="bordered" classNames={FIELD} type="time" label="Hora de llegada" value={asking.at} onValueChange={(v) => setAsking({ ...asking, at: v })} />}
+            {asking?.edit && <Input variant="bordered" classNames={FIELD} type="time" label="Hora de llegada" value={asking.at} onValueChange={(v) => setAsking({ ...asking, at: v, edited: true })} />}
             {future && <p className="text-sm text-danger">La hora de llegada no puede ser futura.</p>}
             {asking && (anomaly?.kind || backdated) && <AnomalyBox title={anomaly?.kind ? ARRIVAL_TITLE[anomaly.kind] : "Hora anterior a la de ahora"} lines={[...(anomaly?.kind ? arrivalLines(shift, asking.at, anomaly) : []), ...(backdated ? [`Ahora son las ${to12h(caracasTime(new Date()))} y marcas la llegada a las ${to12h(asking.at)}.`] : [])]} note={note} onNote={setNote} required={!isAdmin} />}
             <div className="flex gap-2">
@@ -1408,7 +1411,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
                 isDisabled={!asking?.at || future || (!isAdmin && !!(anomaly?.kind || backdated) && !note.trim())}
                 onPress={async () => {
                   if (!asking) return;
-                  await send({ correct: { arrival: asking.at, cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } });
+                  await send({ correct: { arrival: asking.edit && !asking.edited ? caracasTime(new Date()) : asking.at, cash_in: Number(cash) || 0, ...((anomaly?.kind || backdated) && note.trim() ? { arrival_note: note.trim() } : {}) } });
                   setAsking(null);
                 }}
               >

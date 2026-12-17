@@ -4,12 +4,13 @@ import { cashDay, dayValue, effectiveSalary, isLate, minutesLate, quincenaDates,
 
 test("day value is the monthly salary over 30", () => assert.equal(dayValue(600_000), 20_000));
 
-test("lateness counts from 7:35 (morning) or the shift start, with 30 minutes of tolerance", () => {
+test("lateness counts from 7:35 (morning) or the shift start, with 15 minutes of tolerance in the morning (alert after 7:50)", () => {
   assert.equal(minutesLate("MORNING", "07:50"), 15);
   assert.equal(minutesLate("MORNING", "07:33"), 0);
   assert.equal(minutesLate("AFTERNOON", "13:40"), 0);
-  assert.equal(isLate("MORNING", "08:05"), false);
-  assert.equal(isLate("MORNING", "08:06"), true);
+  assert.equal(isLate("MORNING", "07:50"), false);
+  assert.equal(isLate("MORNING", "07:51"), true);
+  assert.equal(isLate("AFTERNOON", "14:20"), false);
   assert.equal(isLate("AFTERNOON", "14:30"), true);
 });
 

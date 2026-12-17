@@ -1,5 +1,5 @@
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES } from "../types/businessBranch.types";
-import { dayLabel, LATE_TOLERANCE_MIN } from "./payroll";
+import { dayLabel, lateAlert } from "./payroll";
 import type { TodayItem } from "./today";
 
 // What the "Hoy" board says about people: only what the admin has to act on.
@@ -8,7 +8,7 @@ export const ALERT_DAYS = 7;
 export const LATE_REPEATS = 3;
 export const LATE_WINDOW_DAYS = 15;
 
-export type AlertDay = { employee_id: string; name: string; branch: string; date: string; status: string; justified?: boolean; late_min?: number; cash_diff?: number; cash_reviewed?: boolean };
+export type AlertDay = { employee_id: string; name: string; branch: string; date: string; status: string; justified?: boolean; late_min?: number; shift?: string; worked_shift?: string | null; cash_diff?: number; cash_reviewed?: boolean };
 export type AlertEvent = { employee_id: string; name: string; branch: string; date: string; type: string; note?: string; reviewed_at?: string };
 
 const daysAgo = (today: string, n: number) => new Date(Date.parse(today + "T00:00:00Z") - n * 864e5).toISOString().slice(0, 10);
@@ -50,7 +50,7 @@ export function payrollAlerts(days: AlertDay[], events: AlertEvent[], today: str
 
     const lateBy = new Map<string, { name: string; n: number; last: string }>();
     for (const d of mine) {
-      if ((d.late_min ?? 0) <= LATE_TOLERANCE_MIN || d.date < lateFrom || d.date > today) continue;
+      if (!lateAlert(d) || d.date < lateFrom || d.date > today) continue;
       const row = lateBy.get(d.employee_id) ?? { name: d.name, n: 0, last: d.date };
       row.n++;
       row.last = d.date > row.last ? d.date : row.last;
