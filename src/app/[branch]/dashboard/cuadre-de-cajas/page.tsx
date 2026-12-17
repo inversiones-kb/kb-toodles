@@ -60,6 +60,11 @@ const shiftHours = (b: RegisterBalance) =>
 export default function RegisterBalancesPage() {
   const branch = useParams().branch as keyof typeof BUSINESS_BRANCH_MAP;
   const [videoFor, setVideoFor] = useState<string | null>(null);
+  // the large-expense notification opens here with ?gasto=<id>: straight to that expense's video
+  const [expenseVideo, setExpenseVideo] = useState<string | null>(null);
+  useEffect(() => {
+    setExpenseVideo(new URLSearchParams(window.location.search).get("gasto"));
+  }, []);
   // shifts that already have a saved video (a small mark on their video button)
   const [withVideo, setWithVideo] = useState<Set<string>>(new Set());
   const loadWithVideo = useCallback(async () => {
@@ -325,6 +330,7 @@ export default function RegisterBalancesPage() {
           />
         </div>
       </section>
+      {expenseVideo ? <ShiftVideoModal expenseId={expenseVideo} isOpen onOpenChange={(open) => !open && setExpenseVideo(null)} /> : null}
       {videoFor ? <ShiftVideoModal balanceId={videoFor} isOpen onOpenChange={(open) => {
           if (!open) {
             setVideoFor(null);

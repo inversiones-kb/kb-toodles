@@ -10,6 +10,8 @@ import { db } from "@/firebaseConfig";
 import { ExpenseInput } from "@/validations/expense.validations";
 import { CustomApiResponse } from "@/types/coreTypes";
 import { API_MESSAGES } from "@/utils/apiUtils";
+import { authFetch } from "@/lib/auth-fetch";
+import { wantsAutoClip } from "@/utils/clips";
 
 /**
  * Registra una nueva salida de dinero (gasto) vinculada al turno actual.
@@ -41,6 +43,9 @@ export const createExpense = async (
       // Registro de auditoría del último movimiento en el turno
       updated_at: new Date(),
     });
+
+    // A large expense warns the administrator at once (push) and gets its video; a failure here never blocks the cashier
+    if (wantsAutoClip(data)) void authFetch("/api/expenses/alert", { method: "POST", body: JSON.stringify({ expense_id: docRef.id }) }).catch(() => {});
 
     return {
       success: true,

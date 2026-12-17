@@ -147,7 +147,7 @@ export async function shiftsWithClip(branch: BusinessBranch): Promise<string[]> 
 }
 
 // ---- Video of expenses (see EXPENSE_* in utils/clips.ts) ----
-type Ensure = "ok" | "early" | "nocamera";
+type Ensure = "ok" | "new" | "early" | "nocamera"; // "new": a pending clip was just made (or re-opened)
 
 /** Makes (or keeps) the clip doc of an expense. Its window must be over: the DVR cannot give a future minute. `force` cuts it again. */
 async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force = false): Promise<Ensure> {
@@ -166,20 +166,25 @@ async function ensureExpenseClip(branch: BusinessBranch, e: ClipExpense, force =
     { branch, channel: w.channel, start: w.start, end: w.end, expense_ids, shift_id: e.shift_id, manual: true, status: "pending", path: pathOf(branch, ref.id), created_at: cur?.created_at ?? new Date(), ...(same && !force ? {} : { tries: 0, bytes: FieldValue.delete(), done_at: FieldValue.delete() }) },
     { merge: true },
   );
-  return "ok";
+  return !cur || cur.status === "done" ? "new" : "ok";
 }
 
 const asExpense = (id: string, d: FirebaseFirestore.DocumentData): ClipExpense => ({ id, shift_id: d.shift_id, checkout_number: d.checkout_number, created_at: toDate(d.created_at), amount: d.amount, currency: d.currency });
 
 /** Big expenses of the last days get their video without anyone asking. Only the created_at range is queried (no composite index); the rest is filtered here. */
-async function planExpenseClips(branch: BusinessBranch) {
-  if (!Object.keys(CAMERA_CHANNEL[branch]).length) return;
-  const snap = await adminDb!.collection("expenses").where("created_at", ">=", new Date(Date.now() - SINCE_DAYS * 864e5)).get();
+async function planExpenseClips(branch: BusinessBranch, sinceMs = SINCE_DAYS * 864e5): Promise<number> {
+  if (!Object.keys(CAMERA_CHANNEL[branch]).length) return 0;
+  const snap = await adminDb!.collection("expenses").where("created_at", ">=", new Date(Date.now() - sinceMs)).get();
+  let made = 0;
   for (const d of snap.docs) {
     const x = d.data();
-    if (x.branch === branch && !x.is_deleted && wantsAutoClip(x as ClipExpense)) await ensureExpenseClip(branch, asExpense(d.id, x));
+    if (x.branch === branch && !x.is_deleted && wantsAutoClip(x as ClipExpense) && (await ensureExpenseClip(branch, asExpense(d.id, x))) === "new") made++;
   }
+  return made;
 }
+
+/** For the scheduler: big expenses of the last 2 hours whose window has just ended become clips; says how many are new (the caller rings the clipper). */
+export const planRecentExpenseClips = (branch: BusinessBranch) => planExpenseClips(branch, 2 * 3600e3);
 
 const FRESH_MS = 2.9 * 24 * 3600e3; // the bucket deletes clips after 3 days
 
