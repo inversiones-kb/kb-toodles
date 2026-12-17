@@ -13,7 +13,7 @@ import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { arrivalAnomaly, shiftOnExit, caracasTime, to12h, hoursMinutes, SHIFT_START, LATE_TOLERANCE_MIN, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
-import { IconAlertTriangle, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -1282,10 +1282,10 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         )}
         {!c.lunch && c.on && (
           <>
-            <Button size="sm" variant="light" onPress={() => onAct(p.id, "expenses")}>
+            <Button size="sm" variant="light" startContent={<IconCash size={18} />} onPress={() => onAct(p.id, "expenses")}>
               Gastos
             </Button>
-            <Button size="sm" variant="flat" onPress={() => onAct(p.id, "exit")}>
+            <Button size="sm" variant="flat" color="danger" onPress={() => onAct(p.id, "exit")}>
               Salida
             </Button>
           </>
