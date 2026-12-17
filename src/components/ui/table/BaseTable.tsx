@@ -176,7 +176,7 @@ export default function BaseTable<T extends { id: string; name?: string }>({
             <TableColumn
               key={column.key}
               align={column.key === "actions" ? "center" : "start"}
-              className={column.key === "actions" ? "sticky right-0" : ""}
+              className={column.key === "actions" ? "md:sticky md:right-0" : ""}
             >
               {column.label}
             </TableColumn>
@@ -198,7 +198,7 @@ export default function BaseTable<T extends { id: string; name?: string }>({
                 <TableCell
                   className={
                     columnKey === "actions"
-                      ? "sticky right-0 bg-layer-2 z-10"
+                      ? "md:sticky md:right-0 md:z-10 bg-layer-2" // pinned only where there is room: on a phone it would cover half the table
                       : ""
                   }
                 >

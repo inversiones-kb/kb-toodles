@@ -239,7 +239,7 @@ export default function RegisterBalancesPage() {
         );
       case "actions":
         return (
-          <div className="flex gap-2 justify-center sticky">
+          <div className="flex gap-2 justify-center">
             <Button
               as={BranchLink}
               href={`/dashboard/cuadre-de-cajas/${item.id}/revision`}
