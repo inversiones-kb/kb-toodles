@@ -1189,7 +1189,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <Button size="sm" color="success" variant="flat" startContent={<IconCheck size={18} />} isLoading={busy} onPress={arrive} aria-label={"Llegó " + p.name}>
           Llegó
         </Button>
-        <Button size="sm" color="danger" variant="flat" startContent={<IconX size={18} />} isDisabled={busy} onPress={() => { setAbsentNote(""); setAbsentFor(p.id); }} aria-label={"No vino " + p.name}>
+        <Button size="sm" color="danger" variant="light" startContent={<IconX size={18} />} isDisabled={busy} onPress={() => { setAbsentNote(""); setAbsentFor(p.id); }} aria-label={"No vino " + p.name}>
           No vino
         </Button>
       </div>
@@ -1208,9 +1208,11 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
           <TodayLine c={c} />
         </div>
         {c.on && !c.lunch && !c.lo && p.shift === "FULL" && (
-          <Button size="sm" color="warning" variant="flat" startContent={<IconToolsKitchen2 size={18} />} isLoading={busy} onPress={() => send({ lunch_cash: null })}>
-            Fue a almorzar
-          </Button>
+          <Tooltip content="Fue a almorzar">
+            <Button isIconOnly size="sm" variant="light" aria-label={"Fue a almorzar: " + p.name} isLoading={busy} onPress={() => send({ lunch_cash: null })}>
+              <IconToolsKitchen2 size={20} />
+            </Button>
+          </Tooltip>
         )}
         {c.lunch && (
           <Button size="sm" color="warning" startContent={<IconToolsKitchen2 size={18} />} isLoading={busy} onPress={() => send({ lunch_cash: null })}>
@@ -1218,7 +1220,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
           </Button>
         )}
         {!c.lunch && (
-          <Button size="sm" color="primary" onPress={() => onAct(p.id)}>
+          <Button size="sm" variant="flat" color={c.on ? "default" : "danger"} onPress={() => onAct(p.id)}>
             {action}
           </Button>
         )}
