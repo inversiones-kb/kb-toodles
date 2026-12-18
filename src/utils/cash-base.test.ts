@@ -12,3 +12,61 @@ test("base count", () => {
   assert.match(baseStatus(480_000).text, /faltan 20\.000/);
   assert.equal(baseStatus(baseTotal(EMPTY_BASE)).ok, false);
 });
+
+import { countTotal, planBase } from "@/utils/cash-base";
+
+test("planBase: exact 500.000, owner rules", () => {
+  // example: coins 18.500, 10x2.000, 6x5.000 = 68.500 fixed, plenty of 10.000/20.000
+  const r = planBase({ b2000: 10, b5000: 6, b10000: 40, b20000: 30, b50000: 2, coins: 18500 });
+  assert.equal(r.exact, true);
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.equal(r.keep.b50000, 0);
+  assert.equal(baseTotal(r.sale) + 500_000, 18500 + 20000 + 30000 + 400000 + 600000 + 100000);
+  assert.equal(2000 * r.sale.b2000 + 5000 * r.sale.b5000 + r.sale.coins, 8500); // only the odd 8.500 leaves (2.000 bills before coins)
+  assert.equal(r.keep.b10000 * 10000, r.keep.b20000 * 20000); // half and half when it divides
+});
+
+test("planBase: lacks 10.000 -> 20.000 first, then 50.000", () => {
+  const r = planBase({ b2000: 0, b5000: 0, b10000: 0, b20000: 5, b50000: 10, coins: 0 });
+  assert.equal(r.exact, true);
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.deepEqual([r.keep.b20000, r.keep.b50000], [5, 8]); // 5x20.000 + 8x50.000
+});
+
+test("planBase: always keeps at least 3 of 10.000 and 20.000; coins stay, 5.000/2.000 go to sales", () => {
+  const r = planBase({ b2000: 100, b5000: 100, b10000: 10, b20000: 10, b50000: 0, coins: 50000 });
+  assert.equal(r.exact, true);
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.ok(r.keep.b10000 >= 3 && r.keep.b20000 >= 3);
+  assert.ok(r.sale.coins === 0 || r.sale.b5000 > 0); // coins leave last
+});
+
+test("planBase: not enough cash", () => {
+  const r = planBase({ b2000: 5, b5000: 5, b10000: 5, b20000: 5, b50000: 0, coins: 0 });
+  assert.equal(r.exact, false);
+  assert.equal(r.short, 500_000 - baseTotal({ b2000: 5, b5000: 5, b10000: 5, b20000: 5 }));
+});
+
+test("planBase: 100.000 bills never stay in the base, they all go to sales", () => {
+  const have = { b2000: 10, b5000: 6, b10000: 40, b20000: 30, b50000: 2, b100000: 7, coins: 18500 };
+  const r = planBase(have);
+  assert.equal(r.keep.b100000, 0);
+  assert.equal(r.sale.b100000, 7);
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.equal(countTotal(have) - countTotal(r.keep), countTotal(r.sale)); // sales = counted - base
+});
+
+test("planBase: fixed part just under the base still keeps 3 of 10.000 and 20.000", () => {
+  // 430.000 fixed (coins 30.000 + 80x5.000): without the 3+3 rule nothing would need to leave
+  const r = planBase({ b2000: 0, b5000: 80, b10000: 10, b20000: 10, b50000: 0, coins: 30000 });
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.ok(r.keep.b10000 >= 3 && r.keep.b20000 >= 3);
+  assert.equal(r.keep.coins, 30000); // coins never leave while a bill can
+});
+
+test("planBase: coins that must leave are only the odd part", () => {
+  const r = planBase({ b2000: 10, b5000: 10, b10000: 5, b20000: 5, b50000: 5, b100000: 10, coins: 32700 });
+  assert.equal(r.exact, true);
+  assert.equal(r.sale.coins % 1000, 700); // 700 cannot be made with bills, the rest of the coins stay
+  assert.ok(r.sale.coins === 700);
+});

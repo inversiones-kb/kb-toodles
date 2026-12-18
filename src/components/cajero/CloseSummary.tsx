@@ -24,11 +24,15 @@ export default function CloseSummary({
   expenses,
   mobilePayments,
   warnings,
+  isFiscal,
+  zReport,
 }: {
   money: RegisterBalanceInput["money"];
   expenses: Expense[];
   mobilePayments: MobilePayment[];
   warnings: string[] | null | undefined;
+  isFiscal?: boolean;
+  zReport?: number | string;
 }) {
   const { usd, bs } = money;
   const dollars = Number(usd.cash1) + Number(usd.cash2) + Number(usd.cash3);
@@ -37,6 +41,7 @@ export default function CloseSummary({
   return (
     <div className="flex flex-col gap-1.5">
       <BaseStatus total={baseTotal(money.cop.base)} />
+      <Line label="Caja" value={isFiscal ? `Fiscal · Reporte Z #${zReport}` : "No fiscal"} empty={Boolean(isFiscal) && !zReport} />
       <Line label="Pesos de las ventas" value={numberFormatter.format(cash)} empty={!cash} />
       <Line label="Dólares" value={`${numberFormatter.format(dollars)} USD`} empty={!dollars} />
       <Line
