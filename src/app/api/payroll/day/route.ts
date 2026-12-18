@@ -4,7 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, attendanceRef, onLunch, readAttendance, settleRequest } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, BACKDATED_ARRIVAL_MIN, caracasTime, cashDay, LATE_TOLERANCE_MIN, lateRefShift, minutesEarly, minutesLate, shiftOnExit, type PayShift } from "@/utils/payroll";
+import { arrivalAnomaly, mayLunch, BACKDATED_ARRIVAL_MIN, caracasTime, cashDay, LATE_TOLERANCE_MIN, lateRefShift, minutesEarly, minutesLate, shiftOnExit, type PayShift } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { SHIFTS } from "@/types/employee.types";
 import { FieldValue } from "firebase-admin/firestore";
@@ -85,7 +85,7 @@ export async function PUT(request: Request) {
     // The administrator sends someone to lunch or welcomes them back: she counted their money, it is recorded with her figure.
     if (reviewed.data.lunch_cash !== undefined) {
       const back = onLunch(mine as Attendance);
-      if (!mine.in_at || mine.leave || (mine.worked_shift ?? mine.shift) !== "FULL" || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
+      if (!mine.in_at || mine.leave || !mayLunch((mine.worked_shift ?? mine.shift) as PayShift) || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
       await attendanceRef(reviewed.data.employee_id, reviewed.data.date).update({ exit_request: { kind: back ? "LUNCH_BACK" : "LUNCH_OUT", at: new Date().toISOString(), cash: reviewed.data.lunch_cash } });
       await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.lunch_cash, staff.uid);
       return NextResponse.json({ success: true });

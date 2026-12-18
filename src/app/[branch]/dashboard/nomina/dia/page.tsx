@@ -11,7 +11,7 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { arrivalAnomaly, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, cashOff, cashDiffWords, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
+import { arrivalAnomaly, mayLunch, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, cashOff, cashDiffWords, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
 import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -1334,7 +1334,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <div className="min-w-0 flex-1">
           <TodayLine c={c} />
         </div>
-        {c.on && !c.lunch && !c.lo && p.shift === "FULL" && (
+        {c.on && !c.lunch && !c.lo && mayLunch(p.shift as Shift) && (
           <Tooltip content="Fue a almorzar">
             <Button isIconOnly size="sm" variant="light" aria-label={"Fue a almorzar: " + p.name} isLoading={busy} onPress={() => onAct(p.id, "lunch_out")}>
               <IconToolsKitchen2 size={20} />

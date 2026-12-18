@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cashDay, cashDiffWords, cashOff, dayValue, effectiveSalary, isLate, minutesLate, quincenaDates, quincenaPay } from "./payroll";
+import { cashDay, cashDiffWords, cashOff, dayValue, effectiveSalary, isLate, mayLunch, minutesLate, quincenaDates, quincenaPay } from "./payroll";
 
 test("day value is the monthly salary over 30", () => assert.equal(dayValue(600_000), 20_000));
 
@@ -175,4 +175,18 @@ test("cashDay: each counted part is its own account, a shortage never hides behi
   assert.equal(cashDiffWords({ cash_diff: 0, cash_parts: r.parts }, fmt), "Mañana: faltan $6000 · Tarde: sobran $6000");
   assert.equal(cashDiffWords({ cash_diff: -6000, cash_parts: [-6000] }, fmt), "le faltan $6000");
   assert.equal(cashDiffWords({ cash_diff: 0 }, fmt), "cuadra");
+});
+
+test("a morning person can go to lunch; the exit hours still decide their day and its pay", () => {
+  assert.equal(mayLunch("MORNING"), true);
+  assert.equal(mayLunch("FULL"), true);
+  assert.equal(mayLunch("AFTERNOON"), false);
+  // usual MORNING, arrives 7:20: leaves 14:00 = morning day, leaves 21:00 = full day
+  assert.equal(shiftOnExit("MORNING", "07:20", "14:00"), "MORNING");
+  assert.equal(shiftOnExit("MORNING", "07:20", "21:00"), "FULL");
+  // quincena: 14 morning days at the morning day + 1 full day at her own full-shift salary / 30 (not the morning one)
+  const dates = Array.from({ length: 15 }, (_, i) => `2026-12-${String(16 + (i % 15)).padStart(2, "0")}`);
+  const marks = dates.map((date, i) => ({ date, status: "PRESENT" as const, ...(i === 0 ? { shift: "FULL" as const } : {}) }));
+  const pay = quincenaPay(600_000, dates, marks, 0, 0, undefined, undefined, "MORNING", { FULL: 1_500_000 });
+  assert.equal(pay.net, Math.round(14 * 20_000 + 1_500_000 / 30 + 0));
 });
