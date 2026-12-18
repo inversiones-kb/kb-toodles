@@ -48,7 +48,7 @@ export type Attendance = {
   /** Someone asked to leave (end of shift) or to go to lunch / come back; it stays here until the store administrator counts their money and approves. */
   exit_request?: ExitRequest | null;
   /** Lunch breaks (full shift), each with the money verified when going out and when coming back. */
-  breaks?: { out_at: string; out_cash?: number; back_at?: string; back_cash?: number }[];
+  breaks?: { out_at: string; out_cash?: number; back_at?: string; back_cash?: number; back_logged_at?: string }[];
   /** What the person said they carried when they asked to leave, before the administrator's count (`cash_out` holds the counted one). */
   cash_declared?: number;
   /** How they identified themselves at the post. */
@@ -83,7 +83,7 @@ export async function settleRequest(employeeId: string, date: string, counted: n
     patch.breaks = [...(a.breaks ?? []), { out_at: r.at, ...(counted === null ? {} : { out_cash: counted }) }];
   } else {
     const breaks = [...(a.breaks ?? [])];
-    if (breaks.length) breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], back_at: r.at, ...(counted === null ? {} : { back_cash: counted }) };
+    if (breaks.length) breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], back_at: r.at, back_logged_at: new Date().toISOString(), ...(counted === null ? {} : { back_cash: counted }) };
     patch.breaks = breaks;
   }
   // The difference of the day: every counted part (lunch and exit) against what they should have had (see `cashDay`).

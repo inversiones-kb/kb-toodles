@@ -830,6 +830,11 @@ function LunchPanel({ back, d, busy, put }: { back: boolean; d: NonNullable<Pers
   const expected = cashDay(d).expected;
   const counted = count === "" ? null : Number(count);
   const diff = counted === null ? null : counted - expected;
+  const nowHm = caracasTime(new Date());
+  const [hm, setHm] = useState<string | null>(null); // null = they come back now
+  const backHm = hm ?? nowHm;
+  const leftHm = d.breaks?.length ? caracasTime(new Date(d.breaks[d.breaks.length - 1].out_at)) : "00:00";
+  const badTime = back && (backHm > nowHm || backHm <= leftHm);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
@@ -846,12 +851,41 @@ function LunchPanel({ back, d, busy, put }: { back: boolean; d: NonNullable<Pers
           </div>
         )}
         {!back && diff !== null && <p className={"text-sm font-medium " + (diff === 0 ? "text-success" : "text-danger")}>{diff === 0 ? "Cuadra: la mañana queda cerrada" : diff > 0 ? `Le sobran ${money(diff)}` : `Le faltan ${money(-diff)}`}</p>}
+        {back && <TimeOf12 value={backHm} onChange={setHm} />}
+        {back && badTime && <p className="text-sm font-medium text-danger">{backHm > nowHm ? "Esa hora todavía no ha llegado." : `Salió a las ${to12h(leftHm)}: no puede volver antes.`}</p>}
         {back && <p className="text-sm text-soft-light">Si vuelve con otro monto (por ejemplo dejó dinero en casa), escríbelo: desde aquí cuenta como un turno nuevo.</p>}
       </div>
-      <Button color="primary" size="lg" className="font-medium" isLoading={busy} onPress={() => put({ lunch_cash: counted })}>
+      <Button color="primary" size="lg" className="font-medium" isLoading={busy} isDisabled={badTime} onPress={() => put({ lunch_cash: counted, ...(back && hm ? { back_at: hm } : {}) })}>
         {back ? "Volvió de almorzar" : "Salió a almorzar"}
       </Button>
       <p className="text-center text-xs text-soft-light">{back ? "Sin escribir nada, sigue con lo que tenía." : "Si no cuentas su dinero ahora, la cuenta sigue corriendo hasta la salida."}</p>
+    </div>
+  );
+}
+
+/** Hour, minutes and am/pm in three selectors; the value goes out as "HH:MM" (24 h) so the rest of the app is unchanged. */
+function TimeOf12({ value, onChange }: { value: string; onChange: (hhmm: string) => void }) {
+  const [h, m] = value.split(":").map(Number);
+  const hour12 = h % 12 || 12;
+  const pm = h >= 12;
+  const set = (nh12: number, nm: number, npm: boolean) => onChange(`${String((nh12 % 12) + (npm ? 12 : 0)).padStart(2, "0")}:${String(nm).padStart(2, "0")}`);
+  const pick = (k: unknown) => Number([...(k as Set<string>)][0]);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-sm text-soft-light">¿A qué hora volvió?</span>
+      <div className="grid grid-cols-3 gap-2">
+        <Select aria-label="Hora" variant="bordered" classNames={SELECT_FIELD} size="sm" selectedKeys={[String(hour12)]} disallowEmptySelection onSelectionChange={(k) => set(pick(k), m, pm)}>
+          {Array.from({ length: 12 }, (_, i) => <SelectItem key={String(i + 1)}>{String(i + 1)}</SelectItem>)}
+        </Select>
+        <Select aria-label="Minutos" variant="bordered" classNames={SELECT_FIELD} size="sm" selectedKeys={[String(m)]} disallowEmptySelection onSelectionChange={(k) => set(hour12, pick(k), pm)}>
+          {Array.from({ length: 60 }, (_, i) => <SelectItem key={String(i)} textValue={String(i).padStart(2, "0")}>{String(i).padStart(2, "0")}</SelectItem>)}
+        </Select>
+        <Select aria-label="am o pm" variant="bordered" classNames={SELECT_FIELD} size="sm" selectedKeys={[pm ? "1" : "0"]} disallowEmptySelection onSelectionChange={(k) => set(hour12, m, pick(k) === 1)}>
+          <SelectItem key="0">am</SelectItem>
+          <SelectItem key="1">pm</SelectItem>
+        </Select>
+      </div>
+      <p className="text-xs text-soft-light">Por defecto, ahora ({to12h(caracasTime(new Date()))}). Cámbialo si olvidó registrarlo.</p>
     </div>
   );
 }
