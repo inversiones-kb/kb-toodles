@@ -103,7 +103,7 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
 
   const mark = async (status: Attendance["status"], extra: object = {}) => {
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, status, note, ...extra }) });
-    if (!res.ok) return toast.error("No se pudo guardar");
+    if (!res.ok) return toast.error((await res.json().catch(() => null))?.message ?? "No se pudo guardar");
     setAbsence(false);
     onSaved();
   };
@@ -659,7 +659,7 @@ function ArrivalPanel({ p, date, branch, onSaved, absent }: { p: Person; date: s
     setBusy(true);
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, ...body }) });
     setBusy(false);
-    if (!res.ok) return toast.error(fail);
+    if (!res.ok) return toast.error((await res.json().catch(() => null))?.message ?? fail);
     onSaved();
   };
   return (
@@ -859,7 +859,7 @@ function LunchPanel({ back, d, busy, put }: { back: boolean; d: NonNullable<Pers
 async function putDay(employee_id: string, date: string, patch: object) {
   const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id, date, ...patch }) });
   if (!res.ok) {
-    toast.error("No se pudo guardar");
+    toast.error((await res.json().catch(() => null))?.message ?? "No se pudo guardar");
     return false;
   }
   return true;
@@ -974,7 +974,7 @@ function DaySummary({ p, date, branch, onSaved, readOnly, extra }: { p: Person; 
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, date, ...patch }) });
     setBusy(false);
     if (!res.ok) {
-      toast.error("No se pudo guardar");
+      toast.error((await res.json().catch(() => null))?.message ?? "No se pudo guardar");
       return false;
     }
     onSaved();
@@ -1287,7 +1287,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
     setBusy(true);
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, ...body }) });
     setBusy(false);
-    if (!res.ok) return toast.error("No se pudo guardar");
+    if (!res.ok) return toast.error((await res.json().catch(() => null))?.message ?? "No se pudo guardar");
     onSaved();
   };
   const arrive = () => {
