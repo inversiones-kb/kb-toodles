@@ -544,7 +544,7 @@ export default function CheckRegisterBalancePage() {
                           placeholder={"Sistema"}
                         />
                       </div>
-                      <BaseRecord base={watch("money.cop.base")} />
+                      <BaseRecord base={watch("money.cop.base")} count={watch("money.cop.count")} />
                     </InputGroupSection>
 
                     <InputGroupSection

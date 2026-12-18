@@ -233,6 +233,7 @@ export default function CloseForm({ sandbox = false }: { sandbox?: boolean }) {
 
   const [isLoading, setIsLoading] = useState(false);
   const [step, setStep] = useState(0);
+  const [placed, setPlaced] = useState(false); // step 2: she did put the base pieces back
   const expenseModal = useDisclosure();
   const mobileModal = useDisclosure();
   const STEP_FIELDS = [
@@ -264,6 +265,7 @@ export default function CloseForm({ sandbox = false }: { sandbox?: boolean }) {
     if (step === 0 && !countTotal(watch("money.cop.count") as BaseCount)) {
       return void toast.error("Escribe cuántas piezas tienes de cada una.");
     }
+    if (step === 1 && !placed) return void toast.error("Devuelve las piezas a la gaveta y marca la casilla.");
     if (step === 4 && !sandbox) {
       if (expensesLoading || mobilePaymentsLoading) return void toast.error("Espera un momento: todavía se cargan los gastos y pagos móviles.");
       if (expensesError || mobilePaymentsError)
@@ -275,6 +277,7 @@ export default function CloseForm({ sandbox = false }: { sandbox?: boolean }) {
       replace(kept);
     }
     if (!(await trigger([...STEP_FIELDS[step]]))) return;
+    if (step === 0) setPlaced(false); // the count may have changed: she confirms again
     setStep((n) => Math.min(n + 1, STEPS.length - 1));
     formContainerRef.current?.scrollTo({ top: 0 });
   };
@@ -495,7 +498,7 @@ export default function CloseForm({ sandbox = false }: { sandbox?: boolean }) {
                   {step === 0 && (<div className="bg-layer-3 w-full gap-2 rounded-xl p-3 flex flex-col"><CashCounter control={control} setValue={setValue} count={watch("money.cop.count")} />
 
                     </div>)}
-                  {step === 1 && (<div className="bg-layer-3 w-full gap-2 rounded-xl p-3 flex flex-col"><BasePlan count={watch("money.cop.count")} /></div>)}
+                  {step === 1 && (<div className="bg-layer-3 w-full gap-2 rounded-xl p-3 flex flex-col"><BasePlan count={watch("money.cop.count")} placed={placed} onPlaced={setPlaced} /></div>)}
                   {step === 2 && (<div className="bg-layer-3 w-full gap-2 rounded-xl p-3 flex flex-col"><InputGroupSection title="Dólares">
                       <p className="text-sm text-soft-light">
                         Escribe la tasa a la que los recibiste y cuántos dólares son. Si recibiste dólares a
@@ -806,7 +809,7 @@ export default function CloseForm({ sandbox = false }: { sandbox?: boolean }) {
                       </Button>
                     )}
                     {step < STEPS.length - 1 ? (
-                      <Button color="primary" className="flex-1" endContent={<IconArrowNarrowRight />} onPress={goNext}>
+                      <Button color="primary" className="flex-1" endContent={<IconArrowNarrowRight />} isDisabled={step === 1 && !placed} onPress={goNext}>
                         Siguiente
                       </Button>
                     ) : (

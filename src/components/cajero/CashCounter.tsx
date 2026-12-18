@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import { IconChevronDown } from "@tabler/icons-react";
+import { Checkbox } from "@heroui/react";
+import { IconChevronDown, IconCircleCheck } from "@tabler/icons-react";
 import type { Control, UseFormSetValue } from "react-hook-form";
 import { BaseStatus } from "@/components/cajero/BaseCounter";
 import { FormattedNumberInput } from "@/components/forms/FormattedNumberInput";
-import { BASE_COP, baseTotal, COUNT_BILLS, countTotal, planBase, type BaseCount } from "@/utils/cash-base";
+import { BASE_COP, baseStatus, baseTotal, COUNT_BILLS, countTotal, planBase, type BaseCount } from "@/utils/cash-base";
 import { numberFormatter } from "@/utils/formatters";
 import type { RegisterBalanceInput } from "@/validations/registerBalance.validations";
 
@@ -98,17 +99,34 @@ export default function CashCounter({
 }
 
 // Step 2: what goes back to the drawer and what is the sale. Reads the same count; writes nothing.
-export function BasePlan({ count }: { count: Record<string, unknown> | undefined }) {
+export function BasePlan({
+  count,
+  placed,
+  onPlaced,
+}: {
+  count: Record<string, unknown> | undefined;
+  placed: boolean;
+  onPlaced: (value: boolean) => void;
+}) {
   const have = toCount(count);
   const plan = planBase(have);
   if (countTotal(have) === 0)
     return <p className="rounded-xl bg-warning/15 p-3 font-semibold text-warning">Primero cuenta el efectivo en el paso anterior.</p>;
+  const ok = baseStatus(baseTotal(plan.keep)).ok;
   return (
     <div className="flex flex-col gap-3">
-      <div>
-        <h3 className="text-lg font-semibold">Devuelve a la gaveta {numberFormatter.format(BASE_COP)}</h3>
-        <p className="text-sm text-soft-light">Separa las piezas así. No cambies nada.</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">Devuelve a la gaveta {numberFormatter.format(BASE_COP)}</h3>
+          <p className="text-sm text-soft-light">Separa las piezas así. No cambies nada.</p>
+        </div>
+        {ok && (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2.5 py-1 text-sm font-semibold text-success">
+            <IconCircleCheck size={16} /> Base lista
+          </span>
+        )}
       </div>
+      {!ok && <BaseStatus total={baseTotal(plan.keep)} />}
       <div className="rounded-xl bg-success/15 p-4">
         <p className="mb-2 font-semibold">Déjalos en la gaveta</p>
         <ul className="grid grid-cols-2 gap-x-4 gap-y-2 max-sm:grid-cols-1">
@@ -116,6 +134,17 @@ export function BasePlan({ count }: { count: Record<string, unknown> | undefined
             <PieceLine key={l.of} piece={l} big />
           ))}
         </ul>
+        <div className="mt-4 rounded-xl bg-black/30 p-3">
+          <Checkbox
+            size="lg"
+            color="success"
+            isSelected={placed}
+            onValueChange={onPlaced}
+            classNames={{ base: "max-w-full w-full", wrapper: "before:border-2 before:border-white/80", label: "font-semibold text-light" }}
+          >
+            Ya devolví estas piezas a la gaveta
+          </Checkbox>
+        </div>
       </div>
       <details className="group rounded-xl bg-layer-2">
         <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl p-3 font-semibold active:bg-layer-3 [&::-webkit-details-marker]:hidden">
@@ -128,7 +157,6 @@ export function BasePlan({ count }: { count: Record<string, unknown> | undefined
           ))}
         </ul>
       </details>
-      <BaseStatus total={baseTotal(plan.keep)} />
     </div>
   );
 }
