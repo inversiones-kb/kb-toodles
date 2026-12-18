@@ -55,6 +55,7 @@ export default function PriceProposal({ card, onChange }: { card: PriceCard; onC
       <div className={clsx("border-t border-light/[0.06] py-2.5", (card.status === "dismissed" || card.status === "replaced") && "opacity-50")}>
         <p className="text-sm">{i.name}</p>
         {i.newName !== i.name && <p className="text-xs text-soft-light">Quedará: {i.newName}</p>}
+        {i.nameNote && <p className="text-xs text-warning">{i.nameNote}</p>}
         <p className="text-lg font-semibold tabular-nums">
           <span className="text-sm font-normal text-soft-light line-through">{cop(i.from)}</span> {cop(card.price)}
         </p>

@@ -8,7 +8,7 @@ const now = { cop: 10000, p: 3400, usd: 2.43, name: "SLIME + MUÑECO P10" };
 
 test("writes ADN's three columns and the price code in the name", () => {
   assert.deepEqual(planPrice(now, factors, 12500), { after: { cop: 12500, p: 4250, usd: 3.04, name: "SLIME + MUÑECO P12.5" } });
-  assert.deepEqual(planPrice({ ...now, name: "SLIME SIN CODIGO" }, factors, 700), { after: { cop: 700, p: 238, usd: 0.17, name: "SLIME SIN CODIGO" } });
+  assert.deepEqual(planPrice({ ...now, name: "SLIME SIN CODIGO" }, factors, 700), { after: { cop: 700, p: 238, usd: 0.17, name: "SLIME SIN CODIGO P700" }, nameNote: "El nombre no tenía código P: lo agregué al final. Revísalo." });
 });
 
 test("refuses what should not be written", () => {

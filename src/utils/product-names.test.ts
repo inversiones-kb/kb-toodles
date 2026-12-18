@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixName, priceCode } from "./product-names";
+import { fixName, priceCode, setPriceCode } from "./product-names";
 
 test("tier A only touches whitespace", () => {
   assert.equal(fixName(" LIGA  PLATA 25G REF-LA25G P2 ", ["A"]), "LIGA PLATA 25G REF-LA25G P2");
@@ -33,4 +33,12 @@ test("tier D rewrites only the final price code to match the real price", () => 
   assert.equal(fixName("PONER EN 0", ["D"], 3000), "PONER EN 0");
   assert.equal(fixName("X P1", ["D"]), "X P1");
   assert.equal(fixName("X P1", ["D"], 0), "X P1");
+});
+
+test("setPriceCode replaces the code at the end or in the middle, or adds one", () => {
+  assert.deepEqual(setPriceCode("FOAMI ROJO P1.5", 2000), { name: "FOAMI ROJO P2", how: "end" });
+  assert.deepEqual(setPriceCode("CARTUCHERA COLOR P3 (COMBO ESCOLAR)", 3100), { name: "CARTUCHERA COLOR P3.1 (COMBO ESCOLAR)", how: "middle" });
+  assert.deepEqual(setPriceCode("CALCULADORA P15 REF-X1 P15", 16600), { name: "CALCULADORA P15 REF-X1 P16.6", how: "end" });
+  assert.deepEqual(setPriceCode("PONER EN 0", 3000), { name: "PONER EN 0 P3", how: "added" });
+  assert.deepEqual(setPriceCode("CANASTILLA LILI PQ", 700), { name: "CANASTILLA LILI PQ P700", how: "added" });
 });

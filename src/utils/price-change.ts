@@ -3,7 +3,7 @@ import type { OrderLine } from "../validations/purchase-order.validations";
 import { arrivedQty } from "./orders.utils";
 import { pairKey } from "./assistant";
 import { isDecided, linkedTo, type LinkIndex } from "./link-index";
-import { fixName } from "./product-names";
+import { setPriceCode } from "./product-names";
 
 // A price change in ADN: its three price columns plus the "P" price code at the end of the name.
 
@@ -16,15 +16,17 @@ export const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
 export const samePrices = (a: PriceValues, b: PriceValues) => same(a.cop, b.cop) && same(a.p, b.p) && same(a.usd, b.usd);
 
 /** What to write for `price` (COP), or why it can't be done. */
-export function planPrice(now: PriceValues, factors: Factors, price: number): { after: PriceValues } | { problem: string } {
+/** `nameNote` is set when the price code was not at the end of the name: the card says so. */
+export function planPrice(now: PriceValues, factors: Factors, price: number): { after: PriceValues; nameNote?: string } | { problem: string } {
   if (!(price > 0) || price % 100 !== 0 || price > 10_000_000) return { problem: "El precio debe ser en pesos y en cientos, p. ej. 3.500." };
   if (same(now.cop, price)) return { problem: "Ya tiene ese precio." };
   // A row that doesn't follow ADN's formula has something else wrong: not ours to overwrite.
   if (Math.abs(now.p - round2(now.cop * factors.cop)) > 0.01) return { problem: "Su precio está raro en ADN: corrígelo allá primero." };
-  const name = fixName(now.name, ["D"], price);
+  const { name, how } = setPriceCode(now.name, price);
   if (name.length > 80) return { problem: "El nombre quedaría demasiado largo." };
   const p = round2(price * factors.cop);
-  return { after: { cop: price, p, usd: round2(p / factors.usd), name } };
+  const nameNote = how === "added" ? "El nombre no tenía código P: lo agregué al final. Revísalo." : how === "middle" ? "La P estaba en medio del nombre: la cambié ahí. Revísalo." : undefined;
+  return { after: { cop: price, p, usd: round2(p / factors.usd), name }, ...(nameNote ? { nameNote } : {}) };
 }
 
 type Match = { branch: BusinessBranch; code: string; name: string };

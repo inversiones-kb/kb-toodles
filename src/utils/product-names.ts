@@ -19,3 +19,16 @@ export function fixName(name: string, tiers: NameTier[], price?: number): string
   if (tiers.includes("D") && price && price > 0) out = out.replace(/ P\d+(?:\.\d+)?$/, " " + priceCode(price));
   return out;
 }
+
+/**
+ * The name of a product whose price changed, with its price code matching. The code is replaced where it is: at the end, or (last one) in the middle of
+ * the name; a name without any gets " P<code>" at the end. `how` tells which, so the card can warn when it was not the usual place.
+ */
+export function setPriceCode(name: string, price: number): { name: string; how: "end" | "middle" | "added" } {
+  const code = priceCode(price);
+  if (/ P\d+(?:\.\d+)?$/.test(name)) return { name: name.replace(/ P\d+(?:\.\d+)?$/, " " + code), how: "end" };
+  const all = [...name.matchAll(/ P\d+(?:\.\d+)?(?=[\s(]|$)/g)];
+  const last = all[all.length - 1];
+  if (last?.index !== undefined) return { name: name.slice(0, last.index) + " " + code + name.slice(last.index + last[0].length), how: "middle" };
+  return { name: `${name.trim()} ${code}`, how: "added" };
+}

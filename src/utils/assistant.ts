@@ -35,7 +35,7 @@ export type ProposalRow = {
 export type ProposalState = { status: "saved" | "dismissed" | "replaced" | "undone"; savedId?: string; /** Price changes: what happened, in words. */ result?: string };
 
 /** One store's product in a price change. */
-export type PriceItem = { branch: BusinessBranch; code: string; name: string; newName: string; from: number };
+export type PriceItem = { branch: BusinessBranch; code: string; name: string; newName: string; from: number; /** The price code was not at the end of the name: what was done, to warn. */ nameNote?: string };
 /** A price change inside a received order's batch: the new price is its own. */
 export type BatchPrice = PriceItem & { price: number };
 

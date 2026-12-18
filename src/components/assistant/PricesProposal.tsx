@@ -64,6 +64,7 @@ export default function PricesProposal({ card, onChange }: { card: PricesCard; o
               {cleanName(r.name)} <span className="text-xs text-soft-light">· {BUSINESS_BRANCH_MAP[r.branch].title}</span>
             </p>
             {r.newName !== r.name && <p className="text-xs text-soft-light">Quedará: {cleanName(r.newName)}</p>}
+            {r.nameNote && <p className="text-xs text-warning">{r.nameNote}</p>}
             <p className="text-base font-semibold tabular-nums">
               <span className="text-sm font-normal text-soft-light line-through">{cop(r.from)}</span> {cop(r.price)}
             </p>

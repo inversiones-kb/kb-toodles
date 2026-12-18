@@ -52,7 +52,7 @@ export function priceTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
           if ("problem" in plan) {
             if (plan.problem === "Ya tiene ese precio.") same++;
             else skipped.push(`${now.name} (${branchName(w.branch)}): ${plan.problem}`);
-          } else rows.push({ branch: w.branch, code: w.code, name: now.name, newName: plan.after.name, from: now.cop, price: w.price });
+          } else rows.push({ branch: w.branch, code: w.code, name: now.name, newName: plan.after.name, nameNote: plan.nameNote, from: now.cop, price: w.price });
         }
         if (asked.length > 60) skipped.push(`${asked.length - 60} productos más: pídelo otra vez para el resto`);
         if (same) skipped.push(`${same} ya tenían ese precio`);
@@ -108,7 +108,7 @@ export function priceTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
           const [now, factors] = await Promise.all([readPrice(t.branch, t.code), readFactors(t.branch)]);
           const plan = planPrice(now, factors, precio_nuevo);
           if ("problem" in plan) problems.push(`${branchName(t.branch)}: ${plan.problem}`);
-          else items.push({ ...t, name: now.name, newName: plan.after.name, from: now.cop });
+          else items.push({ ...t, name: now.name, newName: plan.after.name, nameNote: plan.nameNote, from: now.cop });
         }
         if (!items.length) return { problema: "No se preparó nada.", detalles: problems };
         // One card per store, each with its own button: she changes one, the other or both.
