@@ -885,7 +885,9 @@ function ActWindow({ act, p, date, onSaved, onClose }: { act: "expenses" | "exit
       <ModalContent>
         <ModalHeader>{act === "expenses" ? `Dinero de ${first}` : act === "exit" ? `Salida de ${first}` : act === "lunch_out" ? `Almuerzo de ${first}` : `${first} vuelve de almorzar`}</ModalHeader>
         <ModalBody className="gap-4 px-6 pb-6">
-          {!d ? null : act === "expenses" ? (
+          {!d ? (
+            <p className="py-6 text-center text-sm text-soft-light">Todavía no tiene la llegada marcada hoy. Márcala primero y vuelve a abrir esta ventana.</p>
+          ) : act === "expenses" ? (
             <>
               <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
                 <div className="flex justify-between gap-4">
@@ -1204,6 +1206,9 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
   // The request brings the whole day, so it is kept per date: opening another person of the same day is instant; saving refreshes it.
   const [day, setDay] = useState<{ date: string; people: Person[] } | null>(null);
   const date = target?.date ?? preload;
+  // What the last load answered: a window never opens on a snapshot taken before the person arrived or before their last change.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const openKey = target ? `${target.id}:${target.act ?? ""}:${target.date}` : null;
   const load = useCallback(async () => {
     if (!date) return;
     const res = await authFetch(`/api/payroll/day?branch=${branch}&date=${date}`);
@@ -1212,13 +1217,15 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
     setDay({ date, people: data.employees as Person[] });
   }, [branch, date]);
   useEffect(() => {
-    load();
-  }, [load]);
+    // Every time a window opens the day is read again: the copy kept from earlier may not have the person's arrival yet.
+    setLoadedFor(null);
+    load().then(() => setLoadedFor(openKey));
+  }, [load, openKey]);
   const person = day && day.date === date ? (day.people.find((p) => p.id === target?.id) ?? null) : null;
   const when = target ? new Date(target.date + "T12:00:00").toLocaleDateString("es-VE", { weekday: "long", day: "numeric", month: "long" }) : "";
   if (target?.act === "expenses" || target?.act === "exit" || target?.act === "lunch_out" || target?.act === "lunch_back") {
     // the window opens when the day has loaded (a moment); the list inside follows each save
-    return person ? <ActWindow act={target.act} p={person} date={target.date} onSaved={() => { load(); onSaved(); }} onClose={onClose} /> : null;
+    return person && loadedFor === openKey ? <ActWindow act={target.act} p={person} date={target.date} onSaved={() => { load(); onSaved(); }} onClose={onClose} /> : null;
   }
   return (
     <Modal isOpen={!!target} onClose={onClose} size="2xl" scrollBehavior="inside">
