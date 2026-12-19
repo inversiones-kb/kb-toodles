@@ -54,7 +54,7 @@ export default function CashCounter({
   const key = JSON.stringify(have);
 
   useEffect(() => {
-    setValue("money.cop.base", { ...plan.keep, b100000: 0 });
+    setValue("money.cop.base", plan.keep);
     setValue("money.cop.cash", total - baseTotal(plan.keep));
   }, [key]);
 
@@ -127,6 +127,11 @@ export function BasePlan({
         )}
       </div>
       {!ok && <BaseStatus total={baseTotal(plan.keep)} />}
+      {n(plan.keep.b100000) > 0 && (
+        <p className="rounded-xl bg-primary/15 p-3 text-sm font-semibold">
+          Hoy la base lleva 1 billete de 100.000, porque con piezas más pequeñas no alcanzaba. Déjalo en la gaveta con lo demás: así queda exacta.
+        </p>
+      )}
       <div className="rounded-xl bg-success/15 p-4">
         <p className="mb-2 font-semibold">Déjalos en la gaveta</p>
         <ul className="grid grid-cols-2 gap-x-4 gap-y-2 max-sm:grid-cols-1">

@@ -1,4 +1,4 @@
-import { BASE_BILLS, BASE_COP, baseTotal, COUNT_BILLS, countTotal, type BaseCount } from "@/utils/cash-base";
+import { BASE_COP, baseTotal, COUNT_BILLS, countTotal, type BaseCount } from "@/utils/cash-base";
 import { numberFormatter } from "@/utils/formatters";
 
 // What the cashier said stayed in the drawer overnight. Shifts closed before the counter have none.
@@ -18,7 +18,7 @@ export default function BaseRecord({
   if (!base) return null;
   const total = baseTotal(base);
   const detail = [
-    ...BASE_BILLS.filter((bill) => Number(base[`b${bill}`])).map(
+    ...COUNT_BILLS.filter((bill) => Number(base[`b${bill}`])).map(
       (bill) => `${base[`b${bill}`]} de ${numberFormatter.format(bill)}`,
     ),
     ...(Number(base.coins) ? [`${numberFormatter.format(Number(base.coins))} en monedas`] : []),

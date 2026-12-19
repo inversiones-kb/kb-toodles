@@ -47,13 +47,28 @@ test("planBase: not enough cash", () => {
   assert.equal(r.short, 500_000 - baseTotal({ b2000: 5, b5000: 5, b10000: 5, b20000: 5 }));
 });
 
-test("planBase: 100.000 bills never stay in the base, they all go to sales", () => {
+test("planBase: 100.000 bills go to sales while the smaller pieces can make the base", () => {
   const have = { b2000: 10, b5000: 6, b10000: 40, b20000: 30, b50000: 2, b100000: 7, coins: 18500 };
   const r = planBase(have);
   assert.equal(r.keep.b100000, 0);
   assert.equal(r.sale.b100000, 7);
   assert.equal(baseTotal(r.keep), 500_000);
   assert.equal(countTotal(have) - countTotal(r.keep), countTotal(r.sale)); // sales = counted - base
+});
+
+test("planBase: one 100.000 stays in the base only when the smaller pieces fall short", () => {
+  // Friday case: smaller pieces 447.400 (< 500.000) and four 100.000
+  const have = { b2000: 6, b5000: 1, b10000: 1, b20000: 0, b50000: 5, b100000: 4, coins: 170400 };
+  const r = planBase(have);
+  assert.equal(r.exact, true);
+  assert.equal(r.keep.b100000, 1);
+  assert.equal(r.sale.b100000, 3);
+  assert.equal(baseTotal(r.keep), 500_000);
+  assert.equal(countTotal(have) - countTotal(r.keep), countTotal(r.sale));
+  // not even with one 100.000 (smaller pieces under 400.000): still short, the 100.000 stay out of the base
+  const s = planBase({ b2000: 5, b5000: 5, b10000: 5, b20000: 0, b50000: 0, b100000: 3, coins: 100000 });
+  assert.equal(s.exact, false);
+  assert.equal(s.keep.b100000, 0);
 });
 
 test("planBase: fixed part just under the base still keeps 3 of 10.000 and 20.000", () => {
