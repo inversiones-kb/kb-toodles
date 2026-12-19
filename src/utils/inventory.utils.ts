@@ -94,3 +94,17 @@ export function filterInventory(
     return words.every((w) => text.includes(w));
   });
 }
+
+/** One row per real product: what each store has of it (`twinFor` gives the other store's one). */
+export type StoreRow = { here: InventoryProduct | null; there: InventoryProduct | null };
+
+export function mergeStores(own: InventoryProduct[], other: InventoryProduct[], twinFor: (p: InventoryProduct) => InventoryProduct | null): StoreRow[] {
+  const used = new Set<string>();
+  const rows: StoreRow[] = own.map((here) => {
+    const there = twinFor(here);
+    if (there) used.add(there.code);
+    return { here, there };
+  });
+  for (const there of other) if (!used.has(there.code)) rows.push({ here: null, there });
+  return rows;
+}

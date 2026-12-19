@@ -7,6 +7,7 @@ import LineEditor from "@/components/orders/LineEditor";
 import OrderReceipts from "@/components/orders/OrderReceipts";
 import OrderRectify from "@/components/orders/OrderRectify";
 import OrderSheet from "@/components/orders/OrderSheet";
+import SupplierInput from "@/components/orders/SupplierInput";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
 import useProductLinks from "@/hooks/useProductLinks";
@@ -15,7 +16,7 @@ import type { ProductMemory } from "@/types/productMemory.types";
 import { authFetch } from "@/lib/auth-fetch";
 import { useOrderStore } from "@/store/orderStore";
 import { useMemoryStore } from "@/store/memoryStore";
-import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderToText, orderTotal } from "@/utils/orders.utils";
+import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderFileName, orderToText, orderTotal } from "@/utils/orders.utils";
 import { BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { ORDER_STATUS_MAP, OrderStatus } from "@/validations/purchase-order.validations";
 import {
@@ -38,7 +39,7 @@ import {
 } from "@heroui/react";
 import { IconDots, IconInvoice, IconPlus } from "@tabler/icons-react";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
@@ -49,6 +50,31 @@ const NEXT: Record<OrderStatus, { to: OrderStatus; label: string } | null> = {
   RECTIFIED: null,
 };
 const PREVIOUS: Record<OrderStatus, OrderStatus | null> = { DRAFT: null, SENT: "DRAFT", RECEIVED: "SENT", RECTIFIED: "RECEIVED" };
+
+/**
+ * A header field that keeps its own text while she types: writing to the order on every key redrew
+ * every line. The order gets it after a pause or on leaving the field.
+ */
+function HeaderInput({ value, onCommit, ...props }: Omit<ComponentProps<typeof Input>, "value"> & { value: string; onCommit: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const commit = (next: string) => {
+    clearTimeout(timer.current);
+    if (next !== value) onCommit(next);
+  };
+  return (
+    <Input
+      {...props}
+      value={text}
+      onValueChange={(next) => {
+        setText(next);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => commit(next), 800);
+      }}
+      onBlur={() => commit(text)}
+    />
+  );
+}
 
 export default function OrderEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -120,6 +146,23 @@ export default function OrderEditorPage() {
     toast.success("Texto copiado, listo para pegar en WhatsApp");
   };
 
+  const downloadPdf = async () => {
+    if (!order) return;
+    try {
+      // Loaded on demand: the PDF library is only needed here.
+      const { orderPdf } = await import("@/utils/order-pdf");
+      // The PDF takes a bitmap, not SVG: the logo is drawn once at 4x so it prints sharp.
+      const img = new window.Image();
+      img.src = "/logo.svg";
+      await img.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: img.width * 4, height: img.height * 4 });
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      orderPdf(order, { data: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height }).save(orderFileName(order));
+    } catch {
+      toast.error("No se pudo generar el PDF");
+    }
+  };
+
   const deleteOrder = async () => {
     const res = await authFetch(`/api/orders/${id}`, { method: "DELETE" });
     if (!res.ok) return toast.error("No se pudo eliminar el pedido");
@@ -180,27 +223,25 @@ export default function OrderEditorPage() {
 
           {/* Phones: reference + status, supplier, then the next-step button full width. */}
           <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[8rem_1fr_auto_auto]">
-            <Input
+            <HeaderInput
+              key={`ref-${order.id}`}
               aria-label="Referencia"
               placeholder="Referencia (ej. 7)"
               size="sm"
               variant="flat"
               value={order.ref}
-              onValueChange={(ref) => store.patchOrder({ ref })}
+              onCommit={(ref) => store.patchOrder({ ref })}
               classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
             />
             <Chip color={status.color} variant="flat" size="sm" className="max-sm:order-2 max-sm:justify-self-end sm:order-3">
               {status.title}
             </Chip>
-            <Input
-              aria-label="Proveedor"
-              placeholder="Proveedor"
-              size="sm"
-              variant="flat"
+            <SupplierInput
+              key={`supplier-${order.id}`}
               value={order.supplier}
-              onValueChange={(supplier) => store.patchOrder({ supplier })}
+              onCommit={(supplier) => store.patchOrder({ supplier })}
               className="max-sm:order-3 max-sm:col-span-2 sm:order-2"
-              classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
+              inputProps={{ classNames: { inputWrapper: FIELD, input: "max-sm:text-base" } }}
             />
             {next && (
               <Button
@@ -226,7 +267,7 @@ export default function OrderEditorPage() {
             {tab === "sheet" && (
               <div className="ml-auto flex gap-2">
                 <Button size="sm" variant="flat" onPress={copyText}>Copiar texto</Button>
-                <Button size="sm" variant="flat" onPress={() => window.print()}>Imprimir</Button>
+                <Button size="sm" color="primary" onPress={downloadPdf}>Descargar PDF</Button>
               </div>
             )}
           </div>

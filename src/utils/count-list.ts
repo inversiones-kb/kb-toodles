@@ -1,5 +1,5 @@
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "../types/businessBranch.types";
-import { categoryName, filterInventory, InventoryProduct } from "./inventory.utils";
+import { categoryName, InventoryProduct } from "./inventory.utils";
 import { UNIT_SUGGESTIONS } from "./orders.utils";
 
 // A "count list": products the store administrator fills with how much to order, through a public link.
@@ -15,50 +15,64 @@ export interface CountItem {
   pace: PerBranch<number>;
   /** Pieces per pack already known from sent orders, by unit. */
   packs?: Record<string, number>;
+  /** The search that brought it in: the public page shows one block per search. */
+  section?: string;
 }
 export type CountQty = Record<string, PerBranch<number>>;
 
-export const MAX_COUNT_ITEMS = 300;
+export const MAX_COUNT_ITEMS = 500;
 /** Unit per row, only for the rows where she picked another than the list's. */
 export type CountUnits = Record<string, string>;
 
-/**
- * Every product of either store matching any of the comma-separated searches, one row per real product
- * (`twinFor` gives the other store's one). Stock and pace come from the caller's data.
- */
-export function buildCountItems(
+// The list being put together from the inventory, shared by everyone: one entry per real product.
+
+export type DraftItem = {
+  name: string;
+  group: string;
+  links: CountItem["links"];
+  /** What she had searched when she added it: the public page shows one block per search. */
+  section: string;
+  added: string;
+};
+export type CountDraft = Record<string, DraftItem>;
+
+/** The same key from either store, so a product added twice stays one. */
+export const draftKey = (branch: BusinessBranch, code: string, twinCode?: string) => {
+  const [a, b] = BUSINESS_BRANCHES;
+  const codes: PerBranch<string> = { [branch]: code, [branch === a ? b : a]: twinCode };
+  return codes[a] ? `${a}:${codes[a]}` : `${b}:${codes[b]}`;
+};
+
+export function draftEntry(
   branch: BusinessBranch,
+  p: InventoryProduct,
+  twin: InventoryProduct | null,
   search: string,
-  own: InventoryProduct[],
-  other: InventoryProduct[],
-  twinFor: (p: InventoryProduct) => InventoryProduct | null,
+  added: string,
+): [string, DraftItem] {
+  const other = BUSINESS_BRANCHES.find((b) => b !== branch)!;
+  const group = categoryName(branch, p.code.slice(0, 2));
+  const links: CountItem["links"] = { [branch]: { code: p.code, name: p.name } };
+  if (twin) links[other] = { code: twin.code, name: twin.name };
+  return [draftKey(branch, p.code, twin?.code), { name: p.name, group, links, section: search.trim().toLowerCase() || group, added }];
+}
+
+/** The draft as the public list: blocks in the order they were started, by name inside, with today's figures. */
+export function draftItems(
+  draft: CountDraft,
+  stockOf: (b: BusinessBranch, code: string) => number,
   paceOf: (b: BusinessBranch, code: string) => number,
 ): CountItem[] {
-  const otherBranch = BUSINESS_BRANCHES.find((b) => b !== branch)!;
-  const terms = search.split(",").map((t) => t.trim()).filter(Boolean);
-  const match = (list: InventoryProduct[]) =>
-    new Set(terms.flatMap((t) => filterInventory(list, { search: t, category: "", maxStock: null })));
-  const mine = match(own);
-  const theirs = match(other);
-  const rows: { a?: InventoryProduct; b?: InventoryProduct }[] = [];
-  const used = new Set<string>();
-  for (const a of own) {
-    const b = twinFor(a) ?? undefined;
-    if (!mine.has(a) && !(b && theirs.has(b))) continue;
-    if (b) used.add(b.code);
-    rows.push({ a, b });
-  }
-  for (const b of theirs) if (!used.has(b.code)) rows.push({ b });
-
-  return rows
-    .sort((x, y) => (x.a ?? x.b)!.name.localeCompare((y.a ?? y.b)!.name, "es", { numeric: true }))
-    .map(({ a, b }, i) => {
-      const item: CountItem = { id: String(i), name: (a ?? b)!.name, group: categoryName(branch, (a ?? b)!.code.slice(0, 2)), links: {}, stock: {}, pace: {} };
-      for (const [key, p] of [[branch, a], [otherBranch, b]] as const) {
-        if (!p) continue;
-        item.links[key] = { code: p.code, name: p.name };
-        item.stock[key] = p.stock;
-        item.pace[key] = Math.round(paceOf(key, p.code) * 10) / 10;
+  const started: Record<string, string> = {};
+  for (const i of Object.values(draft)) if (!started[i.section] || i.added < started[i.section]) started[i.section] = i.added;
+  return Object.values(draft)
+    .sort((x, y) => started[x.section].localeCompare(started[y.section]) || x.section.localeCompare(y.section) || x.name.localeCompare(y.name, "es", { numeric: true }))
+    .map(({ name, group, links, section }, i) => {
+      const item: CountItem = { id: String(i), name, group, links, stock: {}, pace: {}, section };
+      for (const b of BUSINESS_BRANCHES) {
+        if (!links[b]) continue;
+        item.stock[b] = stockOf(b, links[b].code);
+        item.pace[b] = Math.round(paceOf(b, links[b].code) * 10) / 10;
       }
       return item;
     });

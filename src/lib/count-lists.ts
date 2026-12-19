@@ -23,5 +23,5 @@ export interface CountList {
 
 export const countListRef = (token: string) => adminDb!.collection(COUNT_LISTS).doc(token);
 
-/** The link still takes quantities: not sent, not turned into an order, not expired. */
-export const isCountListOpen = (l: CountList) => !l.submitted_at && !l.order_id && l.expires_at > new Date().toISOString();
+/** The link still takes quantities (even after she confirmed, to fix a slip): no order made yet, not expired. */
+export const isCountListOpen = (l: CountList) => !l.order_id && l.expires_at > new Date().toISOString();

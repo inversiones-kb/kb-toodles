@@ -28,7 +28,7 @@ export async function GET(_: Request, ctx: Ctx) {
   const ref = await refOf(ctx);
   const list = (await ref?.get())?.data() as CountList | undefined;
   if (!list || list.is_deleted) return fail("Este enlace no existe", 404);
-  if (!isCountListOpen(list)) return fail(list.submitted_at || list.order_id ? "Esta lista ya fue enviada" : "Este enlace venció", 410);
+  if (!isCountListOpen(list)) return fail(list.order_id ? "Esta lista ya se convirtió en pedido" : "Este enlace venció", 410);
   const { title, unit, items, qty, units = {}, pieces = {} } = list;
   return NextResponse.json({ success: true, list: { title, unit, items, qty, units, pieces } });
 }

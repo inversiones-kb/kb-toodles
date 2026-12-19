@@ -64,7 +64,7 @@ export default function CountPage() {
   const [draft, setDraft] = useState<Draft>({ text: {}, unit: "und", units: {} });
   const { text, unit, units, pieces = {} } = draft;
   const [save, setSave] = useState<"" | "saving" | "saved" | "error">("");
-  const [review, setReview] = useState(false);
+  const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -135,26 +135,36 @@ export default function CountPage() {
     setSending(true);
     if (await put(draft, true)) {
       localStorage.removeItem(local);
-      setMessage("Lista enviada. ¡Gracias!");
+      setSent(true);
     } else setSave("error");
     setSending(false);
   };
 
   if (message) return <main className="flex h-dvh items-center justify-center p-6 text-center">{message}</main>;
   if (!list) return <main className="flex h-dvh items-center justify-center"><Spinner label="Cargando…" /></main>;
+  if (sent) {
+    return (
+      <main className="flex h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
+        <p className="text-lg">✓ Lista enviada. ¡Gracias!</p>
+        <Button variant="flat" size="lg" onPress={() => setSent(false)}>Cambiar algo</Button>
+      </main>
+    );
+  }
 
   const qty = parse(text);
-  const names = shortNames(list.items.map((i) => cleanName(i.name)));
-  const countOf = (b: (typeof BUSINESS_BRANCHES)[number]) => list.items.filter((i) => qty[i.id]?.[b]).length;
+  // Shortened within its own block: "TINTE LISSIA" is only repeated among the dyes.
+  const blocks = new Map<string, CountItem[]>();
+  for (const i of list.items) blocks.set(i.section ?? "", [...(blocks.get(i.section ?? "") ?? []), i]);
+  const short = new Map([...blocks.values()].flatMap((items) => shortNames(items.map((i) => cleanName(i.name))).map((n, k) => [items[k].id, n] as const)));
+  const names = list.items.map((i) => short.get(i.id)!);
   const unitOf = (id: string) => units[id] ?? unit;
-  const any = BUSINESS_BRANCHES.some((b) => countOf(b) > 0);
+  const any = list.items.some((i) => BUSINESS_BRANCHES.some((b) => qty[i.id]?.[b]));
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-xl flex-col gap-3 px-3">
       <h1 className="sticky top-0 z-20 -mx-3 bg-background px-3 py-3 text-xl font-semibold capitalize shadow-md shadow-black/30">
-        {review ? `Revisa: ${list.title}` : list.title}
+        {list.title}
       </h1>
-        {!review && (
           <header className="flex flex-col gap-2">
             <p className="text-sm text-soft-light">Escribe cuánto pedir para cada tienda. Si no quieres uno, déjalo vacío.</p>
             <div className="flex items-center justify-between gap-3 text-sm">
@@ -163,31 +173,13 @@ export default function CountPage() {
               <UnitSelect label="Unidad para todos" value={unit} onChange={(u) => change({ ...draft, unit: u, units: {}, pieces: {} })} />
             </div>
           </header>
-        )}
 
-      {review ? (
-        <div className="flex-1">
-          {BUSINESS_BRANCHES.map((b) => (
-            <section key={b} className="mb-5">
-              <h2 className="mb-1 text-base font-semibold text-primary">{BUSINESS_BRANCH_MAP[b].title}</h2>
-              {!countOf(b) && <p className="text-sm text-soft-light">No se pide nada.</p>}
-              <ul>
-                {list.items.map((item, i) =>
-                  qty[item.id]?.[b] ? (
-                    <li key={item.id} className="flex justify-between gap-3 border-b border-light/10 py-2 text-base">
-                      <span className="min-w-0 break-words">{names[i]}</span>
-                      <b className="whitespace-nowrap">{num(qty[item.id][b]!)} {unitOf(item.id)}{!FIXED_PIECES[unitOf(item.id)] && pieces[item.id] ? ` de ${pieces[item.id]}` : ""}</b>
-                    </li>
-                  ) : null,
-                )}
-              </ul>
-            </section>
-          ))}
-        </div>
-      ) : (
         <ul className="flex-1">
           {list.items.map((item, i) => (
             <li key={item.id} className="mb-3 flex flex-col gap-2 rounded-2xl bg-light/5 p-3">
+              {blocks.size > 1 && item.section !== list.items[i - 1]?.section && (
+                <p className="-mx-3 -mt-3 rounded-t-2xl bg-primary/20 px-3 py-2 text-base font-semibold uppercase">{item.section}</p>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <h2 className="min-w-0 text-lg leading-snug font-semibold break-words">{names[i]}</h2>
                 <UnitSelect label={`Unidad de ${names[i]}`} value={unitOf(item.id)} onChange={(u) => change({ ...draft, units: { ...units, [item.id]: u }, pieces: { ...pieces, [item.id]: 0 } })} />
@@ -234,7 +226,6 @@ export default function CountPage() {
             </li>
           ))}
         </ul>
-      )}
 
       <footer className="sticky bottom-0 z-20 -mx-3 flex flex-col gap-2 bg-background p-3">
         <p className={clsx("text-center text-sm", save === "error" ? "text-danger" : "text-soft-light")} role="status">
@@ -242,14 +233,7 @@ export default function CountPage() {
           {save === "saved" && "✓ Guardado"}
           {save === "error" && "Sin conexión: quedó guardado en este teléfono."}
         </p>
-        {review ? (
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="flat" size="lg" onPress={() => setReview(false)}>Corregir</Button>
-            <Button color="primary" size="lg" isLoading={sending} onPress={send}>Enviar</Button>
-          </div>
-        ) : (
-          <Button color="primary" size="lg" isDisabled={!any} onPress={() => setReview(true)}>Revisar y enviar</Button>
-        )}
+        <Button color="primary" size="lg" isDisabled={!any} isLoading={sending} onPress={send}>Confirmar pedido</Button>
       </footer>
     </main>
   );

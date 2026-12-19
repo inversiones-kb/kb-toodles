@@ -8,7 +8,14 @@ type Snapshot = { products: InventoryProduct[]; at: number };
 // Survives navigation and branch switching; a page reload fetches again.
 const cache = new Map<BusinessBranch, Snapshot>();
 
-async function fetchInventory(branch: BusinessBranch): Promise<Snapshot> {
+const asking = new Map<BusinessBranch, Promise<Snapshot>>();
+function fetchInventory(branch: BusinessBranch): Promise<Snapshot> {
+  let request = asking.get(branch);
+  if (!request) asking.set(branch, (request = download(branch).finally(() => asking.delete(branch))));
+  return request;
+}
+
+async function download(branch: BusinessBranch): Promise<Snapshot> {
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch(`/api/inventory?branch=${branch}`, {
     headers: { authorization: `Bearer ${token}` },

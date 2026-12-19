@@ -39,6 +39,17 @@ export function parseQty(text: string): { qty: number; unit?: string } | null {
 
 export const formatQty = (qty: number, unit: string) => `${qty} ${unit}`.trim();
 
+const PLURALS: Record<string, string> = { paq: "paquetes", bulto: "bultos", doc: "docenas", resma: "resmas", millar: "millares", caja: "cajas", display: "displays", rollo: "rollos", par: "pares", und: "und" };
+const SINGULARS: Record<string, string> = { paq: "paquete", doc: "docena" };
+const SELF_SIZED = ["und", "doc", "par", "millar"];
+
+/** A quantity as it is said to the supplier: "1 caja", "2 displays de 24", "12 und". */
+export function supplierQty(qty: number, unit: string, pieces?: number | null) {
+  const word = qty === 1 ? (SINGULARS[unit] ?? unit) : (PLURALS[unit] ?? unit);
+  const size = pieces && pieces > 1 && !SELF_SIZED.includes(unit) ? ` de ${pieces}` : "";
+  return `${String(qty).replace(".", ",")} ${word}${size}`.trim();
+}
+
 // ---- Names: ADN descriptions end with the price code ("... P1", "... P3.5") ----
 
 export const cleanName = (name: string) => name.replace(/\s+P\d+(?:[.,]\d+)?$/i, "").trim();
@@ -240,6 +251,10 @@ export const sheetLines = (lines: OrderLine[]) => lines.filter((l) => lineQty(l)
 
 const dateEs = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
+/** The line's note as the supplier should read it: "Nuevo en Colón" is ours (create it in ADN), not theirs. */
+export const supplierNote = (note: string) =>
+  note.split(" · ").filter((n) => !/^Nuevo en (La Fría|Colón)( y (La Fría|Colón))?$/.test(n)).join(" · ");
+
 /** Plain text for WhatsApp, in the notebook's style. */
 export function orderToText(order: Pick<OrderBody, "ref" | "supplier" | "lines"> & { created_at: string }): string {
   const lines = sheetLines(order.lines);
@@ -256,7 +271,7 @@ export function orderToText(order: Pick<OrderBody, "ref" | "supplier" | "lines">
         branches.length > 1
           ? qtys.map((b) => `${BUSINESS_BRANCH_MAP[b].title}: ${formatQty(l.qty[b]!, l.unit)}`).join(" | ")
           : formatQty(l.qty[qtys[0]]!, l.unit);
-      out.push(`- ${text} · ${cleanName(l.description)}${l.note ? ` (${l.note})` : ""}`);
+      out.push(`- ${text} · ${cleanName(l.description)}${supplierNote(l.note) ? ` (${supplierNote(l.note)})` : ""}`);
     }
   }
   return out.join("\n");
@@ -432,3 +447,20 @@ export function ago(iso: string, now = Date.now()): string {
   if (days < 60) return `hace ${Math.floor(days / 7)} sem`;
   return `hace ${Math.floor(days / 30)} meses`;
 }
+
+/** One name per supplier ("Mundial" = "mundial " = "MUNDIAL"): the first spelling given wins. */
+export function uniqueSuppliers(names: string[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const name of names.map((n) => n.trim())) {
+    const key = supplierKey(name);
+    if (key && !byKey.has(key)) byKey.set(key, name);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+/** "Pedido - Mundial - 7 - 19-12-2026.pdf", without whatever is missing or a file name can't hold. */
+export const orderFileName = (order: { supplier: string; ref: string; created_at: string }) =>
+  ["Pedido", order.supplier, order.ref, dateEs(order.created_at).replaceAll("/", "-")]
+    .map((part) => part.replace(/[\\/:*?"<>|]+/g, "-").trim())
+    .filter(Boolean)
+    .join(" - ") + ".pdf";

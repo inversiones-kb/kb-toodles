@@ -1,64 +1,73 @@
 "use client";
 
 import UnitChips from "./UnitChips";
-import type { Pairing } from "./QtyInput";
+import useInventory from "@/hooks/useInventory";
 import useSales from "@/hooks/useSales";
 import { authFetch } from "@/lib/auth-fetch";
-import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
-import { buildCountItems, MAX_COUNT_ITEMS } from "@/utils/count-list";
-import type { InventoryProduct } from "@/utils/inventory.utils";
+import { useCountDraft } from "@/store/countDraftStore";
+import { useMemoryStore } from "@/store/memoryStore";
+import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
+import { draftItems, MAX_COUNT_ITEMS } from "@/utils/count-list";
 import { cleanName } from "@/utils/orders.utils";
 import { weeklyPace } from "@/utils/stock-minimums";
 import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/react";
-import { useMemo, useState } from "react";
+import { IconX } from "@tabler/icons-react";
+import { useState } from "react";
 import { toast } from "sonner";
 
-/** Picks the products of a public "how much to order" link and creates it. Mounted only while open. */
-export default function CountListModal({
-  onClose, branch, products, pairing, initialSearch, months,
-}: {
-  onClose: () => void; branch: BusinessBranch; products: InventoryProduct[]; pairing: Pairing; initialSearch: string; months: number;
-}) {
-  const own = useSales(branch);
-  const other = useSales(pairing.other);
-  const [search, setSearch] = useState(initialSearch);
+const MONTHS = 6;
+
+/** Review of the shared list and its public "how much to order" link. Mounted only while open. */
+export default function CountListModal({ onClose, branch }: { onClose: () => void; branch: BusinessBranch }) {
+  const [laFria, colon] = [useInventory("la-fria").snapshot, useInventory("colon").snapshot];
+  const salesLaFria = useSales("la-fria");
+  const salesColon = useSales("colon");
+  const draft = useCountDraft((s) => s.items);
+  const memory = useMemoryStore((s) => s.byBranch);
+  const [name, setName] = useState("");
   const [unit, setUnit] = useState("und");
-  const [skip, setSkip] = useState<Set<string>>(new Set());
   const [link, setLink] = useState("");
   const [saving, setSaving] = useState(false);
-  const ready = !!pairing.products && !!own.sales && !!other.sales;
+  const ready = !!laFria && !!colon && !!salesLaFria.sales && !!salesColon.sales;
 
-  const items = useMemo(() => {
-    if (!ready) return [];
-    const paceOf = (b: BusinessBranch, code: string) => {
-      const s = (b === branch ? own.sales : other.sales)?.[code];
-      return weeklyPace(s?.u ?? 0, months, s?.o ?? 0);
-    };
-    return buildCountItems(branch, search, products, pairing.products!, pairing.twinFor, paceOf).map((item) => {
-      // What earlier orders taught about each pack, so she isn't asked again.
-      const packs = Object.fromEntries(
-        Object.entries(item.links).flatMap(([b, link]) => {
-          const m = pairing.memoryOf(b as BusinessBranch, link.code);
-          return m?.unit && m.pieces_per_unit ? [[m.unit, m.pieces_per_unit]] : [];
-        }),
-      );
-      return Object.keys(packs).length ? { ...item, packs } : item;
-    });
-  }, [ready, search, products, pairing, own.sales, other.sales, branch, months]);
-  const chosen = items.filter((i) => !skip.has(i.name));
+  // Blocks in the order they were started, as she will see them (figures are filled in when creating).
+  const none = () => 0;
+  const items = draftItems(draft, none, none);
+  const sections = [...new Set(items.map((i) => i.section!))];
+  const title = sections.length > 1 ? `${sections[0]} y ${sections.length - 1} más` : (sections[0] ?? "");
 
   const copy = async (value: string) => {
     await navigator.clipboard.writeText(value).then(() => toast.success("Enlace copiado"), () => toast.error("Copia el enlace a mano"));
   };
 
   const create = async () => {
+    if (!ready) return;
     setSaving(true);
     try {
-      const res = await authFetch("/api/count-lists", { method: "POST", body: JSON.stringify({ title: search.trim().slice(0, 100), unit: unit.trim() || "und", items: chosen }) });
+      const sent = Object.keys(draft);
+      const stock = { "la-fria": new Map(laFria.products.map((p) => [p.code, p.stock])), colon: new Map(colon.products.map((p) => [p.code, p.stock])) };
+      const sales = { "la-fria": salesLaFria.sales!, colon: salesColon.sales! };
+      const full = draftItems(
+        draft,
+        (b, code) => stock[b].get(code) ?? 0,
+        (b, code) => weeklyPace(sales[b][code]?.u ?? 0, MONTHS, sales[b][code]?.o ?? 0),
+      ).map((item) => {
+        // What earlier orders taught about each pack, so she isn't asked again.
+        const packs = Object.fromEntries(
+          BUSINESS_BRANCHES.flatMap((b) => {
+            const m = item.links[b] && memory[b]?.[item.links[b].code];
+            return m?.unit && m.pieces_per_unit ? [[m.unit, m.pieces_per_unit]] : [];
+          }),
+        );
+        return Object.keys(packs).length ? { ...item, packs } : item;
+      });
+      const res = await authFetch("/api/count-lists", { method: "POST", body: JSON.stringify({ title: (name.trim() || title).slice(0, 100), unit: unit.trim() || "und", items: full }) });
       const data = await res.json();
       if (!data.success) throw new Error(data.message);
       const url = `${location.origin}/conteo/${data.token}`;
       setLink(url);
+      // Only what went in the link leaves the list: something added meanwhile stays.
+      useCountDraft.getState().change(Object.fromEntries(sent.map((k) => [k, null])));
       await copy(url);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "No se pudo crear el enlace");
@@ -67,10 +76,12 @@ export default function CountListModal({
     }
   };
 
+  const keyOf = (links: (typeof items)[number]["links"]) => (links["la-fria"] ? `la-fria:${links["la-fria"].code}` : `colon:${links.colon!.code}`);
+
   return (
     <Modal isOpen onClose={onClose} size="2xl" scrollBehavior="inside" classNames={{ base: "max-sm:m-2" }}>
       <ModalContent>
-        <ModalHeader>Pedir cantidades por enlace</ModalHeader>
+        <ModalHeader>{link ? "Enlace creado" : `Lista por enlace · ${items.length} productos`}</ModalHeader>
         <ModalBody className="gap-3">
           {link ? (
             <>
@@ -80,44 +91,47 @@ export default function CountListModal({
             </>
           ) : (
             <>
-              <Input label="Buscar (varias búsquedas separadas por coma)" placeholder="keraton, lissia" value={search} onValueChange={setSearch} />
+              <Input size="sm" label="Nombre de la lista (ella lo ve)" placeholder={title} value={name} onValueChange={setName} />
               <div className="flex flex-col gap-2">
                 <Input size="sm" label="Unidad en que responde" value={unit} onValueChange={setUnit} />
                 <UnitChips value={unit} onPick={setUnit} />
               </div>
-              <p className="text-xs text-soft-light" role="status">
-                {own.error || other.error
-                  ? own.error || other.error
-                  : !ready
-                    ? "Cargando las dos tiendas…"
-                    : `${chosen.length} de ${items.length} productos (incluye los que no están bajo el mínimo). Desmarca lo que no va.`}
-                {chosen.length > MAX_COUNT_ITEMS && ` Máximo ${MAX_COUNT_ITEMS}: afina la búsqueda.`}
-              </p>
-              <ul>
-                {items.map((i) => (
-                  <li key={i.id} className="rounded-lg px-2 py-1.5 even:bg-light/5">
-                    <label className="flex cursor-pointer items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={!skip.has(i.name)}
-                        onChange={() => setSkip((s) => { const n = new Set(s); if (!n.delete(i.name)) n.add(i.name); return n; })}
-                      />
-                      <span className="min-w-0 flex-1 break-words">{cleanName(i.name)}</span>
-                      <span className="text-xs text-soft-light">
-                        {(["la-fria", "colon"] as const).map((b) => `${BUSINESS_BRANCH_MAP[b].title} ${i.stock[b] ?? "—"}`).join(" · ")}
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              {sections.map((s) => (
+                <section key={s}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase text-primary">{s}</h3>
+                    <Button
+                      size="sm"
+                      variant="light"
+                      color="danger"
+                      onPress={() => useCountDraft.getState().change(Object.fromEntries(items.filter((i) => i.section === s).map((i) => [keyOf(i.links), null])))}
+                    >
+                      Quitar bloque
+                    </Button>
+                  </div>
+                  <ul>
+                    {items.filter((i) => i.section === s).map((i) => (
+                      <li key={keyOf(i.links)} className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm even:bg-light/5">
+                        <span className="min-w-0 flex-1 break-words">{cleanName(i.name)}</span>
+                        <span className="text-xs text-soft-light">
+                          {BUSINESS_BRANCHES.filter((b) => i.links[b]).map((b) => BUSINESS_BRANCH_MAP[b].title).join(" y ")}
+                        </span>
+                        <Button isIconOnly size="sm" variant="light" aria-label={`Quitar ${i.name}`} onPress={() => useCountDraft.getState().change({ [keyOf(i.links)]: null })}>
+                          <IconX size={16} />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
             </>
           )}
         </ModalBody>
-        <ModalFooter>
+        <ModalFooter className="items-center">
+          {!link && !ready && <p className="mr-auto text-xs text-soft-light">{salesLaFria.error || salesColon.error || "Cargando las dos tiendas…"}</p>}
           <Button variant="light" onPress={onClose}>Cerrar</Button>
           {!link && (
-            <Button color="primary" onPress={create} isLoading={saving} isDisabled={!chosen.length || chosen.length > MAX_COUNT_ITEMS}>
+            <Button color="primary" onPress={create} isLoading={saving} isDisabled={!ready || !items.length || items.length > MAX_COUNT_ITEMS}>
               Crear enlace
             </Button>
           )}
