@@ -49,7 +49,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ success: true, employees });
 }
 
-const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean().optional(), approve_cash: z.number().min(0).max(1e9).optional(), end_cash: z.number().min(0).max(1e9).nullable().optional(), lunch_cash: z.number().min(0).max(1e9).nullable().optional(), back_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), exit_note: z.string().trim().max(300).optional() }).refine((r) => r.cash_reviewed !== undefined || r.approve_cash !== undefined || r.end_cash !== undefined || r.lunch_cash !== undefined);
+const review = z.object({ employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/), date, cash_reviewed: z.boolean().optional(), approve_cash: z.number().min(0).max(1e9).optional(), end_cash: z.number().min(0).max(1e9).nullable().optional(), lunch_cash: z.number().min(0).max(1e9).nullable().optional(), back_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), out_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), exit_note: z.string().trim().max(300).optional() }).refine((r) => r.cash_reviewed !== undefined || r.approve_cash !== undefined || r.end_cash !== undefined || r.lunch_cash !== undefined);
 const body = z.object({
   employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/),
   branch: z.enum(BUSINESS_BRANCHES),
@@ -86,13 +86,14 @@ export async function PUT(request: Request) {
     if (reviewed.data.lunch_cash !== undefined) {
       const back = onLunch(mine as Attendance);
       if (!mine.in_at || mine.leave || !mayLunch((mine.worked_shift ?? mine.shift) as PayShift, mine.arrival) || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
-      // Coming back, she may say the hour they really returned (she forgot to register it): never in the future, never before they left.
+      // She may say the hour they really left or returned (she forgot to register it): never in the future, never before they left / arrived.
       let at = new Date();
-      if (back && reviewed.data.back_at) {
-        at = new Date(`${reviewed.data.date}T${reviewed.data.back_at}:00-04:00`);
-        const left = new Date((mine.breaks ?? []).at(-1)?.out_at ?? 0);
+      const hm = back ? reviewed.data.back_at : reviewed.data.out_at;
+      if (hm) {
+        at = new Date(`${reviewed.data.date}T${hm}:00-04:00`);
         if (at.getTime() > Date.now()) return fail("Esa hora todavía no ha llegado.", 409);
-        if (at <= left) return fail("No puede volver antes de haber salido a almorzar.", 409);
+        if (back && at <= new Date((mine.breaks ?? []).at(-1)?.out_at ?? 0)) return fail("No puede volver antes de haber salido a almorzar.", 409);
+        if (!back && mine.arrival && hm <= mine.arrival) return fail("No puede salir a almorzar antes de haber llegado.", 409);
       }
       await attendanceRef(reviewed.data.employee_id, reviewed.data.date).update({ exit_request: { kind: back ? "LUNCH_BACK" : "LUNCH_OUT", at: at.toISOString(), cash: reviewed.data.lunch_cash } });
       await settleRequest(reviewed.data.employee_id, reviewed.data.date, reviewed.data.lunch_cash, staff.uid);
