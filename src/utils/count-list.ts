@@ -78,6 +78,21 @@ export function draftItems(
     });
 }
 
+/** A list's (and its order's) reference holds this much. */
+export const MAX_NAME = 60;
+
+/** "Agua oxigenada, Matizante y Ampolla": the default name, from what the list holds; what doesn't fit is counted. */
+export function listName(sections: string[]): string {
+  const names = sections.map((s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase());
+  for (let n = names.length; n > 0; n--) {
+    const rest = names.length - n;
+    const parts = rest ? [...names.slice(0, n), `${rest} más`] : names;
+    const text = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}` : parts[0];
+    if (text.length <= MAX_NAME) return text;
+  }
+  return (names[0] ?? "").slice(0, MAX_NAME);
+}
+
 /** What comes from the public page: only known rows and stores, only positive numbers. A store
  * that doesn't sell the product yet may still order it. */
 export function cleanQty(items: CountItem[], qty: CountQty): CountQty {

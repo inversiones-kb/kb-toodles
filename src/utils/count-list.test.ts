@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanPieces, cleanQty, cleanUnits, countOrderLines, draftEntry, draftItems, shortNames } from "./count-list";
+import { cleanPieces, cleanQty, cleanUnits, countOrderLines, draftEntry, draftItems, listName, shortNames } from "./count-list";
 import type { InventoryProduct } from "./inventory.utils";
 import { orderFileName, supplierQty, uniqueSuppliers } from "./orders.utils";
 
@@ -49,4 +49,11 @@ test("suppliers are not repeated and the file name says whose order it is", () =
   assert.deepEqual(uniqueSuppliers(["Mundial", "mundial ", "MUNDIAL", "", "Éxito"]), ["Éxito", "Mundial"]);
   assert.equal(orderFileName({ supplier: "Mundial", ref: "7/2", created_at: "2026-12-19T10:00:00Z" }), "Pedido - Mundial - 7-2 - 19-12-2026.pdf");
   assert.equal(orderFileName({ supplier: "", ref: "", created_at: "2026-12-19" }), "Pedido - 19-12-2026.pdf");
+});
+
+test("a list is named after its blocks, counting what does not fit", () => {
+  assert.equal(listName(["agua oxigenada", "MATIZANTE", "ampolla"]), "Agua oxigenada, Matizante y Ampolla");
+  assert.equal(listName(["lapiz"]), "Lapiz");
+  const long = listName(["agua oxigenada thyms", "matizante nikol", "ampolla lehit", "compacto nailen"]);
+  assert.equal(long, "Agua oxigenada thyms, Matizante nikol, Ampolla lehit y 1 más");
 });

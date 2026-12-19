@@ -4,7 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { CountList, countListRef } from "@/lib/count-lists";
 import { createOrder, ORDERS_COLLECTION } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
-import { countOrderLines } from "@/utils/count-list";
+import { countOrderLines, MAX_NAME } from "@/utils/count-list";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
   const lines = countOrderLines(list.items, list.qty, list.unit, randomUUID, list.units, list.pieces);
   if (!lines.length) return fail("La lista no tiene cantidades", 400);
   const order = adminDb.collection(ORDERS_COLLECTION).doc();
-  await createOrder(order, uid, { ref: "", supplier: "", status: "DRAFT", lines });
+  await createOrder(order, uid, { ref: list.title.slice(0, MAX_NAME), supplier: "", status: "DRAFT", lines });
   await ref.update({ order_id: order.id });
   return NextResponse.json({ success: true, id: order.id });
 }

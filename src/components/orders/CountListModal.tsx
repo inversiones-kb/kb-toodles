@@ -7,7 +7,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import { useCountDraft } from "@/store/countDraftStore";
 import { useMemoryStore } from "@/store/memoryStore";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
-import { draftItems, MAX_COUNT_ITEMS } from "@/utils/count-list";
+import { draftItems, listName, MAX_COUNT_ITEMS, MAX_NAME } from "@/utils/count-list";
 import { cleanName } from "@/utils/orders.utils";
 import { weeklyPace } from "@/utils/stock-minimums";
 import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/react";
@@ -24,7 +24,8 @@ export default function CountListModal({ onClose, branch }: { onClose: () => voi
   const salesColon = useSales("colon");
   const draft = useCountDraft((s) => s.items);
   const memory = useMemoryStore((s) => s.byBranch);
-  const [name, setName] = useState("");
+  // Until she writes one, the name follows what is on the list.
+  const [name, setName] = useState<string | null>(null);
   const [unit, setUnit] = useState("und");
   const [link, setLink] = useState("");
   const [saving, setSaving] = useState(false);
@@ -34,7 +35,7 @@ export default function CountListModal({ onClose, branch }: { onClose: () => voi
   const none = () => 0;
   const items = draftItems(draft, none, none);
   const sections = [...new Set(items.map((i) => i.section!))];
-  const title = sections.length > 1 ? `${sections[0]} y ${sections.length - 1} más` : (sections[0] ?? "");
+  const title = listName(sections);
 
   const copy = async (value: string) => {
     await navigator.clipboard.writeText(value).then(() => toast.success("Enlace copiado"), () => toast.error("Copia el enlace a mano"));
@@ -61,7 +62,7 @@ export default function CountListModal({ onClose, branch }: { onClose: () => voi
         );
         return Object.keys(packs).length ? { ...item, packs } : item;
       });
-      const res = await authFetch("/api/count-lists", { method: "POST", body: JSON.stringify({ title: (name.trim() || title).slice(0, 100), unit: unit.trim() || "und", items: full }) });
+      const res = await authFetch("/api/count-lists", { method: "POST", body: JSON.stringify({ title: name?.trim() || title, unit: unit.trim() || "und", items: full }) });
       const data = await res.json();
       if (!data.success) throw new Error(data.message);
       const url = `${location.origin}/conteo/${data.token}`;
@@ -91,7 +92,7 @@ export default function CountListModal({ onClose, branch }: { onClose: () => voi
             </>
           ) : (
             <>
-              <Input size="sm" label="Nombre de la lista (ella lo ve)" placeholder={title} value={name} onValueChange={setName} />
+              <Input size="sm" label="Nombre de la lista (ella lo ve)" maxLength={MAX_NAME} value={name ?? title} onValueChange={setName} />
               <div className="flex flex-col gap-2">
                 <Input size="sm" label="Unidad en que responde" value={unit} onValueChange={setUnit} />
                 <UnitChips value={unit} onPick={setUnit} />
