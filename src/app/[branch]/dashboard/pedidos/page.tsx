@@ -2,6 +2,7 @@
 
 import BranchLink from "@/components/general/BranchLink";
 import CardTitle from "@/components/home/CardTitle";
+import CountLists from "@/components/orders/CountLists";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { authFetch } from "@/lib/auth-fetch";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
@@ -61,6 +62,8 @@ export default function OrdersPage() {
             </Button>
           }
         />
+
+        <CountLists />
 
         <Tabs
           selectedKey={status}

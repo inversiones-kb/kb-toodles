@@ -2,6 +2,7 @@
 
 import CardTitle from "@/components/home/CardTitle";
 import BulkOrder from "@/components/orders/BulkOrder";
+import CountListModal from "@/components/orders/CountListModal";
 import OrderBar from "@/components/orders/OrderBar";
 import SearchBox from "@/components/orders/SearchBox";
 import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
@@ -54,6 +55,7 @@ export default function InventoryPage() {
   const wide = useIsWide();
   const [statsFor, setStatsFor] = useState<StatsTarget | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const products = snapshot?.products ?? [];
   const categories = useMemo(
@@ -85,9 +87,14 @@ export default function InventoryPage() {
           Icon={IconPackages}
           title="Inventario"
           endContent={
-            <Button size="sm" variant="flat" onPress={refresh} isLoading={isLoading} startContent={!isLoading && <IconRefresh size={16} />}>
-              Actualizar
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="flat" color="primary" onPress={() => setLinkOpen(true)} isDisabled={!snapshot}>
+                Pedir por enlace
+              </Button>
+              <Button size="sm" variant="flat" onPress={refresh} isLoading={isLoading} startContent={!isLoading && <IconRefresh size={16} />}>
+                Actualizar
+              </Button>
+            </div>
           }
         />
 
@@ -243,6 +250,9 @@ export default function InventoryPage() {
 
         <ProductStats branch={branch} product={statsFor} onClose={() => setStatsFor(null)} />
         <BulkOrder isOpen={bulkOpen} onClose={() => setBulkOpen(false)} branch={branch} items={filtered} pairing={pairing} />
+        {linkOpen && snapshot && (
+          <CountListModal onClose={() => setLinkOpen(false)} branch={branch} products={snapshot.products} pairing={pairing} initialSearch={search} months={6} />
+        )}
 
         {pages > 1 && (
           <>

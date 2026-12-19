@@ -2,6 +2,7 @@
 
 import CardTitle from "@/components/home/CardTitle";
 import BulkOrder from "@/components/orders/BulkOrder";
+import CountListModal from "@/components/orders/CountListModal";
 import OrderBar from "@/components/orders/OrderBar";
 import SearchBox from "@/components/orders/SearchBox";
 import OverrideButton from "@/components/orders/OverrideButton";
@@ -76,6 +77,7 @@ export default function MinimumsPage() {
   const [page, setPage] = useState(1);
   const [statsFor, setStatsFor] = useState<StatsTarget | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const all = useMemo(
     () => (rules && snapshot ? belowMinimum(snapshot.products, rules, { months: MONTHS, includeInactive: inactive, sales, minSales, bySales, seasonal, orderWeeks, overrides, showExcluded }) : []),
@@ -168,6 +170,9 @@ export default function MinimumsPage() {
           title="Existencias mínimas"
           endContent={
             <div className="flex gap-2">
+              <Button size="sm" variant="flat" color="primary" onPress={() => setLinkOpen(true)} isDisabled={!snapshot}>
+                Pedir por enlace
+              </Button>
               <Button size="sm" variant="flat" onPress={copyList} isDisabled={!filtered.length} startContent={<IconCopy size={16} />}>
                 Copiar lista
               </Button>
@@ -394,6 +399,9 @@ export default function MinimumsPage() {
 
         <ProductStats branch={branch} product={statsFor} season={statsSeason} onClose={() => setStatsFor(null)} />
         <BulkOrder isOpen={bulkOpen} onClose={() => setBulkOpen(false)} branch={branch} items={filtered.map((r) => r.product)} pairing={pairing} suggest={suggest} />
+        {linkOpen && snapshot && (
+          <CountListModal onClose={() => setLinkOpen(false)} branch={branch} products={snapshot.products} pairing={pairing} initialSearch={search} months={MONTHS} />
+        )}
 
         {pages > 1 && (
           <>
