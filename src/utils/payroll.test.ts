@@ -181,6 +181,9 @@ test("a morning person can go to lunch; the exit hours still decide their day an
   assert.equal(mayLunch("MORNING"), true);
   assert.equal(mayLunch("FULL"), true);
   assert.equal(mayLunch("AFTERNOON"), false);
+  // an afternoon person who came in the morning to work the full day may go to lunch; one arriving at their hour may not
+  assert.equal(mayLunch("AFTERNOON", "07:20"), true);
+  assert.equal(mayLunch("AFTERNOON", "13:50"), false);
   // usual MORNING, arrives 7:20: leaves 14:00 = morning day, leaves 21:00 = full day
   assert.equal(shiftOnExit("MORNING", "07:20", "14:00"), "MORNING");
   assert.equal(shiftOnExit("MORNING", "07:20", "21:00"), "FULL");

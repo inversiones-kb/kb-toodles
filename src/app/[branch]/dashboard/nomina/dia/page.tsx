@@ -1375,7 +1375,7 @@ function TodayCell({ p, c, isToday, branch, onSaved, onAct }: { p: { id: string;
         <div className="min-w-0 flex-1">
           <TodayLine c={c} />
         </div>
-        {c.on && !c.lunch && !c.lo && mayLunch(p.shift as Shift) && (
+        {c.on && !c.lunch && !c.lo && mayLunch(p.shift as Shift, c.ar) && (
           <Tooltip content="Fue a almorzar">
             <Button isIconOnly size="sm" variant="light" aria-label={"Fue a almorzar: " + p.name} isLoading={busy} onPress={() => onAct(p.id, "lunch_out")}>
               <IconToolsKitchen2 size={20} />

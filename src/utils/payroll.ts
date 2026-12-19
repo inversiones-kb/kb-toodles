@@ -56,11 +56,12 @@ export const NO_SHIFT_FROM = "16:00";
 export const MORNING_EXIT_UNTIL = "16:00";
 
 /**
- * Who can be sent to lunch: a full-time person, and a morning person who stays on (owner decision 2026-12-18: a morning cashier may work full days).
+ * Who can be sent to lunch: a full-time person, a morning person who stays on (owner decision 2026-12-18: a morning cashier may work full days), and an
+ * afternoon person who arrived in the morning to work the full day (owner decision 2026-12-19).
  * The shift of the day is still decided at the exit from the hours (`shiftOnExit`): leaving after MORNING_EXIT_UNTIL makes it a full day, which pays
  * the person's own full-shift salary over 30 (or the base) while their morning days keep paying the morning day; their usual shift is never edited.
  */
-export const mayLunch = (shift: PayShift) => shift === "FULL" || shift === "MORNING";
+export const mayLunch = (shift: PayShift, arrival?: string | null) => shift !== "AFTERNOON" || (!!arrival && minutes(arrival) < minutes(AFTERNOON_FROM));
 
 /** Minutes before the shift's end that someone leaves (0 if at or after it). */
 export const minutesEarly = (shift: PayShift, exit: string) => Math.max(0, minutes(SHIFT_END[shift]) - minutes(exit));

@@ -85,7 +85,7 @@ export async function PUT(request: Request) {
     // The administrator sends someone to lunch or welcomes them back: she counted their money, it is recorded with her figure.
     if (reviewed.data.lunch_cash !== undefined) {
       const back = onLunch(mine as Attendance);
-      if (!mine.in_at || mine.leave || !mayLunch((mine.worked_shift ?? mine.shift) as PayShift) || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
+      if (!mine.in_at || mine.leave || !mayLunch((mine.worked_shift ?? mine.shift) as PayShift, mine.arrival) || (!back && (mine.breaks ?? []).length)) return fail("Esa persona no puede salir a almorzar ahora.", 409);
       // Coming back, she may say the hour they really returned (she forgot to register it): never in the future, never before they left.
       let at = new Date();
       if (back && reviewed.data.back_at) {
