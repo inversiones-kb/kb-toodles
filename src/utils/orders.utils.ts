@@ -11,12 +11,12 @@ const UNIT_ALIASES: Record<string, string> = {
   bulto: "bulto", bultos: "bulto",
   und: "und", unidad: "und", unidades: "und", u: "und",
   resma: "resma", resmas: "resma", millar: "millar", millares: "millar", caja: "caja", cajas: "caja",
-  rollo: "rollo", rollos: "rollo", par: "par", pares: "par",
+  rollo: "rollo", rollos: "rollo", par: "par", pares: "par", display: "display", displays: "display",
 };
 export const DEFAULT_UNIT = "paq";
 
 // Whole words a unit can be shortened from ("uni", "unid", "pa" is ambiguous so it stays as typed).
-const UNIT_WORDS: Record<string, string> = { unidad: "und", pieza: "und", paquete: "paq", docena: "doc", bulto: "bulto", resma: "resma", millar: "millar", caja: "caja", rollo: "rollo", par: "par" };
+const UNIT_WORDS: Record<string, string> = { unidad: "und", pieza: "und", paquete: "paq", docena: "doc", bulto: "bulto", resma: "resma", millar: "millar", caja: "caja", rollo: "rollo", par: "par", display: "display" };
 
 /** The unit as the system knows it: "Uni", "unidad." and "u" all give "und"; unknown text stays (trimmed, lowercase). */
 export function canonicalUnit(text: string): string {
@@ -27,7 +27,7 @@ export function canonicalUnit(text: string): string {
   const hits = new Set(Object.entries(UNIT_WORDS).filter(([word]) => t.length >= 2 && word.startsWith(t)).map(([, unit]) => unit));
   return hits.size === 1 ? [...hits][0] : t;
 }
-export const UNIT_SUGGESTIONS = ["paq", "bulto", "doc", "resma", "millar", "caja", "rollo", "par", "und"];
+export const UNIT_SUGGESTIONS = ["paq", "bulto", "doc", "resma", "millar", "caja", "display", "rollo", "par", "und"];
 
 export function parseQty(text: string): { qty: number; unit?: string } | null {
   const m = text.trim().toLowerCase().replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*([a-záéíóúñ]*)\.?$/);

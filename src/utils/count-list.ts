@@ -13,6 +13,8 @@ export interface CountItem {
   stock: PerBranch<number>;
   /** Units sold per week. */
   pace: PerBranch<number>;
+  /** Pieces per pack already known from sent orders, by unit. */
+  packs?: Record<string, number>;
 }
 export type CountQty = Record<string, PerBranch<number>>;
 
@@ -80,13 +82,25 @@ export function cleanUnits(items: CountItem[], units: CountUnits): CountUnits {
   return Object.fromEntries(items.flatMap((i) => (UNIT_SUGGESTIONS.includes(units[i.id]) ? [[i.id, units[i.id]]] : [])));
 }
 
+/** Units whose size needs no asking. */
+export const FIXED_PIECES: Record<string, number> = { und: 1, par: 2, doc: 12, millar: 1000 };
+
+/** Pieces per pack she typed: only known rows, whole positive numbers. */
+export function cleanPieces(items: CountItem[], pieces: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(
+    items.flatMap((i) => (Number.isInteger(pieces[i.id]) && pieces[i.id] > 0 && pieces[i.id] <= 1_000_000 ? [[i.id, pieces[i.id]]] : [])),
+  );
+}
+
 /** The order lines of what was filled; rows left empty are not ordered. */
-export function countOrderLines(items: CountItem[], qty: CountQty, unit: string, newId: () => string, units: CountUnits = {}) {
+export function countOrderLines(items: CountItem[], qty: CountQty, unit: string, newId: () => string, units: CountUnits = {}, pieces: Record<string, number> = {}) {
   return items
     .filter((i) => qty[i.id])
     .map((i) => {
       const fresh = BUSINESS_BRANCHES.filter((b) => qty[i.id][b] && !i.links[b]).map((b) => BUSINESS_BRANCH_MAP[b].title);
-      return { id: newId(), description: i.name, group: i.group, links: i.links, qty: qty[i.id], unit: units[i.id] ?? unit, note: fresh.length ? `Nuevo en ${fresh.join(" y ")}` : "" };
+      const u = units[i.id] ?? unit;
+      const per = FIXED_PIECES[u] ? undefined : (pieces[i.id] ?? i.packs?.[u]);
+      return { id: newId(), description: i.name, group: i.group, links: i.links, qty: qty[i.id], unit: u, ...(per ? { pieces_per_unit: per } : {}), note: fresh.length ? `Nuevo en ${fresh.join(" y ")}` : "" };
     });
 }
 

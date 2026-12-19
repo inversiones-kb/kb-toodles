@@ -34,7 +34,16 @@ export default function CountListModal({
       const s = (b === branch ? own.sales : other.sales)?.[code];
       return weeklyPace(s?.u ?? 0, months, s?.o ?? 0);
     };
-    return buildCountItems(branch, search, products, pairing.products!, pairing.twinFor, paceOf);
+    return buildCountItems(branch, search, products, pairing.products!, pairing.twinFor, paceOf).map((item) => {
+      // What earlier orders taught about each pack, so she isn't asked again.
+      const packs = Object.fromEntries(
+        Object.entries(item.links).flatMap(([b, link]) => {
+          const m = pairing.memoryOf(b as BusinessBranch, link.code);
+          return m?.unit && m.pieces_per_unit ? [[m.unit, m.pieces_per_unit]] : [];
+        }),
+      );
+      return Object.keys(packs).length ? { ...item, packs } : item;
+    });
   }, [ready, search, products, pairing, own.sales, other.sales, branch, months]);
   const chosen = items.filter((i) => !skip.has(i.name));
 

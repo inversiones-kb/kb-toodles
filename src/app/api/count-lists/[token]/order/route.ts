@@ -18,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
   const list = (await ref.get()).data() as CountList | undefined;
   if (!list || list.is_deleted) return fail("Lista no encontrada", 404);
   if (list.order_id) return NextResponse.json({ success: true, id: list.order_id });
-  const lines = countOrderLines(list.items, list.qty, list.unit, randomUUID, list.units);
+  const lines = countOrderLines(list.items, list.qty, list.unit, randomUUID, list.units, list.pieces);
   if (!lines.length) return fail("La lista no tiene cantidades", 400);
   const order = adminDb.collection(ORDERS_COLLECTION).doc();
   await createOrder(order, uid, { ref: "", supplier: "", status: "DRAFT", lines });

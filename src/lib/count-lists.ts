@@ -12,6 +12,7 @@ export interface CountList {
   items: CountItem[];
   qty: CountQty;
   units?: CountUnits;
+  pieces?: Record<string, number>;
   created_at: string;
   created_by: string;
   expires_at: string;

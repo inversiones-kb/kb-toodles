@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCountItems, cleanQty, cleanUnits, countOrderLines, shortNames } from "./count-list";
+import { buildCountItems, cleanPieces, cleanQty, cleanUnits, countOrderLines, shortNames } from "./count-list";
 import type { InventoryProduct } from "./inventory.utils";
 
 const p = (code: string, name: string, stock = 0) => ({ code, name, stock }) as InventoryProduct;
@@ -21,6 +21,9 @@ test("one row per product across stores, any of the searches, empty rows not ord
   const units = cleanUnits(items, { "0": "doc", "1": "toneladas", "9": "paq" });
   assert.deepEqual(units, { "0": "doc" });
   assert.deepEqual(countOrderLines(items, qty, "und", () => "x", units).map((l) => l.unit), ["doc", "und"]);
+  const pieces = cleanPieces(items, { "0": 24, "1": 0.5, "9": 3 });
+  assert.deepEqual(pieces, { "0": 24 });
+  assert.deepEqual(countOrderLines(items, qty, "display", () => "x", {}, pieces).map((l) => l.pieces_per_unit), [24, undefined]);
 });
 
 test("short names drop the words almost every product shares", () => {

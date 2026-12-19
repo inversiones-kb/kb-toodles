@@ -24,6 +24,7 @@ const schema = z.object({
         links: perBranch(z.object({ code: z.string().max(20), name: z.string().max(200) })),
         stock: perBranch(z.number()),
         pace: perBranch(z.number()),
+        packs: z.record(z.string().max(20), z.number().positive().max(1_000_000)).optional(),
       }),
     )
     .min(1)

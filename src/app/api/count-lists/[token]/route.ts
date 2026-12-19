@@ -3,7 +3,7 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { CountList, countListRef, isCountListOpen } from "@/lib/count-lists";
 import { adminUidOf } from "@/lib/require-admin";
-import { cleanQty, cleanUnits } from "@/utils/count-list";
+import { cleanPieces, cleanQty, cleanUnits } from "@/utils/count-list";
 import { UNIT_SUGGESTIONS } from "@/utils/orders.utils";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,7 @@ const schema = z.object({
   qty: z.record(z.string().max(10), z.record(z.string().max(20), z.number())),
   unit: z.enum(UNIT_SUGGESTIONS as [string, ...string[]]).optional(),
   units: z.record(z.string().max(10), z.string().max(20)).optional(),
+  pieces: z.record(z.string().max(10), z.number()).optional(),
   submit: z.boolean().optional(),
 });
 
@@ -28,8 +29,8 @@ export async function GET(_: Request, ctx: Ctx) {
   const list = (await ref?.get())?.data() as CountList | undefined;
   if (!list || list.is_deleted) return fail("Este enlace no existe", 404);
   if (!isCountListOpen(list)) return fail(list.submitted_at || list.order_id ? "Esta lista ya fue enviada" : "Este enlace venció", 410);
-  const { title, unit, items, qty, units = {} } = list;
-  return NextResponse.json({ success: true, list: { title, unit, items, qty, units } });
+  const { title, unit, items, qty, units = {}, pieces = {} } = list;
+  return NextResponse.json({ success: true, list: { title, unit, items, qty, units, pieces } });
 }
 
 // PUT /api/count-lists/:token — PUBLIC: only writes the quantities of an open list, and sends it.
@@ -40,8 +41,8 @@ export async function PUT(request: Request, ctx: Ctx) {
   const saved = await adminDb!.runTransaction(async (tx) => {
     const list = (await tx.get(ref)).data() as CountList | undefined;
     if (!list || list.is_deleted || !isCountListOpen(list)) return false;
-    const { qty, unit, units = {}, submit } = parsed.data;
-    tx.update(ref, { qty: cleanQty(list.items, qty), units: cleanUnits(list.items, units), ...(unit ? { unit } : {}), ...(submit ? { submitted_at: new Date().toISOString() } : {}) });
+    const { qty, unit, units = {}, pieces = {}, submit } = parsed.data;
+    tx.update(ref, { qty: cleanQty(list.items, qty), units: cleanUnits(list.items, units), pieces: cleanPieces(list.items, pieces), ...(unit ? { unit } : {}), ...(submit ? { submitted_at: new Date().toISOString() } : {}) });
     return true;
   });
   return saved ? NextResponse.json({ success: true }) : fail("Esta lista ya está cerrada", 410);
