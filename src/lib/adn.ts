@@ -31,16 +31,22 @@ export async function adnQuery(
     .update(`${ts}\n${sql}\n${paramsJson}`)
     .digest("hex");
 
-  const res = await fetch(`${baseUrl.replace(/\/$/, "")}/query`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-ingest-key": process.env.ADN_AGENT_API_KEY,
-    },
-    // Hand-built so `params` stays byte-identical to what was signed.
-    body: `{"sql":${JSON.stringify(sql)},"params":${paramsJson},"ts":${ts},"sig":"${sig}"}`,
-    signal: AbortSignal.timeout(40_000),
-    cache: "no-store",
+  const send = () =>
+    fetch(`${baseUrl.replace(/\/$/, "")}/query`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-ingest-key": process.env.ADN_AGENT_API_KEY!,
+      },
+      // Hand-built so `params` stays byte-identical to what was signed.
+      body: `{"sql":${JSON.stringify(sql)},"params":${paramsJson},"ts":${ts},"sig":"${sig}"}`,
+      signal: AbortSignal.timeout(40_000),
+      cache: "no-store",
+    });
+  // A read that never reached the agent (connect timeout, dropped link: fetch throws a TypeError) is tried once more; an answer, even an error, is never repeated.
+  const res = await send().catch((e) => {
+    if (!(e instanceof TypeError)) throw e;
+    return send();
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.success) {
