@@ -6,10 +6,12 @@ import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/t
 import { authFetch } from "@/lib/auth-fetch";
 import { FingerEnroll } from "@/components/attendance/FingerEnroll";
 import { FingerPad } from "@/components/attendance/FingerPad";
+import { NumberPad } from "@/components/attendance/NumberPad";
 import { enrollEnd, type EnrollResult } from "@/utils/finger-enroll";
 import type { FingerState } from "@/utils/finger-flow";
 import { SHIFT_MAP, SHIFT_OPTIONS, type Shift } from "@/types/employee.types";
 import { Button, Chip, Input } from "@heroui/react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useParams, useRouter } from "next/navigation";
 import { IconAlertTriangle, IconCash, IconCheck, IconLogin2, IconLogout, IconReceipt2 } from "@tabler/icons-react";
 import { MoneyInput } from "@/components/forms/MoneyInput";
@@ -66,6 +68,7 @@ export default function AttendancePost() {
   const [padState, setPadState] = useState<FingerState>("starting");
   // No finger to use: no reader, no connection, or nobody enrolled yet (then the ID number is the way in, and enrolling is exactly what comes next).
   const fingerOff = padState === "no-reader" || padState === "offline" || padState === "no-prints";
+  const docOpen = showDoc || fingerOff || !!doc || !!message;
   const readerWorks = padState === "waiting" || padState === "nomatch" || padState === "no-prints";
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
@@ -219,7 +222,17 @@ export default function AttendancePost() {
 
   return (
     <div className="dark min-h-dvh bg-background text-light">
-      <main className={step === "id" ? "h-dvh" : step === "enroll" ? "flex h-dvh items-center justify-center overflow-hidden p-6" : "mx-auto flex min-h-dvh flex-col justify-center gap-5 p-6 " + (step === "menu" && day ? "max-w-4xl" : "max-w-xl")}>
+      <main className={step === "id" || step === "enroll" ? "h-dvh overflow-hidden" : "mx-auto " + (step === "menu" && day ? "max-w-4xl" : "max-w-xl")}>
+        {/* Each screen fades and slides in as the previous one leaves, so a change of step is felt and not a jump. */}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            className={step === "id" ? "h-dvh" : step === "enroll" ? "flex h-dvh items-center justify-center p-6" : "flex min-h-dvh flex-col justify-center gap-5 p-6"}
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+          >
         {step === "id" && (
           <div className="relative flex h-dvh flex-col overflow-hidden px-8 py-6">
             {/* A soft vignette: the corners go darker so the eye stays in the middle. */}
@@ -240,22 +253,24 @@ export default function AttendancePost() {
             </header>
             {/* The one thing to do: the finger. Everything else is smaller and quieter. */}
             <section className="flex flex-1 flex-col items-center justify-center gap-6">
-              <FingerPad active={step === "id"} loadTemplates={loadTemplates} onFound={onFinger} onState={setPadState} />
+              <FingerPad active={step === "id"} compact={docOpen} loadTemplates={loadTemplates} onFound={onFinger} onState={setPadState} />
               {/* One slot of fixed height for the link and for the ID number form: opening it never moves the pad. */}
               <div className="flex min-h-72 w-full flex-col items-center">
-                {showDoc || fingerOff || !!doc || !!message ? (
-                  <div className="flex w-full max-w-md flex-col gap-4">
-                    <MoneyInput autoFocus label="Tu cédula" size="lg" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} onKeyDown={(e) => e.key === "Enter" && doc && !busy && identify()} />
-                    {message && <p className="text-error">{message}</p>}
-                    <Button className={big} color="primary" isLoading={busy} isDisabled={!doc} onPress={identify}>
-                      Continuar
-                    </Button>
-                  </div>
-                ) : (
-                  <button type="button" className="px-8 py-5 text-xl text-soft-light underline decoration-soft-light/40 underline-offset-8" onClick={() => setShowDoc(true)}>
-                    ¿No funciona? Escribe tu cédula
-                  </button>
-                )}
+                <AnimatePresence mode="wait" initial={false}>
+                  {docOpen ? (
+                    <motion.div key="form" className="flex w-full max-w-md flex-col gap-4" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+                      <NumberPad label="Tu cédula" value={doc} onChange={setDoc} max={9} onEnter={() => doc && !busy && identify()} />
+                      {message && <p className="text-error">{message}</p>}
+                      <Button className={big} color="primary" isLoading={busy} isDisabled={!doc} onPress={identify}>
+                        Continuar
+                      </Button>
+                    </motion.div>
+                  ) : (
+                    <motion.button key="link" type="button" className="px-8 py-5 text-xl text-soft-light underline decoration-soft-light/40 underline-offset-8" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} onClick={() => setShowDoc(true)}>
+                      ¿No funciona? Escribe tu cédula
+                    </motion.button>
+                  )}
+                </AnimatePresence>
               </div>
             </section>
           </div>
@@ -424,7 +439,7 @@ export default function AttendancePost() {
         {(step === "arrive" || step === "leave") && (
           <>
             <h1 className="text-4xl font-semibold">{step === "arrive" ? "¿Con cuánto dinero llegas?" : "¿Con cuánto dinero te vas?"}</h1>
-            <MoneyInput autoFocus label="Monto en pesos" size="lg" value={amount} onValueChange={setAmount} />
+            <NumberPad money label="Monto en pesos" value={amount} onChange={setAmount} onEnter={() => amount !== "" && !busy && act(step === "arrive" ? { action: "arrive", cash_in: n } : { action: "leave", cash_out: n })} />
             {message && <p className="text-error">{message}</p>}
             <div className="flex gap-3">
               <Button className={big} variant="flat" onPress={() => (setAmount(""), setConcept(""), setStep("menu"))}>
@@ -451,6 +466,8 @@ export default function AttendancePost() {
             </Button>
           </>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   );

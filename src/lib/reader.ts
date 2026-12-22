@@ -9,7 +9,7 @@ async function call<T>(path: string, body?: object, timeoutMs = 12_000): Promise
 }
 
 /** Is the reader's program running with a reader connected? */
-export const readerUp = () => call<{ ok: boolean }>("/health", undefined, 800).then((r) => r.ok, () => false);
+export const readerUp = () => call<{ ok: boolean }>("/health", undefined, 2000).then((r) => r.ok, () => false);
 
 /** One capture (the person places a finger): its template. */
 export const captureTemplate = () => call<{ template: string }>("/enroll", {}).then((r) => r.template);

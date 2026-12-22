@@ -61,13 +61,19 @@ test("nobody at the pad (timeout) asks again right away, without any message", a
 });
 
 test("without a reader it waits and tells the person to use their ID", async () => {
-  const r = await run({ readyAnswers: [false, false, true], script: [{ id: "juan" }] });
+  const r = await run({ readyAnswers: [false, false, false, false, true], script: [{ id: "juan" }] });
   assert.deepEqual(r.states, ["starting", "no-reader", "no-reader", "waiting"]);
   assert.equal(r.calls.templates, 1, "templates are not read while there is no reader");
 });
 
+test("a reader that misses once or twice is not shown as disconnected", async () => {
+  const r = await run({ readyAnswers: [false, false, true], script: [{ id: "juan" }] });
+  assert.deepEqual(r.states, ["starting", "waiting"]);
+  assert.deepEqual(r.waits, [WAIT.retryReady, WAIT.retryReady]);
+});
+
 test("a reader that dies in the middle of waiting is shown as no reader", async () => {
-  const r = await run({ identify: async () => Promise.reject(new Error("reader 503")), cancelled: (() => { let n = 0; return () => n++ > 3; })() });
+  const r = await run({ identify: async () => Promise.reject(new Error("reader 503")), cancelled: (() => { let n = 0; return () => n++ > 14; })() });
   assert.ok(r.states.includes("no-reader"));
 });
 

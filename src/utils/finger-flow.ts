@@ -6,7 +6,9 @@ export type Candidate = { id: string; templates: string[] };
 /** starting: first check. no-reader: nothing answers on the tablet. offline: the server's templates cannot be read. no-prints: this store has none yet. */
 export type FingerState = "starting" | "no-reader" | "offline" | "no-prints" | "waiting" | "nomatch";
 
-export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 2500, afterRejected: 2500, afterError: 2000, idle: 300 };
+export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 2500, afterRejected: 2500, afterError: 2000, idle: 300, retryReady: 500 };
+/** A reader that misses once or twice (a slow answer, a USB hiccup) is not "disconnected": it must miss this many times in a row to be shown so. */
+export const READER_MISSES = 3;
 
 export type FingerDeps = {
   ready: () => Promise<boolean>;
@@ -22,11 +24,12 @@ export type FingerDeps = {
 
 export async function fingerLoop(d: FingerDeps) {
   d.onState("starting");
+  let misses = 0;
   while (!d.cancelled()) {
     if (!(await d.ready())) {
       if (d.cancelled()) return;
-      d.onState("no-reader");
-      await d.pause(WAIT.noReader);
+      if (++misses >= READER_MISSES) d.onState("no-reader");
+      await d.pause(misses >= READER_MISSES ? WAIT.noReader : WAIT.retryReady);
       continue;
     }
     // The post keeps the store's templates in memory (downloaded once, updated when someone enrolls), so asking is free: no polling.
@@ -46,10 +49,11 @@ export async function fingerLoop(d: FingerDeps) {
     const found = await d.identify(list).catch(() => null);
     if (d.cancelled()) return;
     if (!found) {
-      d.onState("no-reader");
-      await d.pause(WAIT.afterError);
+      if (++misses >= READER_MISSES) d.onState("no-reader");
+      await d.pause(misses >= READER_MISSES ? WAIT.afterError : WAIT.retryReady);
       continue;
     }
+    misses = 0;
     if (found.id) {
       if (await d.onFound(found.id)) return;
       if (d.cancelled()) return;

@@ -97,10 +97,21 @@ class Reader(private val ctx: Context) : FingerSource {
         try { FingprintFactory.destroy(s) } catch (_: Exception) {}
     }
 
-    /** Waits for one finger; null if nobody comes within the time. One request at a time. */
-    @Synchronized override fun capture(timeoutMs: Long): ByteArray? {
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * Waits for one finger; null if nobody comes within the time. The newest request wins: an older one still waiting (its page moved on)
+     * gives up, so it can never steal a finger meant for the new one. No lock: start() and close() must never wait behind a capture.
+     */
+    override fun capture(timeoutMs: Long): ByteArray? {
+        val mine = generation.incrementAndGet()
         captures.clear()
-        return captures.poll(timeoutMs, TimeUnit.MILLISECONDS)
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (generation.get() != mine) return null
+            captures.poll(100, TimeUnit.MILLISECONDS)?.let { return it }
+        }
+        return null
     }
 
     /** The id whose stored templates best match this capture, or null if none reaches the threshold. */
