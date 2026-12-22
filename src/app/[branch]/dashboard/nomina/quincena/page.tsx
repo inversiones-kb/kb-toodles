@@ -9,9 +9,10 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { isNoteKind, NOTE_KINDS, NOTE_ORDER, type NoteKind } from "@/utils/payroll-notes";
+import { payRows, payText } from "@/utils/pay-explain";
 import { dayLabel, FIRST_QUINCENA, hasData, quincenaDates, quincenaIndex } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconCopy, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -176,18 +177,17 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
 
           {/* How the net is made: one line per concept, the sign and the amount on the right. */}
           <div className="flex flex-col gap-1 rounded-2xl bg-layer-3 p-3 text-sm">
-            <NetLine label="Base de la quincena" value={money(l.base)} />
-            {unpaidAbsences.length > 0 && <NetLine label={plural(unpaidAbsences.length, "falta", "faltas")} sub={unpaidAbsences.map((a) => short(a.date) + (a.note ? ": " + a.note : "")).join(" · ")} value={"−" + money(unpaidAbsences.length * l.dayValue)} tone="error" />}
-            {absentPaid.length > 0 && <NetLine label={plural(absentPaid.length, "falta justificada pagada", "faltas justificadas pagadas")} sub={absentPaid.map((a) => short(a.date)).join(" · ")} value={money(0)} />}
-            {partialAdjust !== 0 && <NetLine label={plural((l.partials ?? []).length, "día de otro turno", "días de otro turno")} sub={(l.partials ?? []).map((x) => `${short(x.date)} (${SHIFT_MAP[x.shift as Shift]?.title?.toLowerCase()})`).join(" · ")} value={(partialAdjust > 0 ? "+" : "−") + money(Math.abs(partialAdjust))} tone={partialAdjust > 0 ? "success" : "error"} />}
-            {l.extras.length > 0 && <NetLine label={plural(l.extras.length, "descanso trabajado", "descansos trabajados")} sub={l.extras.map(short).join(" · ")} value={"+" + money(l.extras.length * l.dayValue)} tone="success" />}
-            {l.bonuses > 0 && <NetLine label="Bonos" value={"+" + money(l.bonuses)} tone="success" />}
-            {l.deductions > 0 && <NetLine label="Descuentos" value={"−" + money(l.deductions)} tone="error" />}
+            {payRows(l).map((r, i) => (
+              <NetLine key={i} label={r.label} sub={r.sub} value={i === 0 ? money(r.amount) : r.amount === 0 ? money(0) : (r.amount > 0 ? "+" : "−") + money(Math.abs(r.amount))} tone={i === 0 || r.amount === 0 ? undefined : r.amount > 0 ? "success" : "error"} />
+            ))}
             <div className="mt-1 flex items-center justify-between border-t border-light/10 pt-2">
               <span className="font-medium">Neto de la quincena</span>
               <span className="text-xl font-semibold tabular-nums">{money(l.net)}</span>
             </div>
           </div>
+          <Button size="sm" variant="flat" className="self-start" startContent={<IconCopy size={16} />} onPress={() => navigator.clipboard.writeText(payText(l, from, to)).then(() => toast.success("Explicación copiada: pégala en un mensaje"), () => toast.error("No se pudo copiar"))}>
+            Copiar explicación
+          </Button>
 
           {late.length > 0 && (
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-warning/15 px-3 py-2 text-sm text-warning">
