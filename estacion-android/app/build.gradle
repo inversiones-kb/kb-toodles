@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Store and address are build settings: ./gradlew installDebug -Pbranch=colon  (defaults: la-fria, production)
+def branch = project.findProperty("branch") ?: "la-fria"
+def origin = project.findProperty("appOrigin") ?: "https://kb-toodles.vercel.app"
+
+android {
+    namespace "co.kb.estacion"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "co.kb.estacion"
+        minSdk 26   // java.util.Base64
+        targetSdk 30   // ponytail: 30 keeps the SDK's USB code (written for older Android) happy; raise only after testing
+        versionCode 1
+        versionName "0.1"
+        buildConfigField "String", "APP_ORIGIN", "\"${origin}\""
+        buildConfigField "String", "BRANCH", "\"${branch}\""
+        buildConfigField "String", "KIOSK_KEY", "\"${project.findProperty('kioskKey') ?: ''}\""   // -PkioskKey=<la-fria:token>: the post's key, see scripts/kiosk-key.ts
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    // The SDK opens its native libraries as files: extract them at install, as old Android did
+    packaging { jniLibs { useLegacyPackaging = true } }
+    sourceSets {
+        // ZKTeco's SDK stays outside git (proprietary): drop its libs/ folder at ../zkfinger-sdk/libs
+        main { jniLibs.srcDirs = ['../zkfinger-sdk/libs'] }
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: "../zkfinger-sdk/libs", include: ["*.jar"])
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303' // Android's own org.json is a stub in unit tests
+}

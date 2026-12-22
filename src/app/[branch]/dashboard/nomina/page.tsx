@@ -7,9 +7,9 @@ import { authFetch } from "@/lib/auth-fetch";
 import { captureTemplate, readerUp } from "@/lib/reader";
 import { BUSINESS_BRANCH_MAP, type BusinessBranch } from "@/types/businessBranch.types";
 import { SHIFT_MAP, SHIFT_OPTIONS, type Shift } from "@/types/employee.types";
-import { EMPLOYEE_SELF_SERVICE, SHIFT_BASE_SALARY } from "@/utils/payroll";
+import { SHIFT_BASE_SALARY } from "@/utils/payroll";
 import { Button, Chip, Input, Select, SelectItem } from "@heroui/react";
-import { IconCash, IconChevronDown, IconDeviceDesktop } from "@tabler/icons-react";
+import { IconCash, IconChevronDown } from "@tabler/icons-react";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -192,12 +192,10 @@ function EmployeeRow({ row, onSaved, enrolled, open, onToggle }: { row: Row; onS
 export default function PayrollPage() {
   const branch = useParams().branch as BusinessBranch;
   const [rows, setRows] = useState<Row[] | null>(null);
-  const [authorized, setAuthorized] = useState(false);
   const [enrolled, setEnrolled] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "nosalary" | "pending" | "former">("all");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [confirmRotate, setConfirmRotate] = useState(false);
 
   const load = useCallback(async () => {
     authFetch("/api/payroll/fingerprints")
@@ -211,17 +209,7 @@ export default function PayrollPage() {
   }, []);
   useEffect(() => {
     load();
-    setAuthorized(!!localStorage.getItem("kiosk_key")?.startsWith(branch + ":"));
-  }, [load, branch]);
-
-  // This computer becomes the store's attendance post: it keeps the key the server gives. `rotate` cuts off every other computer.
-  const authorize = async (rotate = false) => {
-    const d = await (await authFetch("/api/payroll/kiosk", { method: "POST", body: JSON.stringify({ branch, rotate }) })).json().catch(() => null);
-    if (!d?.key) return toast.error("No se pudo autorizar");
-    localStorage.setItem("kiosk_key", d.key);
-    setAuthorized(true);
-    toast.success(rotate ? "Listo: los demás computadores quedaron sin acceso" : "Este computador es ahora el puesto de jornada");
-  };
+  }, [load]);
 
   const mine = (rows ?? []).filter((r) => r.branch === branch);
   const q = plain(search.trim());
@@ -235,55 +223,6 @@ export default function PayrollPage() {
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5">
       <CardTitle Icon={IconCash} title="Nómina · sueldos" />
-      {/* The employees' own attendance post is off while the store administrator takes attendance (EMPLOYEE_SELF_SERVICE). */}
-      {EMPLOYEE_SELF_SERVICE && (
-      <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-4">
-        <p className="text-sm font-medium">Puesto de jornada de {BUSINESS_BRANCH_MAP[branch]?.title}</p>
-        <p className="text-xs text-soft-light">
-          Es el computador del local donde cada empleado marca su llegada, su dinero, sus gastos y su salida. Entra a Toodles desde ese computador y autorízalo aquí. Quien llegue por primera vez se
-          registra ahí mismo y queda por aprobar.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {authorized ? (
-            <Chip size="sm" variant="flat" color="success" startContent={<IconDeviceDesktop size={14} />}>
-              Este computador es el puesto
-            </Chip>
-          ) : (
-            <Button size="sm" variant="flat" startContent={<IconDeviceDesktop size={16} />} onPress={() => authorize()}>
-              Autorizar este computador
-            </Button>
-          )}
-          {authorized && (
-            <Button size="sm" variant="flat" as="a" href={`/asistencia/${branch}`} target="_blank">
-              Abrir el puesto
-            </Button>
-          )}
-          {confirmRotate ? (
-            <>
-              <span className="self-center text-xs text-warning">Los otros computadores dejarán de poder marcar. ¿Seguro?</span>
-              <Button
-                size="sm"
-                color="warning"
-                onPress={() => {
-                  setConfirmRotate(false);
-                  authorize(true);
-                }}
-              >
-                Sí, quitar acceso
-              </Button>
-              <Button size="sm" variant="light" onPress={() => setConfirmRotate(false)}>
-                Cancelar
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" variant="light" onPress={() => setConfirmRotate(true)}>
-              Quitar el acceso a los demás
-            </Button>
-          )}
-        </div>
-      </div>
-      )}
-
       {rows === null && <p className="text-sm text-soft-light">Cargando…</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input size="sm" className="max-w-64" placeholder="Buscar por nombre o cédula" value={search} onValueChange={setSearch} isClearable onClear={() => setSearch("")} />

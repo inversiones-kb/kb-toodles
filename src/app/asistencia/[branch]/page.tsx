@@ -4,7 +4,7 @@ import { auth } from "@/firebaseConfig";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { authFetch } from "@/lib/auth-fetch";
-import { identifyFinger, readerUp } from "@/lib/reader";
+import { FingerPad } from "@/components/attendance/FingerPad";
 import { SHIFT_MAP, SHIFT_OPTIONS, type Shift } from "@/types/employee.types";
 import { Button, Chip, Input } from "@heroui/react";
 import { useParams, useRouter } from "next/navigation";
@@ -53,8 +53,7 @@ export default function AttendancePost() {
   const [reg, setReg] = useState({ name: "", last_name: "" });
   const [shift, setShift] = useState<Shift | "">("");
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // A fingerprint reader on this computer: when it answers, the finger is the way in and the ID number the fallback.
-  const [reader, setReader] = useState(false);
+  // The finger is the way in (FingerPad) and the ID number the fallback.
   const [method, setMethod] = useState<"huella" | "cedula">("cedula");
   const [present, setPresent] = useState<{ name: string; arrival: string; leave: string | null }[] | null>(null);
 
@@ -146,50 +145,20 @@ export default function AttendancePost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [access, step, branch]);
 
-  useEffect(() => {
-    if (!access) return;
-    let stop = false;
-    const check = () => readerUp().then((ok) => !stop && setReader(ok));
-    check();
-    const timer = setInterval(check, 5000);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-    };
-  }, [access]);
-
-  // With a reader, wait for a finger on the first screen: the reader's program says whose it is among this store's people.
-  useEffect(() => {
-    if (!access || !reader || step !== "id") return;
-    let cancelled = false;
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    (async () => {
-      while (!cancelled) {
-        const candidates = (await post({ action: "templates" })).templates ?? [];
-        if (!candidates.length) {
-          await pause(5000);
-          continue;
-        }
-        const found = await identifyFinger(candidates).catch(() => null);
-        if (cancelled) return;
-        if (found?.id) {
-          const a = await post({ action: "identify", employee_id: found.id });
-          if (cancelled) return;
-          if (a.success && a.employee?.doc_number) {
-            setMethod("huella");
-            setDoc(String(a.employee.doc_number));
-            took(a);
-            return setStep("menu");
-          }
-        } else if (found?.reason === "nomatch") setMessage("No te reconocimos. Intenta otra vez o escribe tu cédula.");
-        await pause(found ? 1500 : 4000);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access, reader, step]);
+  const loadTemplates = async () => {
+    const a = await post({ action: "templates" });
+    return a.success ? (a.templates ?? []) : null;
+  };
+  // The reader named someone: the server says if they are of this store and still working.
+  const onFinger = async (id: string) => {
+    const a = await post({ action: "identify", employee_id: id });
+    if (!(a.success && a.employee?.doc_number)) return false;
+    setMethod("huella");
+    setDoc(String(a.employee.doc_number));
+    took(a);
+    setStep("menu");
+    return true;
+  };
 
   if (!access) return null;
   if (!BUSINESS_BRANCHES.includes(branch)) {
@@ -205,7 +174,7 @@ export default function AttendancePost() {
   if (!access.key && !access.session)
     return (
       <main className="dark flex min-h-dvh items-center justify-center bg-background p-6 text-center text-light">
-        <p className="max-w-md text-lg">Este computador no está autorizado como puesto de jornada. Entra con la sesión de caja, o la administradora debe autorizarlo desde Nómina.</p>
+        <p className="max-w-md text-lg">Este computador no está autorizado como puesto de jornada. Entra con la sesión de caja, o pide que lo autoricen como puesto.</p>
       </main>
     );
 
@@ -246,7 +215,7 @@ export default function AttendancePost() {
                   </div>
                 )}
                 <h1 className="text-2xl font-medium">Marcar asistencia</h1>
-                {reader && <p className="rounded-2xl bg-layer-2 p-4 text-lg">Pon tu dedo en el lector, o escribe tu cédula.</p>}
+                <FingerPad active={step === "id"} loadTemplates={loadTemplates} onFound={onFinger} />
                 <MoneyInput autoFocus label="Tu cédula" size="lg" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} onKeyDown={(e) => e.key === "Enter" && doc && !busy && identify()} />
                 {message && <p className="text-error">{message}</p>}
                 <Button className={big} color="primary" isLoading={busy} isDisabled={!doc} onPress={identify}>

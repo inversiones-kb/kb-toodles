@@ -21,12 +21,6 @@ export const lateAlert = (a: { late_min?: number | null; shift?: string; worked_
 /** When each shift ends (HH:mm, Caracas). Leaving more than the tolerance before it is an early exit. */
 export const SHIFT_END: Record<PayShift, string> = { MORNING: "14:00", AFTERNOON: "21:00", FULL: "21:00" };
 
-/**
- * Interim mode (owner decision 2026-12-13): the store administrator takes attendance herself (arrivals, money, expenses, lunch, exits) from the day
- * sheet; employees have no self-service post until the control station (tablet + fingerprint reader) exists. Flip to true to bring the post back.
- */
-export const EMPLOYEE_SELF_SERVICE = false;
-
 /** One day is worth the monthly salary over 30; a quincena pays 15 of them. */
 export const dayValue = (salary: number) => salary / 30;
 

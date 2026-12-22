@@ -1,4 +1,3 @@
-import { EMPLOYEE_SELF_SERVICE } from "@/utils/payroll";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { loginWithEmailAndPassword } from "@/services/auth.service";
@@ -6,10 +5,9 @@ import { LoginInput, loginSchema } from "@/validations/auth.validations";
 import { User } from "@/validations/user.validations";
 import { Avatar, Button, Form, Input, Spinner } from "@heroui/react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { IconArrowNarrowLeft, IconClockCheck } from "@tabler/icons-react";
+import { IconArrowNarrowLeft } from "@tabler/icons-react";
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -39,8 +37,6 @@ const LoginForm = ({ users }: Props) => {
   const nextRouter = useRouter();
   const user = useAuthStore((store) => store.user);
   // The store's attendance computer (authorized once from Nómina) offers the attendance post here, before anyone signs in.
-  const [postBranch, setPostBranch] = useState<string | null>(null);
-  useEffect(() => setPostBranch(localStorage.getItem("kiosk_key")?.split(":")[0] || null), []);
 
   const onSubmit = async (data: LoginInput) => {
     setIsLoading(true);
@@ -183,20 +179,6 @@ const LoginForm = ({ users }: Props) => {
         </Form>
       </section>
 
-      {/* Outside the user list, bottom-right of the screen, in the same neutral style as the cards. */}
-      {EMPLOYEE_SELF_SERVICE && !email && postBranch && (
-        <Button
-          as={Link}
-          href={`/asistencia/${postBranch}`}
-          variant="flat"
-          radius="full"
-          size="lg"
-          className="fixed bottom-6 right-6 border border-soft-light/10 bg-layer-2 font-medium text-light shadow-[0px_8px_12px_#12121255]"
-          startContent={<IconClockCheck size={22} />}
-        >
-          Marcar asistencia
-        </Button>
-      )}
     </>
   );
 };

@@ -41,3 +41,21 @@ Sin autonomía de los empleados: **Verónica toma la asistencia y hace el contro
 - Se sube a main todo el trabajo de recepción de mercancía y facturas antes de empezar el lector. Detalle en `docs/plan-recepcion-mercancia.md`.
 - `/[tienda]/recepcion` (empleado del depósito) hoy se identifica con la cédula (`employees.doc_number`, `src/lib/reception.ts` `receptionEmployee`, `POST /api/reception`). Si la estación de huellas llega a esa tienda, la huella puede reemplazar a la cédula devolviendo el mismo `employees` (`{id, name}`); el resto del flujo no cambia.
 - El día de nómina sigue en modo provisional (`EMPLOYEE_SELF_SERVICE = false`): Verónica toma la asistencia. La huella solo se enciende cuando se decida activar el puesto de los empleados.
+
+## Resultado de la prueba del lector (2026-12-22)
+- El ZK9500 llegó. Probado en un Samsung Galaxy S24 Ultra (Android 14) con el demo del SDK V2.1.24 compilado desde el código fuente: el teléfono lo detecta (vendor 0x1B55, product 0x0124), la app abre el lector, captura la imagen, registra (3 capturas) e identifica 1:N dos dedos sin errores. **La vinculación de licencia NO lo rechazó** (riesgo cerrado). Falta probar en la Galaxy Tab S6 Lite.
+- El SDK vive en `estacion-android/zkfinger-sdk/` (ignorado por git, propiedad de ZKTeco). Para compilar el demo hubo que modernizarlo: Gradle 8.9, AGP 8.5.2, `mavenCentral()`, `compileSdk 34`, `namespace`, `exported` y `org.gradle.java.home` apuntando al JDK 22 (el JBR de Android Studio es el 25, incompatible con Gradle 8.x). Depuración inalámbrica para dejar libre el USB-C.
+- Pendiente: app nativa (plantillas desde el servidor, identificar en el aparato, contrato `127.0.0.1:8099`), probar tablet + concentrador con carga, PIN y foto.
+
+## App nativa `estacion-android/` (2026-12-22)
+- Escrita en Kotlin (WebView + servidor local NanoHTTPD en `127.0.0.1:8099` + SDK ZKFinger). Detalle de compilación en `estacion-android/README.md`. Tienda y dirección son opciones de compilación (`-Pbranch=`, `-PappOrigin=`).
+- **Probado en el S24 Ultra (sin la página):** `/health` → `true`, `/enroll` devuelve una plantilla, `/identify` reconoce el mismo dedo (`{id}`) y rechaza otro (`nomatch`). La comparación usa `ZKFingerService.verify` (umbral 70) contra las plantillas que manda la página: nada se guarda en el aparato.
+- Trampas encontradas: tras varios intentos fallidos el lector quedó en mal estado y solo abrió al reenchufarlo (la app ahora lo reinicia una vez con `openAndReboot`, como el demo); un reinstalar puede chocar con el puerto 8099 (hay reintento); las `.so` se empaquetan extraídas (`useLegacyPackaging`). El lector solo captura un dedo NUEVO: si ya está apoyado al pedir la lectura, da `timeout`.
+- Pendiente: probar con la página real (requiere `EMPLOYEE_SELF_SERVICE = true` y una clave de puesto autorizada, hoy bloqueado a propósito), probar en la Galaxy Tab S6 Lite con la app nueva, arranque automático al reiniciar, modo quiosco con bloqueo, y adaptar `/asistencia` para tablet táctil.
+
+## Pantalla del lector y pruebas (2026-12-22)
+- Decisión del dueño: la tablet es solo para identificarse con el dedo (opción a); el dinero, almuerzo, gastos y la salida siguen siendo de Verónica desde el cuaderno. Falta decidir cómo marca la llegada el empleado sin dinero (hoy la página pide el dinero al llegar): ver arriba.
+- `src/utils/finger-flow.ts` (+ test): el ciclo del lector, puro. Estados `starting | no-reader | offline | no-prints | waiting | nomatch`; lee las plantillas una vez por minuto (antes, una lectura de Firestore por intento); textos en `fingerText`.
+- `src/components/attendance/FingerPad.tsx`: lo dibuja; la página `/asistencia/[branch]` lo usa en lugar del efecto anterior.
+- `scripts/mock-reader.ts`: lector simulado con el mismo contrato (`npx tsx scripts/mock-reader.ts`, panel en `http://127.0.0.1:8099` para «poner dedos» y desconectarlo). Vista de prueba solo en desarrollo: `/dev/lector` (gente inventada, sin llamadas al servidor).
+- Pruebas: `src/utils/finger-flow.test.ts` (11) y `src/utils/reader-contract.test.ts` (7, el cliente `src/lib/reader.ts` contra el simulado); en Android `ServerTest` (13). Las pruebas de Android encontraron un fallo real: `/identify` con el lector apagado respondía 400 por no leer el cuerpo.

@@ -46,3 +46,13 @@ agent/deploy.zip
 
 # HyperFrames video projects (large media, not source)
 videos/
+# ZKTeco SDK (proprietary, downloaded by the owner)
+estacion-android/zkfinger-sdk/
+
+# estacion-android build output
+estacion-android/.gradle/
+estacion-android/.idea/
+estacion-android/build/
+estacion-android/app/build/
+estacion-android/local.properties
+estacion-android/.kotlin/

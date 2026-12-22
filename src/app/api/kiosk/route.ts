@@ -3,10 +3,10 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, attendanceRef, onLunch, readAttendance } from "@/lib/attendance";
 import { templatesOf } from "@/lib/fingerprints";
-import { postBranch } from "@/lib/payroll-kiosk";
+import { kioskBranch, postBranch } from "@/lib/payroll-kiosk";
 import { SHIFTS } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
-import { caracasTime, EMPLOYEE_SELF_SERVICE, minutesLate, type PayShift } from "@/utils/payroll";
+import { caracasTime, minutesLate, type PayShift } from "@/utils/payroll";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,8 @@ export async function POST(request: Request) {
   if (!adminDb) return reply({ message: "No disponible" }, 503);
   const branch = await postBranch(request);
   if (!branch) return reply({ message: "Este computador no está autorizado como puesto de asistencia." }, 401);
-  if (!EMPLOYEE_SELF_SERVICE) return reply({ message: "Por ahora la administradora toma la asistencia: avísale a ella." }, 403);
+  // The post only works with its own key (a device authorized as the store's post): Verónica's payroll flow and the cashiers' computers stay as they are.
+  if (!(await kioskBranch(request.headers.get("x-kiosk-key")))) return reply({ message: "Por ahora la administradora toma la asistencia: avísale a ella." }, 403);
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply({ message: "Revisa los datos." }, 400);
   const input = parsed.data;
