@@ -3,7 +3,7 @@
 Estado (2026-12-13): **plan guardado, aún sin construir.** Mientras tanto se trabaja en modo provisional (ver abajo).
 
 ## Por qué
-El puesto actual (`/asistencia/[tienda]`) corre en el computador de la cajera, que no es de fiar para esto: mezcla sesiones y turnos de caja con la asistencia. Se quiere un aparato dedicado, con pantalla táctil, que sirva para toda la nómina (llegada, dinero, gastos, almuerzo, salida), no solo para marcar huella.
+El puesto actual (`/[tienda]/asistencia`) corre en el computador de la cajera, que no es de fiar para esto: mezcla sesiones y turnos de caja con la asistencia. Se quiere un aparato dedicado, con pantalla táctil, que sirva para toda la nómina (llegada, dinero, gastos, almuerzo, salida), no solo para marcar huella.
 
 ## Idea
 - **Tablet Android fija** en la tienda, en modo quiosco, siempre cargando.
@@ -51,11 +51,11 @@ Sin autonomía de los empleados: **Verónica toma la asistencia y hace el contro
 - Escrita en Kotlin (WebView + servidor local NanoHTTPD en `127.0.0.1:8099` + SDK ZKFinger). Detalle de compilación en `estacion-android/README.md`. Tienda y dirección son opciones de compilación (`-Pbranch=`, `-PappOrigin=`).
 - **Probado en el S24 Ultra (sin la página):** `/health` → `true`, `/enroll` devuelve una plantilla, `/identify` reconoce el mismo dedo (`{id}`) y rechaza otro (`nomatch`). La comparación usa `ZKFingerService.verify` (umbral 70) contra las plantillas que manda la página: nada se guarda en el aparato.
 - Trampas encontradas: tras varios intentos fallidos el lector quedó en mal estado y solo abrió al reenchufarlo (la app ahora lo reinicia una vez con `openAndReboot`, como el demo); un reinstalar puede chocar con el puerto 8099 (hay reintento); las `.so` se empaquetan extraídas (`useLegacyPackaging`). El lector solo captura un dedo NUEVO: si ya está apoyado al pedir la lectura, da `timeout`.
-- Pendiente: probar con la página real (requiere `EMPLOYEE_SELF_SERVICE = true` y una clave de puesto autorizada, hoy bloqueado a propósito), probar en la Galaxy Tab S6 Lite con la app nueva, arranque automático al reiniciar, modo quiosco con bloqueo, y adaptar `/asistencia` para tablet táctil.
+- Pendiente: probar con la página real (requiere `EMPLOYEE_SELF_SERVICE = true` y una clave de puesto autorizada, hoy bloqueado a propósito), probar en la Galaxy Tab S6 Lite con la app nueva, arranque automático al reiniciar, modo quiosco con bloqueo, y adaptar `/[tienda]/asistencia` para tablet táctil.
 
 ## Pantalla del lector y pruebas (2026-12-22)
 - Decisión del dueño: la tablet es solo para identificarse con el dedo (opción a); el dinero, almuerzo, gastos y la salida siguen siendo de Verónica desde el cuaderno. Falta decidir cómo marca la llegada el empleado sin dinero (hoy la página pide el dinero al llegar): ver arriba.
 - `src/utils/finger-flow.ts` (+ test): el ciclo del lector, puro. Estados `starting | no-reader | offline | no-prints | waiting | nomatch`; lee las plantillas una vez por minuto (antes, una lectura de Firestore por intento); textos en `fingerText`.
-- `src/components/attendance/FingerPad.tsx`: lo dibuja; la página `/asistencia/[branch]` lo usa en lugar del efecto anterior.
-- `scripts/mock-reader.ts`: lector simulado con el mismo contrato (`npx tsx scripts/mock-reader.ts`, panel en `http://127.0.0.1:8099` para «poner dedos» y desconectarlo). Vista de prueba solo en desarrollo: `/dev/lector` (gente inventada, sin llamadas al servidor).
+- `src/components/attendance/FingerPad.tsx`: lo dibuja; la página `/[branch]/asistencia` lo usa en lugar del efecto anterior.
+- `scripts/mock-reader.ts`: lector simulado con el mismo contrato (`npx tsx scripts/mock-reader.ts`, panel en `http://127.0.0.1:8099` para «poner dedos» y desconectarlo).
 - Pruebas: `src/utils/finger-flow.test.ts` (11) y `src/utils/reader-contract.test.ts` (7, el cliente `src/lib/reader.ts` contra el simulado); en Android `ServerTest` (13). Las pruebas de Android encontraron un fallo real: `/identify` con el lector apagado respondía 400 por no leer el cuerpo.

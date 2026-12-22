@@ -47,4 +47,7 @@ export async function templatesOf(branch: BusinessBranch) {
   return snap.docs.map((d) => ({ employee_id: d.id, templates: JSON.parse(unseal(d.data().sealed)) as string[] }));
 }
 
+/** Does this person already have a fingerprint registered? */
+export const hasTemplates = async (employeeId: string) => (await adminDb!.collection(COLLECTION).doc(employeeId).get()).exists;
+
 export const deleteTemplates = (employeeId: string) => adminDb!.collection(COLLECTION).doc(employeeId).delete();

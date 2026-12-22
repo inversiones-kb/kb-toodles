@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, attendanceRef, onLunch, readAttendance } from "@/lib/attendance";
-import { templatesOf } from "@/lib/fingerprints";
+import { hasTemplates, saveTemplates, templatesOf } from "@/lib/fingerprints";
 import { kioskBranch, postBranch } from "@/lib/payroll-kiosk";
 import { SHIFTS } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
@@ -18,8 +18,8 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("lookup"), doc_number: doc }),
   // Fingerprint: the store's templates for the reader, and the person the reader says it is.
   z.object({ action: z.literal("templates") }),
-  // Who is on shift in this store today, so nobody wonders whether they already marked their arrival. Names and times only, never money.
-  z.object({ action: z.literal("present") }),
+  // Their first fingerprint, taken at the post (three captures of one finger, already confirmed by the screen). Only for someone with none.
+  z.object({ action: z.literal("enroll"), doc_number: doc, templates: z.array(z.string().min(100).max(10_000)).min(1).max(5) }),
   z.object({ action: z.literal("identify"), employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/) }),
   z.object({ action: z.literal("register"), doc_number: doc, name: z.string().trim().min(1).max(60), last_name: z.string().trim().min(1).max(60), shift: z.enum(SHIFTS) }),
   z.object({ action: z.literal("arrive"), doc_number: doc, cash_in: money, method: z.enum(["huella", "cedula"]).optional() }),
@@ -43,21 +43,6 @@ export async function POST(request: Request) {
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply({ message: "Revisa los datos." }, 400);
   const input = parsed.data;
-
-  if (input.action === "present") {
-    const date = caracasDay(new Date());
-    const [marks, people] = await Promise.all([
-      adminDb.collection("attendance").where("branch", "==", branch).where("date", "==", date).get(),
-      adminDb.collection("employees").where("branch", "==", branch).where("is_deleted", "==", false).get(),
-    ]);
-    const names = new Map(people.docs.map((d) => [d.id, `${String(d.data().name ?? "").split(" ")[0]} ${String(d.data().last_name ?? "").charAt(0)}.`.trim()]));
-    const list = marks.docs
-      .map((d) => d.data() as Attendance)
-      .filter((a) => a.in_at)
-      .sort((a, b) => (a.in_at ?? "").localeCompare(b.in_at ?? ""))
-      .map((a) => ({ name: names.get(a.employee_id) ?? "", arrival: a.arrival ?? "", leave: a.leave ?? null }));
-    return reply({ present: list });
-  }
 
   if (input.action === "templates") {
     try {
@@ -110,11 +95,18 @@ export async function POST(request: Request) {
   const e = current.data() ?? {};
   if (e.status === "SUSPENDED") return reply({ message: "No puedes registrarte hoy: habla con la administradora." }, 403);
   const shift = (e.shift ?? "FULL") as PayShift;
-  const person = { name: String(e.name ?? "").split(" ")[0], pending: e.status === "PENDING", shift, doc_number: Number(e.doc_number) || 0 };
+  const finger = input.action === "lookup" || input.action === "identify" || input.action === "enroll" ? await hasTemplates(current.id) : true;
+  const person = { name: String(e.name ?? "").split(" ")[0], label: `${e.name ?? ""} ${e.last_name ?? ""}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c: string) => c.toUpperCase()), finger, pending: e.status === "PENDING", shift, doc_number: Number(e.doc_number) || 0 };
   const day = await readAttendance(current.id, date);
   const ref = attendanceRef(current.id, date);
 
   if (input.action === "lookup" || input.action === "identify") return reply({ employee: person, day: summary(day) });
+
+  if (input.action === "enroll") {
+    if (finger) return reply({ employee: person, employee_id: current.id, day: summary(day), message: "Ya tienes huella registrada." }, 409);
+    await saveTemplates(current.id, branch, input.templates, "puesto");
+    return reply({ employee: { ...person, finger: true }, employee_id: current.id, day: summary(day), message: "Huella registrada." });
+  }
 
   if (input.action === "arrive") {
     if (day?.in_at) return reply({ employee: person, day: summary(day), message: "Ya registraste tu llegada hoy." }, 409);

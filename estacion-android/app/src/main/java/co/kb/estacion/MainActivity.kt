@@ -23,7 +23,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var reader: Reader
     private var server: Server? = null
-    private val pageUrl = "${BuildConfig.APP_ORIGIN}/asistencia/${BuildConfig.BRANCH}"
+    private val pageUrl = "${BuildConfig.APP_ORIGIN}/${BuildConfig.BRANCH}/asistencia"
 
     private val usbEvents = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {

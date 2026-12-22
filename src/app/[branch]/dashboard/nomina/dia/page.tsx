@@ -387,7 +387,7 @@ function QuincenaStrip({ date, onPick, compact }: { date: string; onPick: (d: st
 }
 
 type Cell = { s: Attendance["status"]; in: boolean; on: boolean; late: boolean; j: boolean; rv: boolean; lunch: boolean; ar?: string; ci?: number; ex?: number; en?: number; lo?: string; lk?: string; lv?: string };
-type Sheet = { employees: { id: string; name: string; shift: Shift; pending: boolean }[]; days: Record<string, Record<string, Cell>> };
+type Sheet = { employees: { id: string; name: string; shift: Shift; pending: boolean; new_finger?: boolean }[]; days: Record<string, Record<string, Cell>> };
 
 /** The attendance notebook on screen: one sheet per shift, people in rows, the days of the quincena in columns; the post fills the ticks. */
 /** The icon of a day in the notebook (and its two small dots: late, money to review). */
@@ -590,6 +590,7 @@ function Notebook({ sheet, shifts, date, branch, onOpen, onNote, onAct, onSaved 
                         <span className="block cursor-default truncate font-medium capitalize">
                           {e.name}
                           {e.pending && <span className="ml-2 text-xs font-normal text-warning">por aprobar</span>}
+                          {e.new_finger && <span className="ml-2 text-xs font-normal text-primary">huella nueva hoy</span>}
                         </span>
                       </Tooltip>
                       <div className="mt-1 flex items-center gap-2">

@@ -4,6 +4,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { type Attendance, onLunch } from "@/lib/attendance";
 import { mayUseBranch, payrollStaffOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { caracasDay } from "@/utils/checkout.utils";
 import { lateAlert, cashOff, caracasTime } from "@/utils/payroll";
 
 // What the day sheet shows for today at a glance: arrival, the money they came with, their own expenses, lunch and the exit hour.
@@ -36,10 +37,13 @@ export async function GET(request: Request) {
   if (!branch.success || !from.success || !to.success) return fail("Datos inválidos", 400);
   if (!mayUseBranch(staff, branch.data)) return fail("No autorizado", 403);
 
-  const [people, marks] = await Promise.all([
+  const [people, marks, fresh] = await Promise.all([
     adminDb.collection("employees").where("branch", "==", branch.data).where("is_deleted", "==", false).get(),
     adminDb.collection("attendance").where("date", ">=", from.data).where("date", "<=", to.data).get(),
+    // Fingerprints people registered themselves at the post today: she should know, in case someone took a colleague's ID number.
+    adminDb.collection("fingerprints").where("enrolled_at", ">=", new Date(`${caracasDay(new Date())}T00:00:00-04:00`).toISOString()).get(),
   ]);
+  const newFinger = new Set(fresh.docs.filter((d) => d.data().enrolled_by === "puesto").map((d) => d.id));
   const days: Record<string, Record<string, { s: Attendance["status"]; in: boolean; on: boolean; late: boolean; j: boolean; rv: boolean; lunch: boolean; ar?: string; ci?: number; ex?: number; en?: number; lo?: string; lk?: string; lv?: string }>> = {};
   for (const d of marks.docs) {
     const a = d.data() as Attendance;
@@ -48,7 +52,7 @@ export async function GET(request: Request) {
   }
   const employees = people.docs
     .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status) && d.data().in_payroll !== false)
-    .map((d) => ({ id: d.id, name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(), shift: d.data().shift ?? "FULL", pending: d.data().status === "PENDING" }))
+    .map((d) => ({ id: d.id, name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(), shift: d.data().shift ?? "FULL", pending: d.data().status === "PENDING", new_finger: newFinger.has(d.id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return NextResponse.json({ success: true, employees, days });
 }

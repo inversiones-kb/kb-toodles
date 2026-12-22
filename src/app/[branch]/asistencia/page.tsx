@@ -4,11 +4,14 @@ import { auth } from "@/firebaseConfig";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { authFetch } from "@/lib/auth-fetch";
+import { FingerEnroll } from "@/components/attendance/FingerEnroll";
 import { FingerPad } from "@/components/attendance/FingerPad";
+import { enrollEnd, type EnrollResult } from "@/utils/finger-enroll";
+import type { FingerState } from "@/utils/finger-flow";
 import { SHIFT_MAP, SHIFT_OPTIONS, type Shift } from "@/types/employee.types";
 import { Button, Chip, Input } from "@heroui/react";
 import { useParams, useRouter } from "next/navigation";
-import { IconAlertTriangle, IconCash, IconCheck, IconLogin2, IconLogout, IconReceipt2, IconUsers } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCash, IconCheck, IconLogin2, IconLogout, IconReceipt2 } from "@tabler/icons-react";
 import { MoneyInput } from "@/components/forms/MoneyInput";
 import { hoursMinutes, SHIFT_HOURS, to12h } from "@/utils/payroll";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,16 +21,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // The admin authorizes the computer once, from Nómina; without that key nothing here works.
 
 type Day = { arrival: string; late_min: number; cash_in: number; expenses: { amount: number; concept: string }[]; leave: string | null; cash_out: number | null; request: { kind: "END" | "LUNCH_OUT" | "LUNCH_BACK"; at: string } | null; lunch: boolean; breaks: number };
-type Person = { name: string; pending: boolean; shift: Shift; doc_number?: number };
+type Person = { name: string; label?: string; finger?: boolean; pending: boolean; shift: Shift; doc_number?: number };
 type Answer = {
   success: boolean;
   message?: string;
   unknown?: boolean;
   employee?: Person;
+  employee_id?: string;
   day?: Day | null;
   templates?: { id: string; templates: string[] }[];
-  present?: { name: string; arrival: string; leave: string | null }[];
 };
+
+// Time in the store (Caracas): the post shows it so nobody doubts the hour.
+const useNow = (ms: number) => {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+};
+const CARACAS = "America/Caracas";
 
 const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 
@@ -36,17 +50,23 @@ export default function AttendancePost() {
   // The store is known by the computer's key or, on a register's computer, by the cashier who is signed in.
   const [access, setAccess] = useState<{ key: string | null; session: boolean } | null>(null);
   const [doc, setDoc] = useState("");
-  const [step, setStep] = useState<"id" | "register" | "menu" | "arrive" | "leave" | "done">("id");
+  const [step, setStep] = useState<"id" | "enroll" | "register" | "menu" | "arrive" | "leave" | "done">("id");
   const [person, setPerson] = useState<Person | null>(null);
   const [day, setDay] = useState<Day | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // The app's admin has no store of their own: they choose which one they are registering people for.
   const isAdmin = useAuthStore((s) => s.user?.role === "ADMIN");
-  // The store comes from the address, like the login screen: /asistencia/la-fria. The address alone opens nothing: the server checks it
+  // The store comes from the address, like the login screen: /la-fria/asistencia. The address alone opens nothing: the server checks it
   // against the computer's key or the signed-in user.
   const param = useParams().branch as string;
   const branch = param as BusinessBranch;
+  const now = useNow(20_000);
+  // The ID number is the fallback: hidden while the finger works, open when the finger cannot be used.
+  const [showDoc, setShowDoc] = useState(false);
+  const [padState, setPadState] = useState<FingerState>("starting");
+  // No finger to use: no reader, no connection, or nobody enrolled yet (then the ID number is the way in, and enrolling is exactly what comes next).
+  const fingerOff = padState === "no-reader" || padState === "offline" || padState === "no-prints";
+  const readerWorks = padState === "waiting" || padState === "nomatch" || padState === "no-prints";
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
   const [concept, setConcept] = useState("");
@@ -55,7 +75,6 @@ export default function AttendancePost() {
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The finger is the way in (FingerPad) and the ID number the fallback.
   const [method, setMethod] = useState<"huella" | "cedula">("cedula");
-  const [present, setPresent] = useState<{ name: string; arrival: string; leave: string | null }[] | null>(null);
 
   useEffect(() => {
     auth.authStateReady().then(() => setAccess({ key: localStorage.getItem("kiosk_key"), session: !!auth.currentUser }));
@@ -73,6 +92,7 @@ export default function AttendancePost() {
     setReg({ name: "", last_name: "" });
     setShift("");
     setMethod("cedula");
+    setShowDoc(false);
   }, []);
   // After a result or a minute without touching anything, back to the start so the next person never sees someone else's data.
   useEffect(() => {
@@ -81,7 +101,7 @@ export default function AttendancePost() {
     const toRegister = () => router.replace("/");
     if (step === "id") {
       if (access?.session && !isAdmin) idle.current = setTimeout(toRegister, 45_000);
-    } else idle.current = setTimeout(step === "done" && access?.session && !isAdmin ? toRegister : reset, step === "done" ? 8_000 : 60_000);
+    } else idle.current = setTimeout(step === "done" && access?.session && !isAdmin ? toRegister : reset, step === "done" ? 8_000 : step === "enroll" ? 180_000 : 60_000);
     return () => {
       if (idle.current) clearTimeout(idle.current);
     };
@@ -111,7 +131,33 @@ export default function AttendancePost() {
       return setStep("register");
     }
     took(a);
-    if (a.success) setStep("menu");
+    // Nobody here has a fingerprint yet: it is taken right now, unless the finger cannot be used (then the ID number does as before).
+    if (a.success) setStep(a.employee?.finger === false && readerWorks ? "enroll" : "menu");
+  };
+
+  const saveFinger = async (templates: string[]) => {
+    // One retry when no answer came back (a lost answer must not send the person to the ID number for nothing); if the first try did save,
+    // the server says they already have one, which is the same good news.
+    let a = await post({ action: "enroll", doc_number: doc, templates });
+    if (!a.employee) a = await post({ action: "enroll", doc_number: doc, templates });
+    const saved = a.success || a.employee?.finger === true;
+    if (saved && a.employee) {
+      setPerson(a.employee);
+      if (a.employee_id) cached.current = [...(cached.current ?? []), { id: a.employee_id, templates }];
+    }
+    return saved;
+  };
+  const onEnrolled = (r: EnrollResult) => {
+    if (r === "saved") {
+      setMethod("huella");
+      return setStep("menu");
+    }
+    if (r === "cancelled" || r === "duplicate") {
+      reset();
+      if (r === "duplicate") setMessage(enrollEnd.duplicate);
+      return;
+    }
+    setStep("menu"); // the finger did not work out: the ID number carries on as before
   };
 
   // The expense is written on the menu itself: on success the list above updates and the fields clear.
@@ -131,23 +177,16 @@ export default function AttendancePost() {
     if (a.success) setStep("done");
   };
 
-  // The list of who is on shift, on the first screen: it refreshes while the screen waits.
-  useEffect(() => {
-    if (!access || step !== "id") return;
-    let stop = false;
-    const load = () => post({ action: "present" }).then((a) => !stop && a.present && setPresent(a.present));
-    load();
-    const timer = setInterval(load, 30_000);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [access, step, branch]);
 
+  // The store's templates: downloaded once when the post opens (the loop retries while it fails) and updated here when someone enrolls.
+  // One device per store, so nothing else changes them; reloading the page reads them again.
+  const cached = useRef<{ id: string; templates: string[] }[] | null>(null);
   const loadTemplates = async () => {
-    const a = await post({ action: "templates" });
-    return a.success ? (a.templates ?? []) : null;
+    if (!cached.current) {
+      const a = await post({ action: "templates" });
+      if (a.success) cached.current = a.templates ?? [];
+    }
+    return cached.current;
   };
   // The reader named someone: the server says if they are of this store and still working.
   const onFinger = async (id: string) => {
@@ -161,14 +200,10 @@ export default function AttendancePost() {
   };
 
   if (!access) return null;
-  if (!BUSINESS_BRANCHES.includes(branch)) {
-    router.replace("/asistencia");
-    return null;
-  }
   // A computer authorized for one store that opens the other one's address goes to its own.
   const keyBranch = access.key?.split(":")[0];
   if (access.key && !access.session && keyBranch !== branch && BUSINESS_BRANCHES.includes(keyBranch as BusinessBranch)) {
-    router.replace(`/asistencia/${keyBranch}`);
+    router.replace(`/${keyBranch}/asistencia`);
     return null;
   }
   if (!access.key && !access.session)
@@ -179,72 +214,58 @@ export default function AttendancePost() {
     );
 
   const n = Number(amount);
-  const big = "h-16 text-lg";
+  // A fixed tablet used with a raised index finger: big targets, big text.
+  const big = "h-24 text-2xl";
 
   return (
     <div className="dark min-h-dvh bg-background text-light">
-      <main className={step === "id" ? "min-h-dvh" : "mx-auto flex min-h-dvh flex-col justify-center gap-5 p-6 " + (step === "menu" && day ? "max-w-4xl" : "max-w-lg")}>
+      <main className={step === "id" ? "h-dvh" : step === "enroll" ? "flex h-dvh items-center justify-center overflow-hidden p-6" : "mx-auto flex min-h-dvh flex-col justify-center gap-5 p-6 " + (step === "menu" && day ? "max-w-4xl" : "max-w-xl")}>
         {step === "id" && (
-          <div className="flex min-h-dvh flex-col md:flex-row">
-            <section className="flex flex-1 items-center justify-center p-6">
-              <div className="flex w-full max-w-md flex-col gap-5">
-                {!access.session && (
-                  <Button className="self-start" variant="light" onPress={() => router.push(`/${branch}`)}>
-                    ← Iniciar sesión
-                  </Button>
-                )}
-                {access.session && (
-                  <Button className="self-start" variant="light" onPress={() => router.replace("/")}>
-                    {isAdmin ? "← Volver" : "← Volver a la caja"}
-                  </Button>
-                )}
-                {isAdmin && (
-                  <div className="grid grid-cols-2 gap-1 rounded-2xl bg-layer-2 p-1">
-                    {BUSINESS_BRANCHES.map((b) => (
-                      <Button
-                        key={b}
-                        className="h-12"
-                        radius="lg"
-                        color={branch === b ? "primary" : "default"}
-                        variant={branch === b ? "solid" : "light"}
-                        onPress={() => router.replace(`/asistencia/${b}`)}
-                      >
-                        {BUSINESS_BRANCH_MAP[b].title}
-                      </Button>
-                    ))}
+          <div className="relative flex h-dvh flex-col overflow-hidden px-8 py-6">
+            {/* A soft vignette: the corners go darker so the eye stays in the middle. */}
+            <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_35%,rgba(0,0,0,0.45)_100%)]" />
+            {/* The store's own device has no way out: the way back exists only for someone who came in with a session. */}
+            {access.session && !access.key && (
+              <Button className="self-start" variant="light" onPress={() => router.replace("/")}>
+                {isAdmin ? "← Volver" : "← Volver a la caja"}
+              </Button>
+            )}
+            {/* Least important: where we are and what time it is, small and gray at the edge. */}
+            <header className="flex items-center justify-between text-soft-light">
+              <span className="rounded-full bg-layer-2 px-6 py-3 text-2xl font-medium">{BUSINESS_BRANCH_MAP[branch]?.title}</span>
+              <div className="text-right">
+                <p className="text-2xl font-medium tabular-nums">{now.toLocaleTimeString("es-VE", { timeZone: CARACAS, hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s/g, " ")}</p>
+                <p className="text-sm first-letter:uppercase">{now.toLocaleDateString("es-VE", { timeZone: CARACAS, weekday: "long", day: "numeric", month: "long" })}</p>
+              </div>
+            </header>
+            {/* The one thing to do: the finger. Everything else is smaller and quieter. */}
+            <section className="flex flex-1 flex-col items-center justify-center gap-6">
+              <FingerPad active={step === "id"} loadTemplates={loadTemplates} onFound={onFinger} onState={setPadState} />
+              {/* One slot of fixed height for the link and for the ID number form: opening it never moves the pad. */}
+              <div className="flex min-h-72 w-full flex-col items-center">
+                {showDoc || fingerOff || !!doc || !!message ? (
+                  <div className="flex w-full max-w-md flex-col gap-4">
+                    <MoneyInput autoFocus label="Tu cédula" size="lg" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} onKeyDown={(e) => e.key === "Enter" && doc && !busy && identify()} />
+                    {message && <p className="text-error">{message}</p>}
+                    <Button className={big} color="primary" isLoading={busy} isDisabled={!doc} onPress={identify}>
+                      Continuar
+                    </Button>
                   </div>
+                ) : (
+                  <button type="button" className="px-8 py-5 text-xl text-soft-light underline decoration-soft-light/40 underline-offset-8" onClick={() => setShowDoc(true)}>
+                    ¿No funciona? Escribe tu cédula
+                  </button>
                 )}
-                <h1 className="text-2xl font-medium">Marcar asistencia</h1>
-                <FingerPad active={step === "id"} loadTemplates={loadTemplates} onFound={onFinger} />
-                <MoneyInput autoFocus label="Tu cédula" size="lg" value={doc} onValueChange={(v) => setDoc(v.slice(0, 9))} onKeyDown={(e) => e.key === "Enter" && doc && !busy && identify()} />
-                {message && <p className="text-error">{message}</p>}
-                <Button className={big} color="primary" isLoading={busy} isDisabled={!doc} onPress={identify}>
-                  Continuar
-                </Button>
               </div>
             </section>
-            {/* The people of today: its own height and scroll from the first paint (no jump while it loads), and two columns when it fills up. */}
-            <aside className="flex h-72 flex-col gap-3 border-t border-soft-light/10 bg-layer-2 p-5 md:h-dvh md:w-96 md:shrink-0 md:border-l md:border-t-0">
-              <p className="flex items-center gap-2 font-medium">
-                <IconUsers size={20} /> Hoy en la tienda{present && present.length > 0 && <span className="text-soft-light"> · {present.filter((x) => !x.leave).length} en turno</span>}
-              </p>
-              <div className="grid flex-1 content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]">
-                {present === null && Array.from({ length: 4 }, (_, i) => <div key={i} className="h-14 animate-pulse rounded-xl bg-layer-3" />)}
-                {present?.length === 0 && <p className="col-span-full text-sm text-soft-light">Aún no ha llegado nadie hoy.</p>}
-                {present?.map((x, i) => (
-                  <div key={i} className={"flex flex-col rounded-xl bg-layer-3 px-3 py-2 " + (x.leave ? "text-soft-light" : "")}>
-                    <span className="truncate font-medium">{x.name}</span>
-                    <span className="text-xs text-soft-light">{x.leave ? `${to12h(x.arrival)} – ${to12h(x.leave)}` : `llegó ${to12h(x.arrival)}`}</span>
-                  </div>
-                ))}
-              </div>
-            </aside>
           </div>
         )}
 
+        {step === "enroll" && person && <FingerEnroll label={person.label ?? person.name} loadTemplates={loadTemplates} save={saveFinger} onDone={onEnrolled} />}
+
         {step === "register" && (
           <>
-            <h1 className="text-2xl font-medium">Primera vez</h1>
+            <h1 className="text-4xl font-semibold">Primera vez</h1>
             <p className="text-soft-light">No te encontramos. Solo necesitamos estos datos; la administradora completará el resto.</p>
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-layer-2 p-4">
               <div>
@@ -266,7 +287,7 @@ export default function AttendancePost() {
                 {SHIFT_OPTIONS.map((o) => (
                   <Button
                     key={o.key}
-                    className="h-auto min-h-16 py-2"
+                    className="h-auto min-h-20 py-3"
                     radius="lg"
                     color={shift === o.key ? "primary" : "default"}
                     variant={shift === o.key ? "solid" : "light"}
@@ -305,10 +326,10 @@ export default function AttendancePost() {
         {step === "menu" && person && (
           <>
             <div className="flex items-center gap-4">
-              <div className="flex size-14 shrink-0 items-center justify-center rounded-full bg-layer-3 text-xl font-medium">{person.name.charAt(0)}</div>
+              <div className="flex size-20 shrink-0 items-center justify-center rounded-full bg-layer-3 text-3xl font-medium">{person.name.charAt(0)}</div>
               <div>
-                <h1 className="text-2xl font-medium">Hola, {person.name}</h1>
-                <p className="text-sm text-soft-light">
+                <h1 className="text-4xl font-semibold">Hola, {person.name}</h1>
+                <p className="text-lg text-soft-light">
                   Turno {SHIFT_MAP[person.shift].title.toLowerCase()} · {SHIFT_HOURS[person.shift]}
                 </p>
                 {person.pending && <p className="text-sm text-warning">Tu registro está por aprobar</p>}
@@ -348,7 +369,7 @@ export default function AttendancePost() {
                   )}
                 </div>
               ) : (
-                <p className="rounded-2xl bg-layer-2 p-4">Aún no has marcado tu llegada hoy.</p>
+                <p className="rounded-2xl bg-layer-2 p-6 text-xl">Aún no has marcado tu llegada hoy.</p>
               )}
               {day && (
                 <div className="flex flex-col gap-3 rounded-2xl bg-layer-2 p-4">
@@ -368,7 +389,7 @@ export default function AttendancePost() {
                         <MoneyInput label="Monto" value={amount} onValueChange={setAmount} />
                         <Input label="¿En qué fue?" value={concept} onValueChange={setConcept} maxLength={80} />
                       </div>
-                      <Button variant="flat" isLoading={busy} isDisabled={!n} onPress={addExpense}>
+                      <Button className="h-20 text-xl" variant="flat" isLoading={busy} isDisabled={!n} onPress={addExpense}>
                         Anotar gasto
                       </Button>
                     </div>
@@ -385,16 +406,16 @@ export default function AttendancePost() {
             )}
 
             {!day && (
-              <Button className={big} color="primary" startContent={<IconLogin2 />} onPress={() => setStep("arrive")}>
+              <Button className={big} color="primary" startContent={<IconLogin2 size={36} />} onPress={() => setStep("arrive")}>
                 Llegué
               </Button>
             )}
             {day && !day.leave && (
-              <p className="text-center text-sm text-soft-light">
+              <p className="text-center text-lg text-soft-light">
                 {day.lunch ? "Estás en tu almuerzo: avisa a la administradora cuando vuelvas." : "Para almorzar o al terminar tu turno, avisa a la administradora: ella cuenta tu dinero y registra tu salida."}
               </p>
             )}
-            <Button variant="light" onPress={reset}>
+            <Button className="h-20 text-xl" variant="light" onPress={reset}>
               Salir
             </Button>
           </>
@@ -402,7 +423,7 @@ export default function AttendancePost() {
 
         {(step === "arrive" || step === "leave") && (
           <>
-            <h1 className="text-2xl font-medium">{step === "arrive" ? "¿Con cuánto dinero llegas?" : "¿Con cuánto dinero te vas?"}</h1>
+            <h1 className="text-4xl font-semibold">{step === "arrive" ? "¿Con cuánto dinero llegas?" : "¿Con cuánto dinero te vas?"}</h1>
             <MoneyInput autoFocus label="Monto en pesos" size="lg" value={amount} onValueChange={setAmount} />
             {message && <p className="text-error">{message}</p>}
             <div className="flex gap-3">
@@ -424,7 +445,7 @@ export default function AttendancePost() {
 
         {step === "done" && (
           <>
-            <h1 className="text-2xl font-medium">{message}</h1>
+            <h1 className="text-4xl font-semibold">{message}</h1>
             <Button className={big} color="primary" onPress={reset}>
               Listo
             </Button>

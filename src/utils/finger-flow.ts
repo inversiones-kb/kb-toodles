@@ -6,11 +6,11 @@ export type Candidate = { id: string; templates: string[] };
 /** starting: first check. no-reader: nothing answers on the tablet. offline: the server's templates cannot be read. no-prints: this store has none yet. */
 export type FingerState = "starting" | "no-reader" | "offline" | "no-prints" | "waiting" | "nomatch";
 
-export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 2500, afterRejected: 2500, afterError: 2000, idle: 300, templatesTtl: 60_000 };
+export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 2500, afterRejected: 2500, afterError: 2000, idle: 300 };
 
 export type FingerDeps = {
   ready: () => Promise<boolean>;
-  /** The store's templates, or null if the server could not be reached. */
+  /** The store's templates (kept in memory by the post), or null if they could not be downloaded yet. */
   templates: () => Promise<Candidate[] | null>;
   identify: (candidates: Candidate[]) => Promise<Identified>;
   onState: (s: FingerState) => void;
@@ -18,12 +18,9 @@ export type FingerDeps = {
   onFound: (id: string) => Promise<boolean>;
   pause: (ms: number) => Promise<void>;
   cancelled: () => boolean;
-  now?: () => number;
 };
 
 export async function fingerLoop(d: FingerDeps) {
-  const now = d.now ?? Date.now;
-  let cache: { list: Candidate[]; at: number } | null = null;
   d.onState("starting");
   while (!d.cancelled()) {
     if (!(await d.ready())) {
@@ -32,25 +29,21 @@ export async function fingerLoop(d: FingerDeps) {
       await d.pause(WAIT.noReader);
       continue;
     }
-    // One read of the templates per minute is enough: nobody enrolls while someone else is at the pad.
-    if (!cache || now() - cache.at > WAIT.templatesTtl) {
-      const list = await d.templates();
-      if (d.cancelled()) return;
-      cache = list ? { list, at: now() } : null;
-    }
-    if (!cache) {
+    // The post keeps the store's templates in memory (downloaded once, updated when someone enrolls), so asking is free: no polling.
+    const list = await d.templates();
+    if (d.cancelled()) return;
+    if (!list) {
       d.onState("offline");
-      await d.pause(WAIT.offline);
+      await d.pause(WAIT.offline); // the download failed: try again
       continue;
     }
-    if (!cache.list.length) {
+    if (!list.length) {
       d.onState("no-prints");
-      cache = null; // look again soon: the administrator may be enrolling people right now
       await d.pause(WAIT.noPrints);
       continue;
     }
     d.onState("waiting");
-    const found = await d.identify(cache.list).catch(() => null);
+    const found = await d.identify(list).catch(() => null);
     if (d.cancelled()) return;
     if (!found) {
       d.onState("no-reader");
@@ -73,15 +66,15 @@ export async function fingerLoop(d: FingerDeps) {
 export function fingerText(s: FingerState): { title: string; hint: string; tone: "ok" | "warn" | "muted" } {
   switch (s) {
     case "waiting":
-      return { title: "Pon tu dedo en el lector", hint: "O escribe tu cédula.", tone: "ok" };
+      return { title: "Pon tu dedo en el lector", hint: "", tone: "ok" };
     case "nomatch":
-      return { title: "No te reconocimos", hint: "Intenta otra vez o escribe tu cédula.", tone: "warn" };
+      return { title: "No te reconocimos", hint: "Intenta otra vez.", tone: "warn" };
     case "no-reader":
-      return { title: "El lector no está conectado", hint: "Escribe tu cédula.", tone: "muted" };
+      return { title: "El lector no está conectado", hint: "", tone: "muted" };
     case "offline":
-      return { title: "Sin conexión con el servidor", hint: "Reintentando… puedes escribir tu cédula.", tone: "muted" };
+      return { title: "Sin conexión con el servidor", hint: "Reintentando…", tone: "muted" };
     case "no-prints":
-      return { title: "Aún no hay huellas registradas", hint: "Escribe tu cédula.", tone: "muted" };
+      return { title: "Aún no hay huellas registradas", hint: "", tone: "muted" };
     default:
       return { title: "Preparando el lector…", hint: "", tone: "muted" };
   }

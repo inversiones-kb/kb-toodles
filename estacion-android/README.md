@@ -1,6 +1,6 @@
 # Estación de asistencia (app Android)
 
-WebView a pantalla completa con `/asistencia/<tienda>` + servidor local `127.0.0.1:8099` (`/health`, `/enroll`, `/identify`, contrato de `src/lib/reader.ts`) que usa el SDK de ZKTeco para el lector ZK9500. Plan: `docs/plan-estacion-asistencia.md`.
+WebView a pantalla completa con `/<tienda>/asistencia` + servidor local `127.0.0.1:8099` (`/health`, `/enroll`, `/identify`, contrato de `src/lib/reader.ts`) que usa el SDK de ZKTeco para el lector ZK9500. Plan: `docs/plan-estacion-asistencia.md`.
 
 - SDK de ZKTeco (privado, fuera de git): carpeta `zkfinger-sdk/` con su `libs/` (jars y `.so`).
 - Compilar: `./gradlew :app:assembleDebug -Pbranch=la-fria` (o `colon`; `-PappOrigin=https://...` para otra dirección). Necesita JDK 22 (ver `gradle.properties`).

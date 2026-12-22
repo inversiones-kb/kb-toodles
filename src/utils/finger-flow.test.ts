@@ -12,7 +12,6 @@ function run(over: Partial<FingerDeps> & { script?: Identified[]; readyAnswers?:
   const found: string[] = [];
   const calls = { templates: 0, identify: 0 };
   let stop = false;
-  let t = 0;
   const script = [...(over.script ?? [])];
   const ready = [...(over.readyAnswers ?? [])];
   const lists = [...(over.lists ?? [])];
@@ -34,10 +33,8 @@ function run(over: Partial<FingerDeps> & { script?: Identified[]; readyAnswers?:
     onFound: async (id) => (found.push(id), true),
     pause: async (ms) => {
       waits.push(ms);
-      t += ms;
     },
     cancelled: () => stop,
-    now: () => t,
     ...over,
   };
   return fingerLoop(deps).then(() => ({ states, waits, found, calls }));
@@ -86,13 +83,9 @@ test("a store with no fingerprints enrolled says so and looks again later", asyn
   assert.equal(r.calls.templates, 2);
 });
 
-test("templates are read once a minute, not on every finger", async () => {
-  const many = Array.from({ length: 5 }, () => ({ id: null, reason: "nomatch" as const }));
-  const r = await run({ script: [...many, { id: "juan" }] });
-  assert.equal(r.calls.templates, 1);
-  // the five waits after a "nomatch" are 12.5 s in all: under the minute, so no new read
-  const long = await run({ script: [...Array.from({ length: 30 }, () => ({ id: null, reason: "nomatch" as const })), { id: "juan" }] });
-  assert.ok(long.calls.templates >= 2, "after a minute the templates are read again");
+test("the loop asks the post for the templates every round: the post answers from memory, so there is no polling to the server", async () => {
+  const r = await run({ script: [{ id: null, reason: "nomatch" }, { id: null, reason: "nomatch" }, { id: "juan" }] });
+  assert.equal(r.calls.templates, 3);
 });
 
 test("a person the server refuses goes back to waiting instead of ending the loop", async () => {
