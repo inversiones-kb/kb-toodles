@@ -91,10 +91,13 @@ export async function buildToday(branch: BusinessBranch) {
   const [dayDocs, eventDocs, peopleDocs] = await Promise.all([
     db.collection("attendance").where("date", ">=", since).get(),
     db.collection("payroll_events").where("date", ">=", since).get(),
-    db.collection("employees").where("is_deleted", "==", false).select("name", "last_name").get(),
+    db.collection("employees").where("is_deleted", "==", false).select("name", "last_name", "status").get(),
   ]);
   const names = new Map(peopleDocs.docs.map((d) => [d.id, `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim()]));
+  // Someone whose contract ended is no longer the admin's to act on: their records stay, but they raise no alert.
+  const gone = new Set(peopleDocs.docs.filter((d) => d.data().status === "TERMINATED").map((d) => d.id));
   const named = <T extends { employee_id: string }>(d: T) => ({ ...d, name: names.get(d.employee_id) ?? "Alguien" });
-  items.push(...payrollAlerts(dayDocs.docs.map((d) => named(d.data() as never)), eventDocs.docs.map((d) => named(d.data() as never)), caracasDay(new Date(now))));
+  const present = <T extends { employee_id: string }>(docs: { data: () => unknown }[]) => docs.map((d) => d.data() as T).filter((d) => !gone.has(d.employee_id)).map(named);
+  items.push(...payrollAlerts(present<never>(dayDocs.docs), present<never>(eventDocs.docs), caracasDay(new Date(now))));
   return { items, day: yesterday };
 }

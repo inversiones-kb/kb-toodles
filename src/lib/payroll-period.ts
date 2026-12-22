@@ -32,6 +32,8 @@ export type Line = {
   end?: string | null;
   /** Let go: already paid the day they left, so the admin sees the days but does not pay them again. */
   left?: boolean;
+  /** Hired inside this quincena (after its first day): the days before are outside their contract. */
+  joined?: boolean;
 };
 
 export const periodId = (branch: BusinessBranch, year: number, month: number, half: 1 | 2) => `${branch}_${year}-${String(month).padStart(2, "0")}-${half}`;
@@ -96,6 +98,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       start: hired,
       end: ended ?? null,
       left: !!ended,
+      joined: hired > from,
       events: mineEvents.map((x) => ({ id: x.id, date: x.date, time: x.time, type: x.type, amount: x.amount || 0, note: x.note, reviewed_at: x.reviewed_at })).sort((a, b) => a.date.localeCompare(b.date)),
     });
   }

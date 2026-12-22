@@ -11,7 +11,7 @@ import { caracasDay } from "@/utils/checkout.utils";
 import { isNoteKind, NOTE_KINDS, NOTE_ORDER, type NoteKind } from "@/utils/payroll-notes";
 import { dayLabel, FIRST_QUINCENA, hasData, quincenaDates, quincenaIndex } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -47,7 +47,17 @@ const monthLabel = (key: string) => {
 
 /** One day of one person in the sheet: what happened, or an empty (highlighted) box when nobody marked it. */
 function Cell({ l, date, today }: { l: Line; date: string; today: string }) {
-  if ((l.start && date < l.start) || (l.end && date > l.end)) return <span className="text-soft-light/40">–</span>;
+  // Before they were hired or after their contract ended: no mark can exist, so the box stays empty and muted (not "unmarked").
+  const before = !!l.start && date < l.start;
+  if (before || (l.left && l.end && date > l.end)) {
+    const why = before ? "Aún no trabajaba aquí" : "Ya no trabajaba aquí";
+    return <span className="mx-auto block h-5 w-5 rounded bg-light/10" title={why} aria-label={why} />;
+  }
+  if (l.left && date === l.end) return <span className="relative mx-auto flex h-5 items-center justify-center"><CellMark l={l} date={date} today={today} /><IconUserOff size={10} className="absolute -right-3 -top-1 text-soft-light" aria-label="Último día" /></span>;
+  return <CellMark l={l} date={date} today={today} />;
+}
+
+function CellMark({ l, date, today }: { l: Line; date: string; today: string }) {
   switch (l.marks?.[date]) {
     case "P":
       return <IconCheck size={16} className="mx-auto text-success" aria-label="Vino" />;
@@ -140,7 +150,7 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
       <ModalContent>
         <ModalHeader className="flex flex-col gap-2">
           <span className="pr-8 text-xl capitalize">
-            {l.name} {l.left && <LeftChip l={l} />}
+            {l.name} {l.joined && <JoinedChip l={l} />} {l.left && <LeftChip l={l} />}
           </span>
           <span className="flex items-center gap-2 text-sm font-normal text-soft-light">
             <Chip size="sm" variant="flat">
@@ -195,12 +205,12 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
             const { title } = NOTE_KINDS[k];
             return (
               <div key={k} className="flex flex-col gap-1">
-                <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-soft-light">
+                <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-soft-light">
                   <Chip size="sm" variant="flat" color={KIND_COLOR[k]}>
                     {list.length}
                   </Chip>
                   {title}
-                </p>
+                </div>
                 {list.map((e, i) => (
                   <div key={i} className={"flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm " + (e.reviewed_at ? "opacity-60" : "")}>
                     <div className="min-w-0 flex-1">
@@ -434,6 +444,7 @@ export default function QuincenaPage() {
         <span className="flex items-center gap-1"><IconFileCheck size={14} className="text-warning" /> Falta justificada</span>
         <span className="flex items-center gap-1"><IconMoon size={14} /> Descanso</span>
         <span className="flex items-center gap-1"><span className="h-3.5 w-3.5 rounded bg-warning/30" /> Sin marcar</span>
+        <span className="flex items-center gap-1"><span className="h-3.5 w-3.5 rounded bg-light/10" /> Fuera del contrato</span>
         <span>Toca una fila para ver el detalle y anotar bonos o descuentos.</span>
       </p>
 
@@ -457,18 +468,19 @@ export default function QuincenaPage() {
               </tr>
             </thead>
             {SHIFT_ORDER.map((sh) => {
-                const group = shown.filter((l) => l.shift === sh);
+                const group = shown.filter((l) => l.shift === sh).sort((a, b) => Number(!!a.left) - Number(!!b.left));
                 if (!group.length) return null;
                 return (
                   <FragmentGroup key={sh} shift={sh} layer={SHIFT_ORDER.indexOf(sh)} group={group} columns={columns} open={!collapsed.includes(sh)} onToggle={() => setCollapsed((c) => (c.includes(sh) ? c.filter((x) => x !== sh) : [...c, sh]))}>
                     {group.map((l, k) => {
                       const o = !collapsed.includes(sh);
                       return (
-                        <tr key={l.id} tabIndex={o ? 0 : -1} aria-hidden={!o} className={"group cursor-pointer outline-none " + (o ? "[&>td]:border-b [&>td]:border-light/5" : "pointer-events-none")} onClick={() => setPickedId(l.id)} onKeyDown={(e) => e.key === "Enter" && setPickedId(l.id)}>
+                        <tr key={l.id} tabIndex={o ? 0 : -1} aria-hidden={!o} className={"group cursor-pointer outline-none " + (l.left ? "opacity-50 " : "") + (o ? "[&>td]:border-b [&>td]:border-light/5" : "pointer-events-none")} onClick={() => setPickedId(l.id)} onKeyDown={(e) => e.key === "Enter" && setPickedId(l.id)}>
                           <td className={"sticky left-0 z-10 truncate border-l-8 border-l-layer-3 bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 pl-4 pr-3 font-medium capitalize " + (k === 0 ? "rounded-tl-3xl" : "")}>
                             <Slot open={o}>
                               <IconCornerDownRight size={16} className="mr-2 inline text-soft-light" />
                               {l.name}
+                              {l.joined && <JoinedChip l={l} />}
                               {l.left && <LeftChip l={l} />}
                               {notesOf(l).top && (
                                 <Chip size="sm" variant="flat" color={KIND_COLOR[notesOf(l).top!]} className="ml-2 align-middle" title={NOTE_KINDS[notesOf(l).top!].title}>
@@ -576,9 +588,15 @@ function Slot({ open, children }: { open: boolean; children: React.ReactNode }) 
 const TONE = SHIFT_TONE;
 
 /** A shift as an accordion: its own row (name, count and, when closed, its totals) and, opened, its people sunk in an indented block of another color with the subtotal closing it. */
+const JoinedChip = ({ l }: { l: Line }) => (
+  <Chip size="sm" variant="flat" color="primary" className="ml-2 align-middle" title="Entró durante esta quincena: los días anteriores no cuentan">
+    <span className="normal-case">Ingresó el {l.start?.slice(8)}/{l.start?.slice(5, 7)}</span>
+  </Chip>
+);
+
 const LeftChip = ({ l }: { l: Line }) => (
   <Chip size="sm" variant="flat" color="default" className="ml-2 align-middle" title="Ya se le pagó al salir: no se paga otra vez en la quincena">
-    Ya no está · salió el {l.end?.slice(8)}/{l.end?.slice(5, 7)}
+    <span className="normal-case">Ya no está · salió el {l.end?.slice(8)}/{l.end?.slice(5, 7)}</span>
   </Chip>
 );
 
