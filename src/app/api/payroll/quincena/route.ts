@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   await adminDb
     .collection("payroll_periods")
     .doc(periodId(branch, year, month, half))
-    .set({ branch, year, month, half, lines: JSON.stringify(lines), total: lines.reduce((s, l) => s + l.net, 0), closed_at: new Date().toISOString(), closed_by: uid });
+    .set({ branch, year, month, half, lines: JSON.stringify(lines), total: lines.reduce((s, l) => s + (l.left ? 0 : l.net), 0), closed_at: new Date().toISOString(), closed_by: uid });
   return NextResponse.json({ success: true });
 }
 

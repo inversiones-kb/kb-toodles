@@ -1,4 +1,5 @@
 import { db } from "@/firebaseConfig";
+import { authFetch } from "@/lib/auth-fetch";
 import {
   collection,
   addDoc,
@@ -69,31 +70,17 @@ export const updateEmployee = async (
 export const terminateEmployee = async (
   id: string,
   reason: string,
+  day: string, // YYYY-MM-DD, last day of the contract
 ): Promise<CustomApiResponse> => {
+  // Through the server: it also switches off the person's own cashier user (one path with the day sheet's button).
   try {
-    // 1. Obtenemos la referencia directa al documento en la colección
-    const shiftRef = doc(db, "employees", id);
-
-    // 2. Ejecutamos un updateDoc para cambiar su estado de visibilidad
-    await updateDoc(shiftRef, {
-      status: "TERMINATED", // Flag central para filtrar en las consultas del frontend
-
-      terminated_at: new Date(),
-      termination_reason: reason,
-    });
-
-    return {
-      success: true,
-      data: { id: id },
-      message: API_MESSAGES.employee.terminated,
-    };
-  } catch (error: any) {
-    console.error(`Error al eliminar para el ID ${id}:`, error);
-
-    return {
-      success: false,
-      message: API_MESSAGES.employee.error,
-    };
+    const res = await authFetch("/api/payroll/employee/terminate", { method: "POST", body: JSON.stringify({ employee_id: id, day, reason }) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) return { success: false, message: data?.message ?? API_MESSAGES.employee.error };
+    return { success: true, data: { id }, message: API_MESSAGES.employee.terminated };
+  } catch (error) {
+    console.error(`Error al terminar el contrato ${id}:`, error);
+    return { success: false, message: API_MESSAGES.employee.error };
   }
 };
 

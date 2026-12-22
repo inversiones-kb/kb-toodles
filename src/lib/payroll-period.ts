@@ -30,6 +30,8 @@ export type Line = {
   /** First and last day they count in this quincena (hired / let go), so days outside are not shown as unmarked. */
   start?: string;
   end?: string | null;
+  /** Let go: already paid the day they left, so the admin sees the days but does not pay them again. */
+  left?: boolean;
 };
 
 export const periodId = (branch: BusinessBranch, year: number, month: number, half: 1 | 2) => `${branch}_${year}-${String(month).padStart(2, "0")}-${half}`;
@@ -51,7 +53,8 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
 
   for (const doc of people.docs) {
     const e = doc.data();
-    // Someone let go inside (or after) this quincena is still paid the days they worked.
+    // Someone let go inside (or after) this quincena shows the days they worked up to their last day, but they were paid in full the day they left
+    // (owner decision 2026-12-22): `left` lines are marked and never counted in the total to pay.
     const ended = e.status === "TERMINATED" && e.terminated_at?.toDate ? caracasDay(e.terminated_at.toDate()) : undefined;
     if (e.in_payroll === false) continue;
     if (e.status !== "ACTIVE" && !(ended && ended >= from)) continue;
@@ -92,6 +95,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
       ),
       start: hired,
       end: ended ?? null,
+      left: !!ended,
       events: mineEvents.map((x) => ({ id: x.id, date: x.date, time: x.time, type: x.type, amount: x.amount || 0, note: x.note, reviewed_at: x.reviewed_at })).sort((a, b) => a.date.localeCompare(b.date)),
     });
   }

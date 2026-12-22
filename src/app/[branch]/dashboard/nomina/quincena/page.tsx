@@ -139,7 +139,9 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
     <Modal isOpen onClose={onClose} size="lg" scrollBehavior="inside">
       <ModalContent>
         <ModalHeader className="flex flex-col gap-2">
-          <span className="pr-8 text-xl capitalize">{l.name}</span>
+          <span className="pr-8 text-xl capitalize">
+            {l.name} {l.left && <LeftChip l={l} />}
+          </span>
           <span className="flex items-center gap-2 text-sm font-normal text-soft-light">
             <Chip size="sm" variant="flat">
               {SHIFT_MAP[l.shift as Shift]?.title}
@@ -375,7 +377,7 @@ export default function QuincenaPage() {
 
   const days = quincenaDates(Number(month.slice(0, 4)), Number(month.slice(5)), half);
   const lines = data?.closed?.lines ?? data?.lines ?? [];
-  const total = sum(lines, (l) => l.net);
+  const total = sum(lines, (l) => (l.left ? 0 : l.net));
   // "Por marcar" = days that already happened (today included) and nobody marked. Days still to come are not pending, they only keep the quincena from closing.
   const lateOf = (l: Line) => l.unmarked.filter((d) => d <= today);
   const pending = sum(lines, (l) => lateOf(l).length);
@@ -467,6 +469,7 @@ export default function QuincenaPage() {
                             <Slot open={o}>
                               <IconCornerDownRight size={16} className="mr-2 inline text-soft-light" />
                               {l.name}
+                              {l.left && <LeftChip l={l} />}
                               {notesOf(l).top && (
                                 <Chip size="sm" variant="flat" color={KIND_COLOR[notesOf(l).top!]} className="ml-2 align-middle" title={NOTE_KINDS[notesOf(l).top!].title}>
                                   {notesOf(l).n}
@@ -573,11 +576,18 @@ function Slot({ open, children }: { open: boolean; children: React.ReactNode }) 
 const TONE = SHIFT_TONE;
 
 /** A shift as an accordion: its own row (name, count and, when closed, its totals) and, opened, its people sunk in an indented block of another color with the subtotal closing it. */
+const LeftChip = ({ l }: { l: Line }) => (
+  <Chip size="sm" variant="flat" color="default" className="ml-2 align-middle" title="Ya se le pagó al salir: no se paga otra vez en la quincena">
+    Ya no está · salió el {l.end?.slice(8)}/{l.end?.slice(5, 7)}
+  </Chip>
+);
+
 function FragmentGroup({ shift, layer, group, columns, open, onToggle, children }: { shift: Shift; layer: number; group: Line[]; columns: number; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   const days = columns - 6;
   const { tint, pill } = TONE[shift];
   const title = "Turno " + SHIFT_MAP[shift].title.toLowerCase();
-  const totals = [sum(group, (l) => l.base), sum(group, adjust), sum(group, (l) => l.bonuses), sum(group, (l) => l.deductions), sum(group, (l) => l.net)];
+  const payable = group.filter((l) => !l.left);
+  const totals = [sum(payable, (l) => l.base), sum(payable, adjust), sum(payable, (l) => l.bonuses), sum(payable, (l) => l.deductions), sum(payable, (l) => l.net)];
   const sunk = "bg-layer-2 " + tint;
   return (
     <tbody>

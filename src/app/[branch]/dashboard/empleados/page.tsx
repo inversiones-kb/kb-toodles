@@ -9,7 +9,7 @@ import {
   IconUserDollar,
   IconUserOff,
 } from "@tabler/icons-react";
-import { getLocalTimeZone, today } from "@internationalized/date";
+import { getLocalTimeZone, today, type CalendarDate } from "@internationalized/date";
 import { useMemo, useState } from "react";
 import { DynamicTable } from "@/components/ui/table/DynamicTable";
 
@@ -26,6 +26,7 @@ import { USER_ROLE_MAP } from "@/types/user.types";
 import {
   Button,
   Chip,
+  DatePicker,
   Link as HeroUILink,
   Input,
   Modal,
@@ -61,6 +62,8 @@ export default function EmployeesPage() {
   const [isTerminating, setIsTerminating] = useState<boolean>(false);
   const [terminationReason, setTerminationReason] = useState<string>("");
   const [terminationError, setTerminationError] = useState<string | null>(null);
+  // Last day of the contract; defaults to today and can only go back (the payroll counts days up to it).
+  const [terminationDay, setTerminationDay] = useState<CalendarDate>(() => today(getLocalTimeZone()));
 
   const terminationDisclosure = useDisclosure();
 
@@ -231,6 +234,7 @@ export default function EmployeesPage() {
                 variant="flat"
                 onPress={() => {
                   setSelectedEmployee(item);
+                  setTerminationDay(today(getLocalTimeZone()));
                   terminationDisclosure.onOpen();
                 }}
               >
@@ -265,7 +269,7 @@ export default function EmployeesPage() {
 
     setIsTerminating(true);
 
-    const res = await terminateEmployee(selectedEmployee.id, terminationReason);
+    const res = await terminateEmployee(selectedEmployee.id, terminationReason, terminationDay.toString());
 
     if (!res.success) {
       return toast.error(res.message);
@@ -327,6 +331,15 @@ export default function EmployeesPage() {
               </ModalHeader>
 
               <ModalBody className="pt-6">
+                <DatePicker
+                  label="Fecha de terminación"
+                  variant="bordered"
+                  size="sm"
+                  radius="lg"
+                  value={terminationDay}
+                  maxValue={today(getLocalTimeZone())}
+                  onChange={(v) => v && setTerminationDay(v as CalendarDate)}
+                />
                 <Textarea
                   label="Motivo/Razón"
                   variant="bordered"

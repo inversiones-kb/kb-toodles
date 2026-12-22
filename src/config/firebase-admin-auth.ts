@@ -21,7 +21,8 @@ const call = async (method: string, body: object) => {
 
 export const adminAuth = {
   createUser: async (u: { email: string; password: string; displayName?: string }) => ({ uid: String((await call("accounts", u)).localId) }),
-  updateUser: async (uid: string, u: { password?: string }) => void (await call("accounts:update", { localId: uid, ...u })),
+  updateUser: async (uid: string, { disabled, ...u }: { password?: string; disabled?: boolean }) =>
+    void (await call("accounts:update", { localId: uid, ...u, ...(disabled === undefined ? {} : { disableUser: disabled }) })),
   deleteUser: async (uid: string) => void (await call("accounts:delete", { localId: uid })),
   /** Read-only: the uid of an email, or null. */
   uidOfEmail: async (email: string) => (await call("accounts:lookup", { email: [email] })).users?.[0]?.localId ?? null,

@@ -42,3 +42,15 @@ export async function createCashierUser(employeeId: string, createdBy: string): 
   }
   return fail("No se encontró un correo libre para este nombre.", 409);
 }
+
+/** When a contract ends the person's own cashier user stops working: inactive in the app and disabled in Firebase Auth. An ADMIN user is never touched. */
+export async function deactivateUserOf(employeeId: string) {
+  if (!adminDb) return;
+  const linked = await adminDb.collection("users").where("employee_id", "==", employeeId).get();
+  const { adminAuth } = await import("@/config/firebase-admin-auth");
+  for (const u of linked.docs) {
+    if (u.data().is_deleted || u.data().role === "ADMIN") continue;
+    await u.ref.update({ is_active: false, updated_at: new Date() });
+    await adminAuth.updateUser(u.id, { disabled: true }).catch((err) => console.error("Desactivar usuario:", err));
+  }
+}

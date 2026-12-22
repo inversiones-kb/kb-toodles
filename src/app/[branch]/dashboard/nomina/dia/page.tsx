@@ -12,8 +12,9 @@ import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { arrivalAnomaly, mayLunch, shiftOnExit, caracasTime, cashDay, to12h, hoursMinutes, SHIFT_START, LATE_FROM, BACKDATED_ARRIVAL_MIN, minutesOfDay, LATE_TOLERANCE_MIN, lateAlert, cashOff, cashDiffWords, minutesEarly, quincenaDates, SHIFT_END, SHIFT_HOURS, AFTERNOON_FROM, dayLabel } from "@/utils/payroll";
-import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
-import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
+import { Button, Chip, DatePicker, Input, Modal, ModalBody, ModalContent, ModalHeader, Popover, PopoverContent, PopoverTrigger, Select, SelectItem, Switch, Tab, Tabs, Tooltip } from "@heroui/react";
+import { IconAlertTriangle, IconCash, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconCalendarMonth, IconClockHour4, IconFileCheck, IconHelpCircle, IconHours24, IconMoon, IconNotes, IconPencil, IconUserOff, IconToolsKitchen2, IconUserPlus, IconX } from "@tabler/icons-react";
+import { getLocalTimeZone, today, type CalendarDate } from "@internationalized/date";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -1233,6 +1234,45 @@ function CreateUserButton({ p, onDone }: { p: Person; onDone: () => void }) {
   );
 }
 
+/** Marks that someone's contract ended: last day (today by default, never future) and the reason. Only the status; whatever is settled at leaving is the app admin's. */
+function TerminateButton({ p, onDone }: { p: Person; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [day, setDay] = useState<CalendarDate>(() => today(getLocalTimeZone()));
+  const [reason, setReason] = useState("");
+  const go = async () => {
+    setBusy(true);
+    const res = await authFetch("/api/payroll/employee/terminate", { method: "POST", body: JSON.stringify({ employee_id: p.id, day: day.toString(), reason }) });
+    const data = await res.json().catch(() => null);
+    setBusy(false);
+    if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo guardar");
+    toast.success(`${p.name}: contrato terminado`);
+    setOpen(false);
+    onDone();
+  };
+  return (
+    <>
+      <Button size="sm" variant="flat" color="warning" startContent={<IconUserOff size={18} />} onPress={() => { setDay(today(getLocalTimeZone())); setReason(""); setOpen(true); }}>
+        Terminó su contrato
+      </Button>
+      <Modal isOpen={open} onClose={() => setOpen(false)}>
+        <ModalContent>
+          <ModalHeader className="flex flex-col gap-0">
+            Terminar el contrato
+            <span className="text-sm font-normal capitalize text-soft-light">{p.name}</span>
+          </ModalHeader>
+          <ModalBody className="gap-3 pb-6">
+            <DatePicker label="Último día" variant="bordered" size="sm" radius="lg" value={day} maxValue={today(getLocalTimeZone())} onChange={(v) => v && setDay(v as CalendarDate)} />
+            <Input label="Motivo" variant="bordered" size="sm" radius="lg" value={reason} onValueChange={setReason} />
+            <p className="text-sm text-soft-light">Dejará de aparecer en la hoja del día.</p>
+            <Button color="danger" isLoading={busy} isDisabled={!reason.trim()} onPress={go}>Confirmar</Button>
+          </ModalBody>
+        </ModalContent>
+      </Modal>
+    </>
+  );
+}
+
 /** One person's day in a window opened from the notebook: a summary for everyone, the full controls below it for the app admin. */
 function ModalSummaryTitle({ name }: { name: string }) {
   return <p className="text-xl font-medium">{name}</p>;
@@ -1279,6 +1319,7 @@ function DayModal({ target, readOnly, preload, branch, onClose, onSaved }: { tar
           {target && person ? (
             <>
               <DaySummary key={JSON.stringify(person.day)} readOnly={readOnly} p={person} date={target.date} branch={branch} onSaved={() => { load(); onSaved(); }} extra={!person.has_user && !person.pending ? <CreateUserButton p={person} onDone={load} /> : undefined} />
+              {!readOnly && <TerminateButton p={person} onDone={() => { onSaved(); onClose(); }} />}
               {isAdmin && (
                 <PersonRow
                   key={person.id + (person.day?.status ?? "") + (person.day?.corrections?.length ?? 0) + person.events.length + (person.day?.cash_reviewed ? "r" : "")}
