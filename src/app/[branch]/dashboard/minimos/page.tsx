@@ -44,7 +44,7 @@ function OnWay({ t }: { t?: InTransit }) {
   const refs = t.orders.map((o) => (o.ref ? `#${o.ref}` : o.supplier || "pedido")).join(", ");
   return (
     <span className="block text-[10px] font-normal text-success" title={`En: ${refs}`}>
-      {[t.way > 0 && `+${formatStock(t.way)} en camino`, t.deposit > 0 && `+${formatStock(t.deposit)} en depósito`, !t.way && !t.deposit && t.unknown && "pedido"]
+      {[t.way > 0 && `+${formatStock(t.way)} en camino`, t.deposit > 0 && `+${formatStock(t.deposit)} en depósito`, t.loaded > 0 && `${formatStock(t.loaded)} del stock aún en camino`, !t.way && !t.deposit && !t.loaded && t.unknown && "pedido"]
         .filter(Boolean)
         .join(" · ")}
     </span>

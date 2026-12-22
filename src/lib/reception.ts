@@ -1,0 +1,49 @@
+import { adminDb } from "@/config/firebase-admin";
+import { ORDERS_COLLECTION } from "@/lib/orders-db";
+import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
+import { cleanName, piecesPerUnit, canonicalUnit } from "@/utils/orders.utils";
+import { isCounted, stageOf, storesOf } from "@/utils/order-stage";
+import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
+
+export { isCounted };
+
+/**
+ * The warehouse employee identifies with their ID number, like the attendance post: a person of this store's payroll
+ * (not gone, not suspended). The count only saves quantities, never changes the order's status, and shows no costs.
+ */
+export async function receptionEmployee(branch: unknown, docNumber: unknown) {
+  const doc = Number(docNumber);
+  if (!adminDb || !BUSINESS_BRANCHES.includes(branch as BusinessBranch) || !Number.isInteger(doc) || doc < 1 || doc > 999_999_999) return null;
+  const found = await adminDb.collection("employees").where("doc_number", "==", doc).where("is_deleted", "==", false).get();
+  const d = found.docs.find((x) => x.data().branch === branch && x.data().status !== "TERMINATED" && x.data().status !== "SUSPENDED");
+  return d ? { id: d.id, name: `${String(d.data().name ?? "").split(" ")[0]} ${String(d.data().last_name ?? "").split(" ")[0]}`.trim() } : null;
+}
+
+/** Pieces in one order unit, or null when the unit does not say (then the store counts in that unit). */
+export const factorOf = (l: OrderLine) => piecesPerUnit(l) ?? (canonicalUnit(l.unit) === "und" ? 1 : null);
+
+export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
+  return order.lines
+    .filter((l) => (l.qty[branch] ?? 0) > 0)
+    .map((l) => {
+      const factor = factorOf(l);
+      const got = l.recount?.[branch] ? undefined : l.counted?.[branch];
+      return {
+        id: l.id,
+        name: cleanName(l.description || l.links[branch]?.name || "Sin descripción"),
+        code: l.links[branch]?.code ?? "",
+        group: l.group,
+        /** What the store counts in: single pieces when the unit says how many, else the order unit. The quantity ordered is never sent: the count is blind. */
+        label: factor ? "unidades" : l.unit || "unidades",
+        counted: got === undefined ? null : factor ? Math.round(got * factor) : got,
+        recount: !!l.recount?.[branch],
+        photo: !!l.photo?.[branch],
+      };
+    });
+}
+
+/** Orders whose part for this store is still with the warehouse: on its way, in the warehouse or counted (the admin may ask for a recount). */
+export async function sentOrders(branch: BusinessBranch) {
+  const snap = await adminDb!.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "ARRIVED", "COUNTED"]).get();
+  return snap.docs.filter((d) => !d.data().is_deleted).map((d) => ({ id: d.id, ...d.data() }) as PurchaseOrder).filter((o) => storesOf(o.lines).includes(branch) && ["SENT", "ARRIVED", "COUNTED"].includes(stageOf(o, branch)));
+}

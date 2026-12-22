@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const snapshot = await adminDb
     .collection(COLLECTION)
     .where("is_deleted", "==", false)
-    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "product_keys", "created_at", "updated_at")
+    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "product_keys", "created_at", "updated_at")
     .get();
   // ponytail: sorted here to avoid a composite index; paginate if orders pile up.
   const orders = snapshot.docs

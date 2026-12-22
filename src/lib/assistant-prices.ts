@@ -28,7 +28,7 @@ export function priceTools(cards: Card[], catalog: Catalog, linksOf: () => Promi
         const snap = await adminDb!.collection(ORDERS_COLLECTION).where("is_deleted", "==", false).get();
         const received = snap.docs
           .map((d) => ({ ...(d.data() as PurchaseOrder), id: d.id }))
-          .filter((o) => o.status === "RECEIVED" || o.status === "RECTIFIED")
+          .filter((o) => ["ARRIVED", "COUNTED", "RECTIFIED", "LOADED"].includes(o.status))
           .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
         const wanted = pedido ? normalize(pedido.replace("#", "")) : "";
         const found = wanted ? received.filter((o) => [o.ref, o.supplier, draftLabel(o)].some((v) => v && normalize(v).includes(wanted))) : received;

@@ -1,6 +1,7 @@
 import { type DocumentData, type DocumentReference, FieldValue, type Firestore } from "firebase-admin/firestore";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { branchesOf, diffCount, productKeys, supplierKey } from "@/utils/orders.utils";
+import { derive, storesOf } from "@/utils/order-stage";
 import type { OrderBody } from "@/validations/purchase-order.validations";
 
 export const ORDERS_COLLECTION = "purchase_orders";
@@ -66,12 +67,31 @@ export function newDraft(uid: string) {
   };
 }
 
+/**
+ * Orders saved before stages existed only have a status: rectified means every store was checked, loaded means every
+ * store was loaded. Without this a re-save would send them back to "on its way".
+ */
+function withLegacy(previous: DocumentData, body: OrderBody) {
+  const merged = { ...previous, ...body } as Parameters<typeof derive>[0];
+  if (previous.stages || (previous.status !== "RECTIFIED" && previous.status !== "LOADED" && previous.status !== "RECEIVED")) return merged;
+  const at = previous.rectified_at ?? previous.received_at ?? previous.updated_at ?? new Date().toISOString();
+  const by = previous.rectified_by || previous.received_by || "Administración";
+  const mark = Object.fromEntries(storesOf(body.lines).map((b) => [b, { at, by }]));
+  const counted = { ...merged, arrival: { ...mark, ...merged.arrival } };
+  if (previous.status === "RECEIVED") return counted;
+  return { ...counted, reviewed: { ...mark, ...merged.reviewed }, ...(previous.status === "LOADED" ? { adn_done: { ...mark, ...merged.adn_done } } : {}) };
+}
+
 /** An order with everything derived from it (counts, branches, dates). */
 function orderFields(previous: DocumentData, body: OrderBody) {
   const now = new Date().toISOString();
-  const arrived = body.status === "RECEIVED" || body.status === "RECTIFIED";
+  // A sent order's status is derived from what happened in each store; only Borrador/Enviado come from the editor.
+  const { status, stages } = body.status === "DRAFT" ? { status: "DRAFT" as const, stages: {} } : derive(withLegacy(previous, body));
+  const arrived = status !== "DRAFT" && status !== "SENT";
   return {
     ...body,
+    status,
+    stages,
     received_by: body.received_by ?? "",
     rectified_by: body.rectified_by ?? "",
     diff_count: arrived ? diffCount(body.lines) : 0,
@@ -79,14 +99,41 @@ function orderFields(previous: DocumentData, body: OrderBody) {
     line_count: body.lines.length,
     product_keys: productKeys(body.lines),
     updated_at: now,
-    sent_at: body.status === "DRAFT" ? null : (previous.sent_at ?? now),
+    sent_at: status === "DRAFT" ? null : (previous.sent_at ?? now),
     received_at: arrived ? (previous.received_at ?? now) : null,
-    rectified_at: body.status === "RECTIFIED" ? (previous.rectified_at ?? now) : null,
+    rectified_at: status === "RECTIFIED" || status === "LOADED" ? (previous.rectified_at ?? now) : null,
   };
 }
 
+/**
+ * The editor saves the whole order, but the warehouse writes to it too (counts, photos, arrivals) while the admin has
+ * the page open. What the warehouse owns is kept from the stored order, so a stale page never erases it.
+ */
+function keepWarehouse(previous: DocumentData, body: OrderBody): OrderBody {
+  const before = new Map<string, OrderBody["lines"][number]>((previous.lines ?? []).map((l: OrderBody["lines"][number]) => [l.id, l]));
+  const lines = body.lines.map((l) => {
+    const p = before.get(l.id);
+    if (!p) return l;
+    const { counted, photo, recount, ...rest } = l;
+    void counted; void photo; void recount;
+    // A recount the admin asked for is cleared by the employee counting again: keep that if the page had not seen the new count yet.
+    const sawCount = JSON.stringify(l.counted ?? null) === JSON.stringify(p.counted ?? null);
+    const keepRecount = sawCount ? l.recount : p.recount;
+    return {
+      ...rest,
+      ...(p.counted ? { counted: p.counted } : {}),
+      ...(p.photo ? { photo: p.photo } : {}),
+      ...(keepRecount ? { recount: keepRecount } : {}),
+    };
+  });
+  return { ...body, lines, arrival: { ...previous.arrival, ...body.arrival } };
+}
+
+/** Saves the editor's order and returns the status and stages the server derived from it (the page adopts them). */
 export async function saveOrder(ref: DocumentReference, previous: DocumentData, body: OrderBody) {
-  await ref.update(orderFields(previous, body));
+  const fields = orderFields(previous, keepWarehouse(previous, body));
+  await ref.update(fields);
+  return { status: fields.status, stages: fields.stages };
 }
 
 /** A new order already filled in, in one write: a failure leaves no empty draft behind. */

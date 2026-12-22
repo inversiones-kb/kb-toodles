@@ -5,7 +5,8 @@ import CardTitle from "@/components/home/CardTitle";
 import CountLists from "@/components/orders/CountLists";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { authFetch } from "@/lib/auth-fetch";
-import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
+import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { STAGE_TITLE } from "@/utils/order-stage";
 import {
   ORDER_STATUS_MAP,
   ORDER_STATUSES,
@@ -57,9 +58,17 @@ export default function OrdersPage() {
           Icon={IconInvoice}
           title="Pedidos"
           endContent={
-            <Button size="sm" color="primary" onPress={createOrder} isLoading={creating} startContent={!creating && <IconPlus size={16} />}>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="flat" as={BranchLink} href="/recepcion">
+                Recibir mercancía
+              </Button>
+              <Button size="sm" variant="flat" as={BranchLink} href="/dashboard/facturas">
+                Facturas de compra
+              </Button>
+              <Button size="sm" color="primary" onPress={createOrder} isLoading={creating} startContent={!creating && <IconPlus size={16} />}>
               Nuevo pedido
-            </Button>
+              </Button>
+            </div>
           }
         />
 
@@ -108,6 +117,12 @@ export default function OrdersPage() {
                 {!!o.diff_count && (
                   <Chip size="sm" color="warning" variant="flat">{o.diff_count} con diferencia</Chip>
                 )}
+                {o.status !== "DRAFT" && o.stages && Object.keys(o.stages).length > 1 &&
+                  BUSINESS_BRANCHES.filter((b) => o.stages![b]).map((b) => (
+                    <Chip key={b} size="sm" variant="flat">
+                      {BUSINESS_BRANCH_MAP[b].title}: {STAGE_TITLE[o.stages![b]!].toLowerCase()}
+                    </Chip>
+                  ))}
                 {o.status === "DRAFT" && o.id === activeId && (
                   <Chip size="sm" color="primary" variant="dot">Activo</Chip>
                 )}

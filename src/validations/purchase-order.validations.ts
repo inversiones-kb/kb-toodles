@@ -1,15 +1,17 @@
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { z } from "zod";
 
-// SENT: on its way. RECEIVED: arrived and put in the warehouse, not checked yet. RECTIFIED: someone checked
-// it against the invoice (complete, or the differences noted): the order is closed.
-export const ORDER_STATUSES = ["DRAFT", "SENT", "RECEIVED", "RECTIFIED"] as const;
+// An order's status follows its most behind store (see utils/order-stage.ts): SENT on its way, ARRIVED in the warehouse,
+// COUNTED the employee finished counting, RECTIFIED the admin checked it against the invoice, LOADED entered into ADN.
+export const ORDER_STATUSES = ["DRAFT", "SENT", "ARRIVED", "COUNTED", "RECTIFIED", "LOADED"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
-export const ORDER_STATUS_MAP: Record<OrderStatus, { title: string; color: "warning" | "primary" | "secondary" | "success" }> = {
+export const ORDER_STATUS_MAP: Record<OrderStatus, { title: string; color: "default" | "warning" | "primary" | "secondary" | "success" }> = {
   DRAFT: { title: "Borrador", color: "warning" },
   SENT: { title: "Enviado", color: "primary" },
-  RECEIVED: { title: "Recibido", color: "secondary" },
+  ARRIVED: { title: "En el depósito", color: "secondary" },
+  COUNTED: { title: "Contado", color: "secondary" },
   RECTIFIED: { title: "Rectificado", color: "success" },
+  LOADED: { title: "Cargado en ADN", color: "default" },
 };
 
 // Link to the ADN product of one branch (codes differ between branches).
@@ -34,10 +36,19 @@ export const orderLineSchema = z.object({
   cost: z.number().nonnegative().max(1e12).nullable().optional(),
   /** Sale price of one piece, in COP. */
   price: z.number().nonnegative().max(1e12).nullable().optional(),
-  note: z.string().max(200),
+  // The invoice import writes long notes (what the invoice said, doubts); 200 made every save of such an order fail.
+  note: z.string().max(1000),
   /** Checking (SENT onward): what really arrived per branch, in the order unit. Missing = as ordered. */
   received: perBranch(z.number().nonnegative().max(1_000_000)).optional(),
+  /** What the store's warehouse employee counted per branch (order unit; never shown the ordered amount). `received` stays the admin's final figure. */
+  counted: perBranch(z.number().nonnegative().max(1_000_000)).optional(),
+  /** The admin asks the employee to count this line again. */
+  recount: perBranch(z.boolean()).optional(),
+  /** Employee's photo of the product (Storage path), per branch: stands in for the physical sample. */
+  photo: perBranch(z.string().max(200)).optional(),
   /** Someone verified this line against the invoice. */
+  verified: perBranch(z.boolean()).optional(),
+  /** Legacy: every branch of the line verified. */
   checked: z.boolean().optional(),
   receipt_note: z.string().max(200).optional(),
 });
@@ -51,6 +62,11 @@ export const orderBodySchema = z.object({
   /** Free text: the account may be shared, so who did it is typed. */
   received_by: z.string().max(60).optional(),
   rectified_by: z.string().max(60).optional(),
+  /** Per store, set by the admin: who checked the store's part against the invoice, and who loaded it into ADN. */
+  reviewed: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60) })).optional(),
+  adn_done: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60) })).optional(),
+  /** Per store: when the warehouse said the goods arrived (the employee's tap, or the admin by hand). */
+  arrival: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60), employee_id: z.string().max(60).optional() })).optional(),
   lines: z.array(orderLineSchema).max(600),
 });
 export type OrderBody = z.infer<typeof orderBodySchema>;
@@ -62,6 +78,12 @@ export interface PurchaseOrder extends OrderBody {
   sent_at: string | null;
   received_at: string | null;
   rectified_at?: string | null;
+  /** Loaded into ADN's stock ahead of the goods (a reception note per branch) while the order is still SENT: that stock is "on the way", not on the shelf. */
+  adn_loaded?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { note: string; at: string }>>;
+  /** The store's warehouse count of this order (lines' `received`): who counted, when, and whether they finished. */
+  reception?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { by: string; employee_id?: string; at: string; done: boolean }>>;
+  /** Each store's stage, kept in step by the server (see utils/order-stage.ts). */
+  stages?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], "SENT" | "ARRIVED" | "COUNTED" | "REVIEWED" | "LOADED">>;
 }
 
 export interface PurchaseOrderSummary {
@@ -73,6 +95,10 @@ export interface PurchaseOrderSummary {
   line_count: number;
   /** Lines whose arrived quantity differs from the ordered one (received/rectified orders). */
   diff_count?: number;
+  /** Branches whose ADN stock already holds this order (see PurchaseOrder.adn_loaded). */
+  adn_loaded?: PurchaseOrder["adn_loaded"];
+  reception?: PurchaseOrder["reception"];
+  stages?: PurchaseOrder["stages"];
   /** "branch:code" of every product with a quantity, to spot repeats across drafts. */
   product_keys: string[];
   created_at: string;

@@ -146,9 +146,9 @@ export function todayItems(shifts: DayShiftSummary[], orders: OrderSummaryForTod
     items.push({ id, area: "pedidos", tone, title, detail: names(found), href });
   };
 
-  const differences = orders.filter((o) => o.status === "RECTIFIED" && !!o.diff_count && daysSince(o.rectified_at, now) <= DIFFERENCES_DAYS);
+  const differences = orders.filter((o) => (o.status === "RECTIFIED" || o.status === "LOADED") && !!o.diff_count && daysSince(o.rectified_at, now) <= DIFFERENCES_DAYS);
   order("differences", "danger", `${plural(differences.length, "pedido llegó", "pedidos llegaron")} con diferencias`, differences);
-  const arrived = orders.filter((o) => o.status === "RECEIVED");
+  const arrived = orders.filter((o) => o.status === "COUNTED");
   order("rectify", "warning", `${plural(arrived.length, "pedido", "pedidos")} por rectificar`, arrived);
   const late = orders.filter((o) => o.status === "SENT" && daysSince(o.sent_at, now) >= LATE_ORDER_DAYS);
   order("late", "warning", `${plural(late.length, "pedido lleva", "pedidos llevan")} más de ${LATE_ORDER_DAYS} días sin llegar`, late);

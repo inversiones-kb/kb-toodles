@@ -2,11 +2,9 @@
 
 import { FIELD } from "@/components/orders/fieldStyle";
 import BranchLink from "@/components/general/BranchLink";
-import CardTitle from "@/components/home/CardTitle";
 import LineEditor from "@/components/orders/LineEditor";
 import OrderReceipts from "@/components/orders/OrderReceipts";
 import OrderRectify from "@/components/orders/OrderRectify";
-import OrderSheet from "@/components/orders/OrderSheet";
 import SupplierInput from "@/components/orders/SupplierInput";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
@@ -16,9 +14,9 @@ import type { ProductMemory } from "@/types/productMemory.types";
 import { authFetch } from "@/lib/auth-fetch";
 import { useOrderStore } from "@/store/orderStore";
 import { useMemoryStore } from "@/store/memoryStore";
-import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderFileName, orderToText, orderTotal } from "@/utils/orders.utils";
-import { BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
-import { ORDER_STATUS_MAP, OrderStatus } from "@/validations/purchase-order.validations";
+import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderFileName, orderTotal } from "@/utils/orders.utils";
+import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
+import { ORDER_STATUS_MAP } from "@/validations/purchase-order.validations";
 import {
   Button,
   Chip,
@@ -33,8 +31,6 @@ import {
   ModalFooter,
   ModalHeader,
   Spinner,
-  Tab,
-  Tabs,
   useDisclosure,
 } from "@heroui/react";
 import { IconDots, IconInvoice, IconPlus } from "@tabler/icons-react";
@@ -43,14 +39,6 @@ import { ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
-const NEXT: Record<OrderStatus, { to: OrderStatus; label: string } | null> = {
-  DRAFT: { to: "SENT", label: "Marcar como enviado" },
-  SENT: null, // received and rectified are done in the "Recepción" tab, where who did it is asked
-  RECEIVED: null,
-  RECTIFIED: null,
-};
-const PREVIOUS: Record<OrderStatus, OrderStatus | null> = { DRAFT: null, SENT: "DRAFT", RECEIVED: "SENT", RECTIFIED: "RECEIVED" };
-
 /**
  * A header field that keeps its own text while she types: writing to the order on every key redrew
  * every line. The order gets it after a pause or on leaving the field.
@@ -83,7 +71,8 @@ export default function OrderEditorPage() {
   const loading = useOrderStore((s) => s.loading);
   const loadError = useOrderStore((s) => s.loadError);
   const save = useOrderStore((s) => s.save);
-  const [tab, setTab] = useState<"edit" | "sheet" | "check">("edit");
+  // Only a draft is edited by default; later, "Corregir productos" in the menu opens the editor.
+  const [fixing, setFixing] = useState(false);
   const deleteModal = useDisclosure();
 
   const store = useOrderStore.getState();
@@ -131,20 +120,11 @@ export default function OrderEditorPage() {
     if (paired) useOrderStore.getState().setLines(paired);
   }, [order?.lines, laFria, colon, memory, links]);
 
-  // A sent order opens on its reception tab; a draft on the editor (also when it changes between them).
   const isDraft = order?.status === "DRAFT";
-  useEffect(() => {
-    if (order) setTab(isDraft ? "edit" : "check");
-  }, [order?.id, isDraft]);
+  const editing = isDraft || fixing;
 
   const total = order ? orderTotal(order.lines) : 0;
   const groups = useMemo(() => (order ? groupLines(order.lines) : []), [order?.lines]);
-
-  const copyText = async () => {
-    if (!order) return;
-    await navigator.clipboard.writeText(orderToText(order));
-    toast.success("Texto copiado, listo para pegar en WhatsApp");
-  };
 
   const downloadPdf = async () => {
     if (!order) return;
@@ -179,104 +159,86 @@ export default function OrderEditorPage() {
     );
   }
 
-  const next = NEXT[order.status];
-  const previous = PREVIOUS[order.status];
   const status = ORDER_STATUS_MAP[order.status];
+  const refs = order.ref ? ` · ${order.ref}` : "";
 
   return (
     <main className="flex gap-5 h-full">
       <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-3 min-h-0 max-sm:overflow-y-auto print:h-auto print:bg-transparent print:p-0">
-        <div className="flex flex-col gap-3 print:hidden">
-          <CardTitle
-            Icon={IconInvoice}
-            title="Pedido"
-            endContent={
-              <>
-                <span className="self-center text-xs text-soft-light">
-                  {save === "saving" ? "Guardando…" : save === "error" ? "No se pudo guardar" : "Guardado"}
-                </span>
-                <Dropdown>
-                  <DropdownTrigger>
-                    <Button isIconOnly size="sm" variant="flat" aria-label="Más acciones del pedido">
-                      <IconDots size={18} />
-                    </Button>
-                  </DropdownTrigger>
-                  <DropdownMenu
-                    aria-label="Acciones del pedido"
-                    disabledKeys={previous ? [] : ["back"]}
-                    onAction={(key) => {
-                      if (key === "back" && previous) store.setStatus(previous);
-                      if (key === "delete") deleteModal.onOpen();
-                    }}
-                  >
-                    <DropdownItem key="back">
-                      {previous ? `Volver a «${ORDER_STATUS_MAP[previous].title}»` : "Volver al estado anterior"}
-                    </DropdownItem>
-                    <DropdownItem key="delete" className="text-danger" color="danger">
-                      Eliminar pedido
-                    </DropdownItem>
-                  </DropdownMenu>
-                </Dropdown>
-              </>
-            }
-          />
-
-          {/* Phones: reference + status, supplier, then the next-step button full width. */}
-          <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[8rem_1fr_auto_auto]">
-            <HeaderInput
-              key={`ref-${order.id}`}
-              aria-label="Referencia"
-              placeholder="Referencia (ej. 7)"
-              size="sm"
-              variant="flat"
-              value={order.ref}
-              onCommit={(ref) => store.patchOrder({ ref })}
-              classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
-            />
-            <Chip color={status.color} variant="flat" size="sm" className="max-sm:order-2 max-sm:justify-self-end sm:order-3">
-              {status.title}
-            </Chip>
-            <SupplierInput
-              key={`supplier-${order.id}`}
-              value={order.supplier}
-              onCommit={(supplier) => store.patchOrder({ supplier })}
-              className="max-sm:order-3 max-sm:col-span-2 sm:order-2"
-              inputProps={{ classNames: { inputWrapper: FIELD, input: "max-sm:text-base" } }}
-            />
-            {next && (
-              <Button
-                size="sm"
-                color={next.to === "SENT" ? "primary" : "success"}
-                onPress={() => store.setStatus(next.to)}
-                className="max-sm:order-4 max-sm:col-span-2 max-sm:h-10 sm:order-4"
+        <div className="sticky top-0 z-10 flex flex-col gap-3 print:hidden">
+          {/* Discreet identification: who, which invoice, where it stands. Fields only while the draft is open. */}
+          <div className="flex items-center gap-2">
+            <IconInvoice size={18} className="shrink-0 text-soft-light" />
+            <p className="min-w-0 flex-1 truncate text-sm">
+              <span className="font-medium">{order.supplier || "Sin proveedor"}</span>
+              <span className="text-soft-light">{refs}</span>
+            </p>
+            <Chip color={status.color} variant="flat" size="sm">{status.title}</Chip>
+            <span className="text-xs text-soft-light max-sm:hidden">{save === "saving" ? "Guardando…" : save === "error" ? "No se pudo guardar" : "Guardado"}</span>
+            <Dropdown>
+              <DropdownTrigger>
+                <Button isIconOnly size="sm" variant="flat" aria-label="Más acciones del pedido">
+                  <IconDots size={18} />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu
+                aria-label="Acciones del pedido"
+                onAction={(key) => {
+                  if (key === "pdf") downloadPdf();
+                  if (key === "fix") setFixing((v) => !v);
+                  if (key === "draft") store.setStatus("DRAFT");
+                  if (key === "delete") deleteModal.onOpen();
+                }}
               >
-                {next.label}
-              </Button>
-            )}
+                <DropdownItem key="pdf">Descargar PDF para el proveedor</DropdownItem>
+                {!isDraft ? <DropdownItem key="fix">{fixing ? "Cerrar la corrección" : "Corregir productos"}</DropdownItem> : null}
+                {order.status === "SENT" ? <DropdownItem key="draft">Volver a borrador</DropdownItem> : null}
+                <DropdownItem key="delete" className="text-danger" color="danger">
+                  Eliminar pedido
+                </DropdownItem>
+              </DropdownMenu>
+            </Dropdown>
           </div>
-
-          {order.status !== "DRAFT" && <OrderReceipts orderId={id} status={order.status} />}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as "edit" | "sheet" | "check")} size="sm" variant="solid">
-              {order.status !== "DRAFT" && <Tab key="check" title="Recepción" />}
-              <Tab key="edit" title="Editar" />
-              <Tab key="sheet" title="Hoja del proveedor" />
-            </Tabs>
-            {total > 0 && <p className="text-xs text-soft-light">Costo estimado: ${money.format(total)}</p>}
-            {tab === "sheet" && (
-              <div className="ml-auto flex gap-2">
-                <Button size="sm" variant="flat" onPress={copyText}>Copiar texto</Button>
-                <Button size="sm" color="primary" onPress={downloadPdf}>Descargar PDF</Button>
-              </div>
-            )}
-          </div>
+          {editing && (
+            <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[8rem_1fr_auto]">
+              <HeaderInput
+                key={`ref-${order.id}`}
+                aria-label="Referencia"
+                placeholder="Referencia (ej. 7)"
+                size="sm"
+                variant="flat"
+                value={order.ref}
+                onCommit={(ref) => store.patchOrder({ ref })}
+                classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
+              />
+              <SupplierInput
+                key={`supplier-${order.id}`}
+                value={order.supplier}
+                onCommit={(supplier) => store.patchOrder({ supplier })}
+                className="max-sm:col-span-2 sm:order-2"
+                inputProps={{ classNames: { inputWrapper: FIELD, input: "max-sm:text-base" } }}
+              />
+              {isDraft && (
+                <Button size="sm" color="primary" onPress={() => store.setStatus("SENT")} className="max-sm:col-span-2 max-sm:h-10 sm:order-3">
+                  Enviar pedido
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
-        {tab === "check" && order.status !== "DRAFT" && <OrderRectify order={order} />}
+        {!isDraft && order.adn_loaded && Object.keys(order.adn_loaded).length > 0 && order.status === "SENT" && (
+          <p className="rounded-xl bg-light/5 p-3 text-xs text-soft-light">
+            Ya está anotado en ADN ({Object.entries(order.adn_loaded).map(([b, v]) => `${BUSINESS_BRANCH_MAP[b as BusinessBranch].title}: nota ${v.note}`).join(" · ")}), pero la mercancía todavía no llega.
+          </p>
+        )}
+        {(order.status === "RECTIFIED" || order.status === "LOADED") && <OrderReceipts orderId={id} status={order.status} />}
 
-        {tab === "edit" && (
+        {!isDraft && !fixing && <OrderRectify order={order} />}
+
+        {editing && (
           <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 max-sm:flex-none max-sm:overflow-visible print:hidden">
+            {total > 0 && <p className="text-xs text-soft-light">Costo estimado: ${money.format(total)}</p>}
             {!order.lines.length && (
               <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-soft-light">
                 <p>Aún no hay productos. Búscalos en el inventario y escribe la cantidad en «Pedir».</p>
@@ -318,10 +280,6 @@ export default function OrderEditorPage() {
             </div>
           </div>
         )}
-
-        <div className={tab === "sheet" ? "flex-1 min-h-0 overflow-y-auto max-sm:flex-none max-sm:overflow-visible print:overflow-visible" : "hidden print:block"}>
-          <OrderSheet order={order} />
-        </div>
       </section>
 
       <Modal isOpen={deleteModal.isOpen} onClose={deleteModal.onClose}>

@@ -28,7 +28,7 @@ const RECTIFIED_WATCH_DAYS = 45;
 /** Orders whose goods ADN may still have to register: sent, received, and rectified ones from the last weeks. */
 export async function trackedOrders(): Promise<PurchaseOrder[]> {
   if (!adminDb) return [];
-  const snap = await adminDb.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "RECEIVED", "RECTIFIED"]).get();
+  const snap = await adminDb.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "ARRIVED", "COUNTED", "RECTIFIED"]).get();
   const cutoff = Date.now() - RECTIFIED_WATCH_DAYS * 864e5;
   return snap.docs
     .filter((d) => !d.data().is_deleted && (d.data().status !== "RECTIFIED" || Date.parse(d.data().rectified_at ?? "") >= cutoff))

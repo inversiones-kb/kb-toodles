@@ -34,13 +34,13 @@ export async function PUT(request: Request, ctx: Ctx) {
   const parsed = orderBodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("Datos del pedido inválidos", 400);
   const body = parsed.data;
-  await saveOrder(r.ref, r.data, body);
+  const derived = await saveOrder(r.ref, r.data, body);
   // Sending is the moment the order's details become worth remembering. A failure here must not
   // lose the save above: the order is already stored, the memory is only a convenience.
   if (body.status === "SENT" && r.data.status === "DRAFT" && adminDb) {
     await rememberOrder(adminDb, body).catch((e) => console.error("rememberOrder falló", e));
   }
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, ...derived });
 }
 
 // DELETE /api/orders/:id — soft delete, like the rest of the app.

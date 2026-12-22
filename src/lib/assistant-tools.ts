@@ -469,7 +469,7 @@ export function assistantTools(cards: Card[], arming = false) {
       inputSchema: z.object({ cuales: z.enum(["abiertos", "borradores", "recientes"]) }),
       execute: async ({ cuales }) => {
         const orders = (await readOrders())
-          .filter((o) => (cuales === "borradores" ? o.status === "DRAFT" : cuales === "abiertos" ? o.status !== "RECTIFIED" : true))
+          .filter((o) => (cuales === "borradores" ? o.status === "DRAFT" : cuales === "abiertos" ? o.status !== "RECTIFIED" && o.status !== "LOADED" : true))
           .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
           .slice(0, 20)
           .map((o) => ({

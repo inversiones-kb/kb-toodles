@@ -173,6 +173,10 @@ export const arrivedQty = (l: OrderLine, branch: BusinessBranch) => l.received?.
 export const expectedUnits = (l: OrderLine, branch: BusinessBranch, arrived: boolean): number | null =>
   !l.qty[branch] ? null : piecesOf(l, arrived ? arrivedQty(l, branch) : l.qty[branch]!);
 
+/** Pieces the warehouse employee counted for a branch (null if not counted yet). */
+export const countedUnits = (l: OrderLine, branch: BusinessBranch): number | null =>
+  l.counted?.[branch] === undefined ? null : piecesOf(l, l.counted[branch]!) ?? l.counted[branch]!;
+
 /** True if what arrived differs from what was ordered in any branch. */
 export const hasDifference = (l: OrderLine) =>
   BUSINESS_BRANCHES.some((b) => (l.qty[b] ?? 0) > 0 && l.received?.[b] !== undefined && l.received[b] !== l.qty[b]);

@@ -36,3 +36,8 @@ Tablet A9 ~$590.000 + ZK9500 ~$166.000 + concentrador (sin precio verificado) �
 
 ## Modo provisional (vigente desde 2026-12-13)
 Sin autonomía de los empleados: **Verónica toma la asistencia y hace el control desde el cuaderno de la app** (`/[tienda]/dashboard/nomina/dia`), en lugar de su cuaderno de papel. `EMPLOYEE_SELF_SERVICE = false` en `src/utils/payroll.ts` apaga el puesto de empleados (botones ocultos y `/api/kiosk` responde 403); se vuelve a encender con `true` cuando exista la estación. Ella registra empleados nuevos (activos al momento, con el sueldo base de su turno), llegada (hora y dinero), gastos, almuerzo (salida y regreso con su conteo), fin de turno (con su conteo) y «No vino»; justificar faltas, descansos y bonos siguen siendo del administrador de la app.
+
+## Para la sesión del lector de huellas (2026-12-22)
+- Se sube a main todo el trabajo de recepción de mercancía y facturas antes de empezar el lector. Detalle en `docs/plan-recepcion-mercancia.md`.
+- `/[tienda]/recepcion` (empleado del depósito) hoy se identifica con la cédula (`employees.doc_number`, `src/lib/reception.ts` `receptionEmployee`, `POST /api/reception`). Si la estación de huellas llega a esa tienda, la huella puede reemplazar a la cédula devolviendo el mismo `employees` (`{id, name}`); el resto del flujo no cambia.
+- El día de nómina sigue en modo provisional (`EMPLOYEE_SELF_SERVICE = false`): Verónica toma la asistencia. La huella solo se enciende cuando se decida activar el puesto de los empleados.

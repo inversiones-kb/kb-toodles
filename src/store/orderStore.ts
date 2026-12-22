@@ -40,7 +40,9 @@ interface OrderState {
   patchLine: (id: string, patch: Partial<OrderLine>) => void;
   setLines: (lines: OrderLine[]) => void;
   removeLine: (id: string) => void;
-  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier" | "received_by" | "rectified_by">>) => void;
+  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier" | "received_by" | "rectified_by" | "reviewed" | "adn_done" | "arrival">>, immediate?: boolean) => void;
+  /** Picks up what the warehouse did meanwhile (arrival, counts, photos, stages) without touching the admin's own edits. */
+  refresh: () => Promise<void>;
   setStatus: (status: OrderStatus) => void;
   /** Saves pending edits now (e.g. when leaving the page). */
   flush: () => Promise<void>;
@@ -67,9 +69,15 @@ export const useOrderStore = create<OrderState>((set, get) => {
     inflight = true;
     set({ save: "saving" });
     try {
-      const { ref, supplier, status, lines, received_by, rectified_by } = order;
-      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines, received_by, rectified_by }) });
+      const { ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, arrival } = order;
+      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, arrival }) });
       set({ save: res.ok ? "saved" : "error" });
+      if (res.ok) {
+        // The server derives the status from what each store did: adopt it.
+        const out = await res.json().catch(() => null);
+        const now = get().order;
+        if (out?.status && now?.id === order.id) set({ order: { ...now, status: out.status, stages: out.stages } });
+      }
     } catch {
       set({ save: "error" });
     }
@@ -219,7 +227,35 @@ export const useOrderStore = create<OrderState>((set, get) => {
 
     removeLine: (id) => edit((o) => ({ lines: o.lines.filter((l) => l.id !== id) })),
 
-    patchOrder: (patch) => edit(() => patch),
+    patchOrder: (patch, immediate) => edit(() => patch, immediate),
+
+    async refresh() {
+      const cur = get().order;
+      if (!cur || cur.status === "DRAFT" || inflight || dirty || get().save === "saving") return;
+      try {
+        const data = await authFetch(`/api/orders/${cur.id}`).then((r) => r.json());
+        if (!data.success) return;
+        const server: PurchaseOrder = data.order;
+        const now = get().order;
+        if (!now || now.id !== cur.id || inflight || dirty || get().save === "saving") return;
+        const theirs = new Map(server.lines.map((l) => [l.id, l]));
+        set({
+          order: {
+            ...now,
+            status: server.status,
+            stages: server.stages,
+            arrival: server.arrival,
+            reception: server.reception,
+            lines: now.lines.map((l) => {
+              const p = theirs.get(l.id);
+              return p ? { ...l, counted: p.counted, photo: p.photo, recount: p.recount } : l;
+            }),
+          },
+        });
+      } catch {
+        // The next refresh tries again.
+      }
+    },
 
     setStatus(status) {
       edit(() => ({ status }), true);

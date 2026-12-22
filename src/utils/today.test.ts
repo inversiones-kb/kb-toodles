@@ -35,7 +35,7 @@ test("orders: to rectify, late, with differences and stale drafts", () => {
   const items = todayItems(
     [],
     [
-      order({ id: "a", status: "RECEIVED" }),
+      order({ id: "a", status: "COUNTED" }),
       order({ id: "b", status: "SENT", sent_at: ago(12) }),
       order({ id: "c", status: "RECTIFIED", diff_count: 2, rectified_at: ago(1) }),
       order({ id: "d", status: "RECTIFIED", diff_count: 2, rectified_at: ago(30) }), // old: forgotten
@@ -52,7 +52,7 @@ test("the notification says what is urgent, with the mismatched registers", asyn
   const { noticeOf } = await import("./today");
   const items = todayItems(
     [shift({ checkout_number: 4, diff: -22000, balanced: false })],
-    [order({ id: "a", status: "RECEIVED" }), order({ id: "e", status: "DRAFT", updated_at: ago(5) })],
+    [order({ id: "a", status: "COUNTED" }), order({ id: "e", status: "DRAFT", updated_at: ago(5) })],
     "la-fria",
     now,
   );
