@@ -77,6 +77,10 @@ export function startMock({ port = 8099, waitMs = 9000 }: { port?: number; waitM
       const hit = candidates.find((c) => c.templates.includes(`mock:${who}`));
       return send(200, hit ? { id: hit.id } : { id: null, reason: "nomatch" });
     }
+    if (url === "/match") {
+      const candidates: { id: string; templates: string[] }[] = Array.isArray(body.candidates) ? body.candidates : [];
+      return send(200, { id: candidates.find((c) => c.templates.includes(body.template))?.id ?? null });
+    }
     return send(404, { error: "not found" });
   });
 

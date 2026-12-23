@@ -1,25 +1,26 @@
 // The enrollment at the attendance post: the person types their ID number, has no fingerprint yet, so the post takes it right there:
-// three captures of one finger, then a confirmation (like logging in with a new account): the finger is read again and must be recognized
-// as the new one. The same confirmation catches a finger that is already registered under someone else. Pure: the reader and the server
-// are passed in, so it is tested with fakes (the real ones are in src/lib/reader.ts and the page).
-import type { Identified } from "@/lib/reader";
+// three captures of one finger. No extra "confirm" placement: each capture is checked as it comes, by comparing templates (no finger):
+//  - against everyone already registered: if it is someone else's finger, nothing is saved (duplicate);
+//  - from the second one on, against the previous captures: they must be the same finger, or that capture is asked again.
+// Pure: the reader and the server are passed in, so it is tested with fakes (the real ones are in src/lib/reader.ts and the page).
 import type { Candidate } from "./finger-flow";
 
 export const NEW_ID = "__new__";
-export const ENROLL = { captures: 3, tries: 3, rounds: 2, liftMs: 1200 };
+export const ENROLL = { captures: 3, tries: 3, liftMs: 1200 };
+/** What the person sees: one placement per capture. */
+export const PLACEMENTS = ENROLL.captures;
 
 export type EnrollState =
-  | { kind: "capture"; n: number; of: number; again: boolean }
-  | { kind: "verify"; again: boolean }
-  | { kind: "retry" }
-  | { kind: "saving" };
+  /** `again`: this placement did not work (nobody came, or it is not the same finger as the earlier ones). */
+  { kind: "capture"; n: number; of: number; again: boolean; mismatch: boolean } | { kind: "saving" };
 /** saved. duplicate: this finger is already someone else's. no-reader / offline: nothing answers (the post goes on with the ID number). failed: nothing usable after the tries. error: the server refused to save. */
 export type EnrollResult = "saved" | "duplicate" | "no-reader" | "offline" | "failed" | "error" | "cancelled";
 
 export type EnrollDeps = {
   /** One capture's template, or "timeout" if nobody placed a finger; throws if the reader does not answer. */
   capture: () => Promise<string>;
-  identify: (candidates: Candidate[]) => Promise<Identified>;
+  /** Whose template this is among the candidates, or null. Compares only: no finger is placed. Throws if the reader does not answer. */
+  match: (template: string, candidates: Candidate[]) => Promise<string | null>;
   /** The store's templates (everyone who already has one), or null if the server cannot be reached. */
   others: () => Promise<Candidate[] | null>;
   save: (templates: string[]) => Promise<boolean>;
@@ -31,54 +32,44 @@ export type EnrollDeps = {
 export async function enrollFlow(d: EnrollDeps): Promise<EnrollResult> {
   const others = await d.others();
   if (!others) return "offline";
-  for (let round = 0; round < ENROLL.rounds; round++) {
-    const templates: string[] = [];
-    for (let n = 1; n <= ENROLL.captures; n++) {
-      let got: string | null = null;
-      for (let t = 0; t < ENROLL.tries && !got; t++) {
-        if (d.cancelled()) return "cancelled";
-        d.onState({ kind: "capture", n, of: ENROLL.captures, again: t > 0 });
-        const r = await d.capture().catch(() => null);
-        if (r === null) return "no-reader";
-        if (r !== "timeout") got = r;
-      }
-      if (!got) return "failed";
-      templates.push(got);
-      await d.pause(ENROLL.liftMs); // time to lift the finger: the reader only takes a NEW one
-    }
-    let badCaptures = false;
-    for (let t = 0; t < ENROLL.tries && !badCaptures; t++) {
+  const templates: string[] = [];
+  for (let n = 1; n <= ENROLL.captures; n++) {
+    let got: string | null = null;
+    let mismatch = false;
+    for (let t = 0; t < ENROLL.tries && !got; t++) {
       if (d.cancelled()) return "cancelled";
-      d.onState({ kind: "verify", again: t > 0 });
-      const r = await d.identify([...others, { id: NEW_ID, templates }]).catch(() => null);
-      if (!r) return "no-reader";
-      if (r.id === NEW_ID) {
-        d.onState({ kind: "saving" });
-        return (await d.save(templates)) ? "saved" : "error";
+      d.onState({ kind: "capture", n, of: ENROLL.captures, again: t > 0, mismatch });
+      const r = await d.capture().catch(() => null);
+      if (r === null) return "no-reader";
+      if (r === "timeout") {
+        mismatch = false;
+        continue;
       }
-      if (r.id) return "duplicate";
-      if (r.reason === "nomatch") badCaptures = true;
+      const who = await d.match(r, templates.length ? [...others, { id: NEW_ID, templates }] : others).catch(() => "__error__");
+      if (who === "__error__") return "no-reader";
+      if (who && who !== NEW_ID) return "duplicate";
+      if (!who && templates.length) {
+        mismatch = true; // not the same finger as the earlier placements: this one does not count
+        continue;
+      }
+      got = r;
     }
-    if (!badCaptures) return "failed"; // nobody placed a finger for the confirmation
-    if (round < ENROLL.rounds - 1) {
-      d.onState({ kind: "retry" });
-      await d.pause(ENROLL.liftMs * 2);
-    }
+    if (!got) return "failed";
+    templates.push(got);
+    if (n < ENROLL.captures) await d.pause(ENROLL.liftMs); // time to lift the finger: the reader only takes a NEW one
   }
-  return "failed";
+  if (d.cancelled()) return "cancelled";
+  d.onState({ kind: "saving" });
+  return (await d.save(templates)) ? "saved" : "error";
 }
 
 export function enrollText(s: EnrollState): { title: string; hint: string } {
-  switch (s.kind) {
-    case "capture":
-      return s.again ? { title: `Pon el mismo dedo (${s.n} de ${s.of})`, hint: "No llegó. Apóyalo firme y quieto." } : { title: `Pon el dedo en el lector (${s.n} de ${s.of})`, hint: s.n === 1 ? "Usa el dedo con el que vas a marcar siempre." : "Levántalo y vuélvelo a poner, el mismo dedo." };
-    case "verify":
-      return { title: "Ahora pon el dedo una vez más", hint: s.again ? "No llegó. Apóyalo firme y quieto." : "Es para comprobar que quedó bien guardado." };
-    case "retry":
-      return { title: "No quedó bien", hint: "Vamos de nuevo, con calma." };
-    case "saving":
-      return { title: "Guardando…", hint: "" };
-  }
+  if (s.kind === "saving") return { title: "Guardando…", hint: "" };
+  // The count goes first in the hint, so the title stays short and the whole thing fits one line on a small screen.
+  const of = `${s.n} de ${s.of}`;
+  if (s.mismatch) return { title: "Pon el mismo dedo", hint: `${of} · No era el mismo dedo de antes. Usa siempre el mismo.` };
+  if (s.again) return { title: "Pon el mismo dedo", hint: `${of} · No llegó. Apóyalo firme y quieto.` };
+  return { title: "Pon el dedo en el lector", hint: `${of} · ${s.n === 1 ? "Usa el dedo con el que vas a marcar siempre." : "Levántalo y vuélvelo a poner, el mismo dedo."}` };
 }
 
 export const enrollEnd: Record<Exclude<EnrollResult, "saved" | "cancelled">, string> = {

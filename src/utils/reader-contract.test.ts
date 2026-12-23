@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import { startMock } from "../../scripts/mock-reader";
-import { captureTemplate, identifyFinger, readerUp } from "@/lib/reader";
+import { captureTemplate, identifyFinger, matchTemplate, readerUp } from "@/lib/reader";
 
 // The client the attendance page uses (src/lib/reader.ts) against the pretend reader, which speaks the contract of the tablet app.
 // The real one is checked the same way by hand (adb forward + curl, see estacion-android/README.md).
@@ -39,6 +39,12 @@ test("identify names the person whose template matches", async (t) => {
   if (!mock) return t.skip("port 8099 is busy");
   const [found] = await Promise.all([identifyFinger(people), place("maria")]);
   assert.deepEqual(found, { id: "maria" });
+});
+
+test("match compares a template already taken, with no finger", async (t) => {
+  if (!mock) return t.skip("port 8099 is busy");
+  assert.equal(await matchTemplate("mock:maria", people), "maria");
+  assert.equal(await matchTemplate("mock:nadie", people), null);
 });
 
 test("a finger that is nobody's is nomatch", async (t) => {

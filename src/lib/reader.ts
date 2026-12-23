@@ -18,3 +18,6 @@ export type Identified = { id: string | null; /** Without an id: "timeout" (nobo
 
 /** Waits for a finger and says whose it is among the candidates. */
 export const identifyFinger = (candidates: { id: string; templates: string[] }[]) => call<Identified>("/identify", { candidates });
+
+/** Compares a template already taken against the candidates (no finger is placed): who it is, or null. */
+export const matchTemplate = (template: string, candidates: { id: string; templates: string[] }[]) => call<{ id: string | null }>("/match", { template, candidates }).then((r) => r.id);

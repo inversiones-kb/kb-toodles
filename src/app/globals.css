@@ -6,6 +6,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --breakpoint-xs: 420px; /* the attendance post: below this it is a phone, not the wall tablet */
   --color-background: #121212;
   --color-layer-2: #1e1e1e;
   --color-layer-3: #292929;

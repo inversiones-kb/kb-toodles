@@ -21,7 +21,7 @@ const body = z.discriminatedUnion("action", [
   // Their first fingerprint, taken at the post (three captures of one finger, already confirmed by the screen). Only for someone with none.
   z.object({ action: z.literal("enroll"), doc_number: doc, templates: z.array(z.string().min(100).max(10_000)).min(1).max(5) }),
   z.object({ action: z.literal("identify"), employee_id: z.string().min(1).max(60).regex(/^[\w-]+$/) }),
-  z.object({ action: z.literal("register"), doc_number: doc, name: z.string().trim().min(1).max(60), last_name: z.string().trim().min(1).max(60), shift: z.enum(SHIFTS) }),
+  z.object({ action: z.literal("register"), doc_number: doc, name: z.string().trim().min(1).max(60), last_name: z.string().trim().min(1).max(60), shift: z.enum(SHIFTS), templates: z.array(z.string().min(100).max(10_000)).min(1).max(5) }),
   z.object({ action: z.literal("arrive"), doc_number: doc, cash_in: money, method: z.enum(["huella", "cedula"]).optional() }),
   z.object({ action: z.literal("expense"), doc_number: doc, amount: z.number().positive().max(1e9), concept: z.string().trim().max(80).optional() }),
   z.object({ action: z.literal("leave"), doc_number: doc, cash_out: money, method: z.enum(["huella", "cedula"]).optional() }),
@@ -66,9 +66,11 @@ export async function POST(request: Request) {
   const date = caracasDay(now);
 
   if (input.action === "register") {
+    // The person and their fingerprint are created together, only once the finger was taken: nobody is left half registered.
     if (current) return reply({ message: "Esa cédula ya está registrada." }, 409);
     const at = new Date();
-    await adminDb.collection("employees").add({
+    const ref = adminDb.collection("employees").doc();
+    await ref.set({
       name: input.name,
       last_name: input.last_name,
       doc_type: "V",
@@ -88,7 +90,10 @@ export async function POST(request: Request) {
       is_deleted: false,
       self_registered: true,
     });
-    return reply({ message: "Listo, ya estás registrado. Ahora marca tu llegada." });
+    await saveTemplates(ref.id, branch, input.templates, "puesto");
+    const label = `${input.name} ${input.last_name}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+    const employee = { name: input.name.split(" ")[0], label, finger: true, pending: false, shift: input.shift, doc_number: Number(input.doc_number) || 0 };
+    return reply({ employee, employee_id: ref.id, day: null, message: "Listo, ya estás registrado." });
   }
 
   if (!current) return reply({ unknown: true, message: input.action === "identify" ? "No encontramos a esa persona." : "No encontramos esa cédula." }, 404);
@@ -109,6 +114,8 @@ export async function POST(request: Request) {
   }
 
   if (input.action === "arrive") {
+    // The ID number alone is the way in only for someone with no fingerprint: whoever has one marks with it.
+    if ((input.method ?? "cedula") === "cedula" && (await hasTemplates(current.id))) return reply({ message: "Ya tienes tu huella registrada: marca con ella." }, 403);
     if (day?.in_at) return reply({ employee: person, day: summary(day), message: "Ya registraste tu llegada hoy." }, 409);
     const arrival = caracasTime(now);
     const next: Attendance = { employee_id: current.id, branch, date, shift, status: "PRESENT", justified: false, paid: false, arrival, late_min: minutesLate(shift, arrival), in_at: now.toISOString(), cash_in: input.cash_in, expenses: [], method_in: input.method ?? "cedula", source: "kiosk" };

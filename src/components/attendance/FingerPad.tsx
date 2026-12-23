@@ -1,8 +1,9 @@
 "use client";
 
 import { IconFingerprint, IconFingerprintOff } from "@tabler/icons-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { buzz } from "@/lib/haptic";
 import { identifyFinger, readerUp } from "@/lib/reader";
 import { type Candidate, type FingerState, fingerLoop, fingerText } from "@/utils/finger-flow";
 
@@ -13,6 +14,8 @@ type Props = {
   loadTemplates: () => Promise<Candidate[] | null>;
   onFound: (id: string) => Promise<boolean>;
   /** Every state of the pad, so the page can offer the ID number when the finger cannot be used and enroll only when the reader works. */
+  /** A message for the person (first sentence = title, the rest = hint): it takes the place of the pad's own text, in the amber of a warning, so it is read where the eyes already are and nothing moves. */
+  notice?: string | null;
   onState?: (s: FingerState) => void;
   /** Smaller, to leave room for the keypad. */
   compact?: boolean;
@@ -22,8 +25,9 @@ type Props = {
 const TEXT = { ok: "text-primary", warn: "text-warning", muted: "text-soft-light" } as const;
 const CIRCLE = { ok: "bg-primary/10 text-primary ring-primary/30", warn: "bg-warning/10 text-warning ring-warning/30", muted: "bg-layer-2 text-soft-light ring-soft-light/10" } as const;
 
-export function FingerPad({ active, loadTemplates, onFound, onState, compact }: Props) {
+export function FingerPad({ active, loadTemplates, onFound, onState, compact, notice }: Props) {
   const [state, setState] = useState<FingerState>("starting");
+  const [pulse, setPulse] = useState(0);
   // The loop runs once per activation; it always calls the latest versions of these.
   const load = useRef(loadTemplates);
   const found = useRef(onFound);
@@ -39,8 +43,15 @@ export function FingerPad({ active, loadTemplates, onFound, onState, compact }: 
       ready: readerUp,
       templates: () => load.current(),
       identify: identifyFinger,
-      onState: (s) => !stop && setState(s),
-      onFound: (id) => found.current(id),
+      onState: (s) => {
+        if (stop) return;
+        setState(s);
+        if (s === "nomatch") setPulse((n) => n + 1); // a finger was read and is nobody's
+      },
+      onFound: (id) => {
+        setPulse((n) => n + 1); // a finger was read and is somebody's
+        return found.current(id);
+      },
       pause: (ms) => new Promise((r) => setTimeout(r, ms)),
       cancelled: () => stop,
     });
@@ -55,34 +66,43 @@ export function FingerPad({ active, loadTemplates, onFound, onState, compact }: 
   useEffect(() => {
     onState?.(state);
   }, [state, onState]);
-  return <PadView tone={t.tone} wave={state === "waiting"} compact={compact} Icon={Icon} title={t.title} hint={t.hint} />;
+  const [noticeTitle, ...noticeHint] = notice ? notice.split(/(?<=[.!?])\s+/) : [];
+  if (noticeTitle) return <PadView tone="warn" compact={compact} pulse={pulse} Icon={Icon} title={noticeTitle} hint={noticeHint.join(" ")} />;
+  return <PadView tone={t.tone} wave={state === "waiting"} compact={compact} pulse={pulse} Icon={Icon} title={t.title} hint={t.hint} />;
 }
 
 /** The look shared by every screen of the post's pad (waiting, enrolling, results): a circle that carries the state, rings behind it, fixed-height text. */
-export function PadView({ tone, wave = false, compact = false, Icon, title, hint, children }: { tone: keyof typeof CIRCLE; wave?: boolean; compact?: boolean; Icon: typeof IconFingerprint; title: string; hint?: string; children?: ReactNode }) {
+export function PadView({ tone, wave = false, compact = false, pulse = 0, Icon, art, title, hint, children }: { tone: keyof typeof CIRCLE; wave?: boolean; compact?: boolean; /** Goes up by one each time the reader reads a finger: the circle answers with a bounce. */ pulse?: number; Icon: typeof IconFingerprint; art?: ReactNode; title: string; hint?: string; children?: ReactNode }) {
+  // The answer of the circle to a finger: a quick swell and settle, so the person knows the reader felt it, whatever comes next.
+  const bounce = useAnimationControls();
+  useEffect(() => {
+    if (pulse === 0) return;
+    buzz(tone === "warn" ? "warn" : "ok");
+    bounce.start({ scale: [1, 1.12, 0.97, 1.03, 1], transition: { duration: 0.55, ease: "easeOut" } });
+  }, [pulse, bounce]);
   return (
-    <div role="status" aria-live="polite" className={"relative flex flex-col items-center text-center transition-all duration-500 " + (compact ? "gap-5 " : "gap-8 ") + TEXT[tone]}>
-      {/* Rings that leave the circle, like the ridges of a fingerprint: barely there, and the color of the state. */}
+    <div role="status" aria-live="polite" className={"relative flex flex-col items-center text-center transition-all duration-500 " + (compact ? "gap-4 xs:gap-5 " : "gap-6 xs:gap-8 ") + TEXT[tone]}>
+      {/* Rings that leave the circle (their centre is the circle's: half of its height, so it follows the circle's own sizes), like the ridges of a fingerprint: barely there, and the color of the state. */}
       <span
         aria-hidden
-        className={"pointer-events-none absolute left-1/2 size-[2200px] transition-all duration-500 " + (compact ? "top-20" : "top-32") + " -translate-x-1/2 -translate-y-1/2 opacity-[0.22]"}
+        className={"pointer-events-none absolute left-1/2 size-[2200px] transition-all duration-500 " + (compact ? "top-14 xs:top-20" : "top-[88px] xs:top-32") + " -translate-x-1/2 -translate-y-1/2 opacity-[0.22]"}
         style={{ background: "repeating-radial-gradient(circle closest-side, transparent 0 26px, currentColor 26px 27px)", maskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)", WebkitMaskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)" }}
       />
-      <span className={"relative flex shrink-0 items-center justify-center rounded-full ring-4 transition-all duration-500 " + (compact ? "size-40 " : "size-64 ") + CIRCLE[tone]}>
+      <motion.span animate={bounce} className={"relative flex shrink-0 items-center justify-center rounded-full ring-4 transition-[width,height,background-color,color,box-shadow] duration-500 " + (compact ? "size-28 xs:size-40 " : "size-44 xs:size-64 ") + CIRCLE[tone]}>
         {wave && (
           <>
             <span className="absolute inset-0 rounded-full bg-primary/20" style={{ animation: "fp-wave 3s ease-out infinite" }} />
             <span className="absolute -inset-6 rounded-full ring-1 ring-primary/15" />
           </>
         )}
-        <Icon size={compact ? 76 : 120} stroke={1.25} className="relative" />
-      </span>
+        {art ?? <Icon stroke={1.25} className={"relative " + (compact ? "size-14 xs:size-[76px]" : "size-20 xs:size-[120px]")} />}
+      </motion.span>
       {/* Fixed height: a hint appearing or going away must never move the circle. */}
-      <div className={"relative text-light " + (compact ? "min-h-16" : "min-h-24")}>
+      <div className={"relative w-full max-w-xl text-balance break-words text-light " + (compact ? "min-h-16" : "min-h-24")}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={title + (hint ?? "")} className="flex flex-col gap-2" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
-            <p className={compact ? "text-3xl font-semibold" : "text-4xl font-semibold"}>{title}</p>
-            {hint && <p className={compact ? "text-lg text-soft-light" : "text-xl text-soft-light"}>{hint}</p>}
+            <p className={compact ? "text-xl font-medium xs:text-2xl" : "text-3xl font-semibold xs:text-4xl"}>{title}</p>
+            {hint && <p className={compact ? "text-base text-soft-light xs:text-lg" : "text-lg text-soft-light xs:text-xl"}>{hint}</p>}
           </motion.div>
         </AnimatePresence>
       </div>

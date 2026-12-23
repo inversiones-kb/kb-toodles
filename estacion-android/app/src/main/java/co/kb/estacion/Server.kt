@@ -8,6 +8,7 @@ import org.json.JSONObject
  *  GET  /health   -> {ok}
  *  POST /enroll   -> {template}                 one finger, base64
  *  POST /identify -> {id} | {id:null, reason}   {candidates:[{id, templates[]}]}
+ *  POST /match    -> {id} | {id:null}           {template, candidates:[...]}   compares a template already taken; no finger is placed
  * CORS answers only to the app's own origin.
  */
 /** What the server needs from the reader: the real one (Reader) or a fake in the tests. */
@@ -32,6 +33,12 @@ class Server(private val reader: FingerSource, private val origin: String, port:
         return res
     }
 
+    private fun candidatesOf(list: org.json.JSONArray?): List<Pair<String, List<ByteArray>>> = (0 until (list?.length() ?: 0)).map { i ->
+        val c = list!!.getJSONObject(i)
+        val ts = c.getJSONArray("templates")
+        c.getString("id") to (0 until ts.length()).map { java.util.Base64.getDecoder().decode(ts.getString(it)) }
+    }
+
     private fun route(s: IHTTPSession): Response {
         if (s.method == Method.OPTIONS) return newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
         // Always read the body first: answering before it is read leaves it on the connection and the next request fails.
@@ -46,15 +53,15 @@ class Server(private val reader: FingerSource, private val origin: String, port:
             }
             "/identify" -> {
                 if (!reader.isOpen) return json(Response.Status.SERVICE_UNAVAILABLE, JSONObject().put("error", "no reader"))
-                val list = JSONObject(files["postData"] ?: "{}").optJSONArray("candidates")
-                val candidates = (0 until (list?.length() ?: 0)).map { i ->
-                    val c = list!!.getJSONObject(i)
-                    val ts = c.getJSONArray("templates")
-                    c.getString("id") to (0 until ts.length()).map { java.util.Base64.getDecoder().decode(ts.getString(it)) }
-                }
+                val candidates = candidatesOf(JSONObject(files["postData"] ?: "{}").optJSONArray("candidates"))
                 val t = reader.capture(waitMs) ?: return json(Response.Status.OK, JSONObject().put("id", JSONObject.NULL).put("reason", "timeout"))
                 val id = reader.match(t, candidates)
                 json(Response.Status.OK, if (id != null) JSONObject().put("id", id) else JSONObject().put("id", JSONObject.NULL).put("reason", "nomatch"))
+            }
+            "/match" -> {
+                val o = JSONObject(files["postData"] ?: "{}")
+                val id = reader.match(java.util.Base64.getDecoder().decode(o.getString("template")), candidatesOf(o.optJSONArray("candidates")))
+                json(Response.Status.OK, JSONObject().put("id", id ?: JSONObject.NULL))
             }
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("error", "not found"))
         }

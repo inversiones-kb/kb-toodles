@@ -115,6 +115,13 @@ class ServerTest {
         assertEquals("maria", r.json.getString("id"))
     }
 
+    @Test fun matchComparesATemplateWithoutAnyFinger() {
+        val body = JSONObject(candidates("juan" to listOf("juan-1"), "maria" to listOf("maria-1"))).put("template", b64("maria-1")).toString()
+        assertEquals("maria", call("POST", "/match", body).json.getString("id"))
+        val other = JSONObject(candidates("juan" to listOf("juan-1"))).put("template", b64("stranger")).toString()
+        assertTrue(call("POST", "/match", other).json.isNull("id"))
+    }
+
     @Test fun anUnknownFingerIsNoMatch() {
         reader.fingers.put("stranger".toByteArray())
         val j = call("POST", "/identify", candidates("juan" to listOf("juan-1"))).json

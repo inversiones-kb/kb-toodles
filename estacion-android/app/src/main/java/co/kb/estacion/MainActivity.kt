@@ -9,6 +9,9 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.webkit.JavascriptInterface
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebResourceError
@@ -17,6 +20,18 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import fi.iki.elonen.NanoHTTPD
+
+/** What the page can ask of the tablet: a short buzz as the answer to a finger. Nothing else is exposed, and only our own address ever loads here. */
+class Haptics(private val vibrator: Vibrator?) {
+    /** `pattern` is a JSON-free list of milliseconds: "40" or "0,60,80,60" (wait, buzz, wait, buzz…). Capped, so a page can never leave it running. */
+    @JavascriptInterface
+    fun buzz(pattern: String) {
+        val v = vibrator ?: return
+        val ms = pattern.split(',').mapNotNull { it.trim().toLongOrNull()?.coerceIn(0, 400) }.take(8)
+        if (ms.isEmpty()) return
+        v.vibrate(if (ms.size == 1) VibrationEffect.createOneShot(ms[0], VibrationEffect.DEFAULT_AMPLITUDE) else VibrationEffect.createWaveform(ms.toLongArray(), -1))
+    }
+}
 
 /** Kiosk: the store's attendance page full screen, plus the local reader server it talks to. */
 class MainActivity : Activity() {
@@ -50,6 +65,7 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
+            addJavascriptInterface(Haptics(getSystemService(Vibrator::class.java)), "Haptics")
             settings.domStorageEnabled = true // the page keeps its key and its sign-in here
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW // https page -> http://127.0.0.1:8099
             webViewClient = object : WebViewClient() {
