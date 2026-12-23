@@ -14,9 +14,12 @@ import org.json.JSONObject
 /** What the server needs from the reader: the real one (Reader) or a fake in the tests. */
 interface FingerSource {
     val isOpen: Boolean
-    fun capture(timeoutMs: Long): ByteArray?
+    /** `recentMs`: a finger that arrived up to that long ago, while nobody was listening, still counts. */
+    fun capture(timeoutMs: Long, recentMs: Long = 0): ByteArray?
     fun match(capture: ByteArray, candidates: List<Pair<String, List<ByteArray>>>): String?
 }
+
+private const val RECENT_MS = 2_000L
 
 class Server(private val reader: FingerSource, private val origin: String, port: Int = 8099, private val waitMs: Long = 9_000) : NanoHTTPD("127.0.0.1", port) {
     private fun json(status: Response.IStatus, o: JSONObject) = newFixedLengthResponse(status, "application/json", o.toString())
@@ -57,7 +60,7 @@ class Server(private val reader: FingerSource, private val origin: String, port:
             "/identify" -> {
                 if (!reader.isOpen) return json(Response.Status.SERVICE_UNAVAILABLE, JSONObject().put("error", "no reader"))
                 val candidates = candidatesOf(JSONObject(files["postData"] ?: "{}").optJSONArray("candidates"))
-                val t = reader.capture(waitMs) ?: return json(Response.Status.OK, JSONObject().put("id", JSONObject.NULL).put("reason", "timeout"))
+                val t = reader.capture(waitMs, RECENT_MS) ?: return json(Response.Status.OK, JSONObject().put("id", JSONObject.NULL).put("reason", "timeout"))
                 val id = reader.match(t, candidates)
                 json(Response.Status.OK, if (id != null) JSONObject().put("id", id) else JSONObject().put("id", JSONObject.NULL).put("reason", "nomatch"))
             }

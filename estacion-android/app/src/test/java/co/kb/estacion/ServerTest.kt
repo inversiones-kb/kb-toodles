@@ -26,7 +26,7 @@ class ServerTest {
         val fingers = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
         val active = AtomicInteger()
         var maxActive = 0
-        override fun capture(timeoutMs: Long): ByteArray? {
+        override fun capture(timeoutMs: Long, recentMs: Long): ByteArray? {
             val now = active.incrementAndGet()
             synchronized(this) { maxActive = maxOf(maxActive, now) }
             try { return fingers.poll(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) } finally { active.decrementAndGet() }

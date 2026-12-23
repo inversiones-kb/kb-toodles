@@ -36,10 +36,13 @@ const summary = (a?: Attendance) =>
 
 export async function POST(request: Request) {
   if (!adminDb) return reply({ message: "No disponible" }, 503);
-  const branch = await postBranch(request);
-  if (!branch) return reply({ message: "Este computador no está autorizado como puesto de asistencia." }, 401);
+  // The post's own key, read once (each read of Firestore is ~100 ms on every tap of a finger).
+  const byKey = await kioskBranch(request.headers.get("x-kiosk-key"));
+  const asked = request.headers.get("x-branch");
+  if (byKey && asked && asked !== byKey) return reply({ message: "Este computador no está autorizado como puesto de asistencia." }, 401);
   // The post only works with its own key (a device authorized as the store's post): Verónica's payroll flow and the cashiers' computers stay as they are.
-  if (!(await kioskBranch(request.headers.get("x-kiosk-key")))) return reply({ message: "Por ahora la administradora toma la asistencia: avísale a ella." }, 403);
+  if (!byKey) return (await postBranch(request)) ? reply({ message: "Por ahora la administradora toma la asistencia: avísale a ella." }, 403) : reply({ message: "Este computador no está autorizado como puesto de asistencia." }, 401);
+  const branch = byKey;
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply({ message: "Revisa los datos." }, 400);
   const input = parsed.data;
@@ -100,9 +103,10 @@ export async function POST(request: Request) {
   const e = current.data() ?? {};
   if (e.status === "SUSPENDED") return reply({ message: "No puedes registrarte hoy: habla con la administradora." }, 403);
   const shift = (e.shift ?? "FULL") as PayShift;
-  const finger = input.action === "lookup" || input.action === "identify" || input.action === "enroll" ? await hasTemplates(current.id) : true;
+  const needsFinger = input.action === "lookup" || input.action === "identify" || input.action === "enroll";
+  // Both reads at once: they do not depend on each other.
+  const [finger, day] = await Promise.all([needsFinger ? hasTemplates(current.id) : true, readAttendance(current.id, date)]);
   const person = { name: String(e.name ?? "").split(" ")[0], label: `${e.name ?? ""} ${e.last_name ?? ""}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c: string) => c.toUpperCase()), finger, pending: e.status === "PENDING", shift, doc_number: Number(e.doc_number) || 0 };
-  const day = await readAttendance(current.id, date);
   const ref = attendanceRef(current.id, date);
 
   if (input.action === "lookup" || input.action === "identify") return reply({ employee: person, day: summary(day) });

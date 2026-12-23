@@ -37,7 +37,8 @@ class Reader(private val ctx: Context) : FingerSource {
     @Volatile override var isOpen = false
         private set
     private var sensor: FingerprintSensor? = null
-    private val captures = LinkedBlockingQueue<ByteArray>()
+    /** Templates the SDK produced, each with the moment it did: a finger placed while nobody was listening yet is still good for a moment. */
+    private val captures = LinkedBlockingQueue<Pair<ByteArray, Long>>()
     private val main = Handler(Looper.getMainLooper())
     private val usb get() = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
 
@@ -58,14 +59,14 @@ class Reader(private val ctx: Context) : FingerSource {
     private fun open(pid: Int) {
         var s: FingerprintSensor? = null
         try {
-            LogHelper.setLevel(Log.VERBOSE)
+            LogHelper.setLevel(Log.ERROR) // VERBOSE wrote ~80 lines a second while waiting for a finger
             val params = hashMapOf<String, Any>(ParameterHelper.PARAM_KEY_VID to VID, ParameterHelper.PARAM_KEY_PID to pid)
             s = FingprintFactory.createFingerprintSensor(ctx, TransportType.USB, params)
             s.open(0)
             s.setFingerprintCaptureListener(0, object : FingerprintCaptureListener {
                 override fun captureOK(img: ByteArray?) {}
                 override fun captureError(e: FingerprintException?) {}
-                override fun extractOK(template: ByteArray?) { template?.let { captures.offer(it.copyOf()) } }
+                override fun extractOK(template: ByteArray?) { template?.let { captures.offer(it.copyOf() to System.currentTimeMillis()) } }
                 override fun extractError(code: Int) {}
             })
             s.SetFingerprintExceptionListener(FingerprintExceptionListener {
@@ -103,13 +104,16 @@ class Reader(private val ctx: Context) : FingerSource {
      * Waits for one finger; null if nobody comes within the time. The newest request wins: an older one still waiting (its page moved on)
      * gives up, so it can never steal a finger meant for the new one. No lock: start() and close() must never wait behind a capture.
      */
-    override fun capture(timeoutMs: Long): ByteArray? {
+    override fun capture(timeoutMs: Long, recentMs: Long): ByteArray? {
         val mine = generation.incrementAndGet()
-        captures.clear()
+        // A finger that arrived while nobody listened (the pause between two rounds, the moment a message stays on screen) is kept for `recentMs`
+        // and answered now; anything older is forgotten. recentMs = 0: only a finger placed from now on (enrollment must never take an old one).
+        val oldest = System.currentTimeMillis() - recentMs
+        while (true) { val head = captures.peek() ?: break; if (head.second >= oldest) break else captures.poll() }
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (generation.get() != mine) return null
-            captures.poll(100, TimeUnit.MILLISECONDS)?.let { return it }
+            captures.poll(100, TimeUnit.MILLISECONDS)?.let { return it.first }
         }
         return null
     }

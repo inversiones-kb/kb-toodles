@@ -6,7 +6,7 @@ export type Candidate = { id: string; templates: string[] };
 /** starting: first check. no-reader: nothing answers on the tablet. offline: the server's templates cannot be read. no-prints: this store has none yet. */
 export type FingerState = "starting" | "no-reader" | "offline" | "no-prints" | "waiting" | "nomatch";
 
-export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 2500, afterRejected: 2500, afterError: 2000, idle: 300, retryReady: 500 };
+export const WAIT = { noReader: 3000, offline: 5000, noPrints: 5000, afterNoMatch: 1500, afterRejected: 1500, afterError: 2000, idle: 300, retryReady: 500 };
 /** A reader that misses once or twice (a slow answer, a USB hiccup) is not "disconnected": it must miss this many times in a row to be shown so. */
 export const READER_MISSES = 3;
 
