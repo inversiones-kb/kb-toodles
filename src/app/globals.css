@@ -167,3 +167,15 @@ button:disabled,
     opacity: 0;
   }
 }
+
+/* The attendance post: the name of whoever just took the screen comes in larger and pink, then settles. It is what changed, so it is what the eye goes to. */
+@keyframes name-in {
+  0% {
+    transform: scale(1.22);
+    color: var(--color-brand-primary);
+  }
+  100% {
+    transform: scale(1);
+    color: var(--color-light);
+  }
+}

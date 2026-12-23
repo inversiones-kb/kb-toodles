@@ -297,7 +297,8 @@ export default function AttendancePost() {
         {/* Each screen fades and slides in as the previous one leaves, so a change of step is felt and not a jump. */}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={step}
+            // Another person's finger on someone's own screen is a new card too: the first fades out with their data, the next one in.
+            key={hub ? `${step}:${person?.id ?? ""}` : step}
             className={step === "id" ? "h-dvh" : step === "enroll" ? "flex h-dvh items-center justify-center p-4 xs:p-6" : "mx-auto flex min-h-dvh w-full flex-col justify-center gap-4 p-4 xs:gap-5 xs:p-6 " + (step === "menu" && day ? "max-w-4xl" : "max-w-xl")}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -401,7 +402,9 @@ export default function AttendancePost() {
             <div className="flex items-center gap-4">
               <div className="flex size-20 shrink-0 items-center justify-center rounded-full bg-layer-3 text-3xl font-medium">{person.name.charAt(0)}</div>
               <div>
-                <h1 className="text-3xl font-semibold xs:text-4xl">Hola, {person.name}</h1>
+                <h1 className="origin-left text-3xl font-semibold xs:text-4xl" style={{ animation: "name-in 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both" }}>
+                  Hola, {person.name}
+                </h1>
                 <p className="text-lg text-soft-light">
                   Turno {SHIFT_MAP[person.shift].title.toLowerCase()} · {SHIFT_HOURS[person.shift]}
                 </p>
