@@ -60,7 +60,7 @@ export function FingerEnroll({ label, fresh, loadTemplates, save, onDone }: Prop
             No soy yo
           </Button>
           <Button className="h-20 text-xl" color="primary" onPress={() => setSure(true)}>
-            {fresh ? "Sí, registrar huella" : "Sí, soy yo"}
+            {fresh ? "Sí, registrar" : "Sí, soy yo"}
           </Button>
         </div>
       </div>

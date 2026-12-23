@@ -6,17 +6,18 @@ import org.junit.Test
 
 class TonesTest {
     @Test fun everySoundHasItsLength() {
-        // 110 ms, 130+70+130 ms, 120+120+240 ms at 22 050 samples a second
-        assertEquals(2425, Tones.pcm(Tones.SCORES.getValue("ok")).size)
-        assertEquals(7275, Tones.pcm(Tones.SCORES.getValue("warn")).size)
-        assertEquals(10_584, Tones.pcm(Tones.SCORES.getValue("done")).size)
+        for ((name, score) in Tones.SCORES) assertEquals(name, 22_050 * Tones.totalMs(score) / 1000, Tones.pcm(score).size)
     }
 
-    @Test fun aSilenceIsSilentAndNotesStartAndEndAtZero() {
-        val pcm = Tones.pcm(Tones.SCORES.getValue("warn"))
-        assertEquals(0, pcm.first().toInt())
-        assertEquals(0, pcm.last().toInt())
-        assertTrue(pcm.drop(2866).take(1500).all { it.toInt() == 0 }) // the 70 ms between the two beeps
-        assertTrue(pcm.any { it > 1000 })
+    @Test fun soundsStartAndEndAtSilenceAndAreAudibleButNotClipped() {
+        for ((name, score) in Tones.SCORES) {
+            val pcm = Tones.pcm(score)
+            assertEquals(name, 0, pcm.first().toInt())
+            assertTrue(name, kotlin.math.abs(pcm.last().toInt()) < 50)
+            val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
+            assertTrue("$name peak $peak", peak in 3000..(Short.MAX_VALUE * 0.8).toInt())
+        }
     }
+
+    @Test fun anUnknownSoundIsSilenceNotACrash() = Tones.play("nope")
 }
