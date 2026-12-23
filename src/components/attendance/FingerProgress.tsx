@@ -9,7 +9,7 @@ const GROUPS = [[1, 2], [3, 4], [0]];
 
 export function FingerProgress({ done }: { done: number }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round" className="relative size-20 xs:size-[120px]" aria-hidden>
+    <svg viewBox="0 0 24 24" fill="none" strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round" className="relative size-28 xs:size-40" aria-hidden>
       {STROKES.map((d, i) => (
         <path key={i} d={d} stroke="currentColor" strokeOpacity={0.28} />
       ))}

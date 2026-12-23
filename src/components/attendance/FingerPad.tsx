@@ -23,7 +23,9 @@ type Props = {
 
 // The circle carries the state with its color: pink while it waits for the finger, amber when it did not recognize it, gray when it cannot work.
 const TEXT = { ok: "text-primary", warn: "text-warning", muted: "text-soft-light" } as const;
-const CIRCLE = { ok: "bg-primary/10 text-primary ring-primary/30", warn: "bg-warning/10 text-warning ring-warning/30", muted: "bg-layer-2 text-soft-light ring-soft-light/10" } as const;
+// The disc is solid (the page's own color) with the tone's tint on top: a see-through disc would show the rings of the background through it.
+const TINT = "bg-background bg-[image:linear-gradient(color-mix(in_srgb,currentColor_10%,transparent),color-mix(in_srgb,currentColor_10%,transparent))]";
+const CIRCLE = { ok: TINT + " text-primary ring-primary/30", warn: TINT + " text-warning ring-warning/30", muted: "bg-layer-2 text-soft-light ring-soft-light/10" } as const;
 
 export function FingerPad({ active, loadTemplates, onFound, onState, compact, notice }: Props) {
   const [state, setState] = useState<FingerState>("starting");
@@ -89,13 +91,8 @@ export function PadView({ tone, wave = false, compact = false, pulse = 0, Icon, 
         style={{ background: "repeating-radial-gradient(circle closest-side, transparent 0 26px, currentColor 26px 27px)", maskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)", WebkitMaskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)" }}
       />
       <motion.span animate={bounce} className={"relative flex shrink-0 items-center justify-center rounded-full ring-4 transition-[width,height,background-color,color,box-shadow] duration-500 " + (compact ? "size-28 xs:size-40 " : "size-44 xs:size-64 ") + CIRCLE[tone]}>
-        {wave && (
-          <>
-            <span className="absolute inset-0 rounded-full bg-primary/20" style={{ animation: "fp-wave 3s ease-out infinite" }} />
-            <span className="absolute -inset-6 rounded-full ring-1 ring-primary/15" />
-          </>
-        )}
-        {art ?? <Icon stroke={1.25} className={"relative " + (compact ? "size-14 xs:size-[76px]" : "size-20 xs:size-[120px]")} />}
+        {wave && <span className="absolute inset-0 rounded-full bg-primary/20" style={{ animation: "fp-wave 3s ease-out infinite" }} />}
+        {art ?? <Icon stroke={1.25} className={"relative " + (compact ? "size-[72px] xs:size-[104px]" : "size-28 xs:size-40")} />}
       </motion.span>
       {/* Fixed height: a hint appearing or going away must never move the circle. */}
       <div className={"relative w-full max-w-xl text-balance break-words text-light " + (compact ? "min-h-16" : "min-h-24")}>
