@@ -75,6 +75,9 @@ export async function fingerLoop(d: FingerDeps) {
 /** What the pad says in each state. `tone` picks the color on screen. */
 export function fingerText(s: FingerState): { title: string; hint: string; tone: "ok" | "warn" | "muted" } {
   switch (s) {
+    // "starting" looks like "waiting": the first answer of the reader comes in a blink, and a "Preparando…" in gray that is replaced at once reads as a flicker.
+    // If the reader is not there, it says so after a few misses.
+    case "starting":
     case "waiting":
       return { title: "Pon tu dedo en el lector", hint: "", tone: "ok" };
     case "nomatch":
@@ -85,7 +88,5 @@ export function fingerText(s: FingerState): { title: string; hint: string; tone:
       return { title: "Sin conexión con el servidor", hint: "Reintentando…", tone: "muted" };
     case "no-prints":
       return { title: "Aún no hay huellas registradas", hint: "", tone: "muted" };
-    default:
-      return { title: "Preparando el lector…", hint: "", tone: "muted" };
   }
 }
