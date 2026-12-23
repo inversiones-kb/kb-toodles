@@ -88,7 +88,8 @@ export default function AttendancePost() {
     const t = setTimeout(() => setMessage(null), 8000);
     return () => clearTimeout(t);
   }, [step, message]);
-  const docOpen = showDoc || fingerOff || !!doc || !!message;
+  // The ID form opens only when asked for, when the finger cannot be used, or while something is typed: a notice on the pad (e.g. "no te reconocí") must not open it.
+  const docOpen = showDoc || fingerOff || !!doc;
   const readerWorks = padState === "waiting" || padState === "nomatch" || padState === "no-prints";
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
