@@ -94,6 +94,14 @@ test("the loop asks the post for the templates every round: the post answers fro
   assert.equal(r.calls.templates, 3);
 });
 
+test("a finger the post says to ignore (the person already on screen) keeps listening and shows nothing", async () => {
+  const r = await run({ script: [{ id: "juan" }, { id: "juan" }], onFound: async (id) => (r2.push(id), "ignore") });
+  assert.deepEqual(r2, ["juan", "juan"]);
+  assert.ok(!r.states.includes("nomatch"));
+  assert.equal(r.waits.filter((w) => w === WAIT.afterRejected).length, 0);
+});
+const r2: string[] = [];
+
 test("a person the server refuses goes back to waiting instead of ending the loop", async () => {
   const r = await run({ script: [{ id: "ghost" }, { id: "juan" }], onFound: async (id) => id === "juan" });
   assert.deepEqual(r.states, ["starting", "waiting", "nomatch", "waiting"]);

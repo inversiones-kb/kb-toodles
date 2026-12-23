@@ -95,7 +95,7 @@ export async function POST(request: Request) {
     });
     await saveTemplates(ref.id, branch, input.templates, "puesto");
     const label = `${input.name} ${input.last_name}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
-    const employee = { name: input.name.split(" ")[0], label, finger: true, pending: false, shift: input.shift, doc_number: Number(input.doc_number) || 0 };
+    const employee = { id: ref.id, name: input.name.split(" ")[0], label, finger: true, pending: false, shift: input.shift, doc_number: Number(input.doc_number) || 0 };
     return reply({ employee, employee_id: ref.id, day: null, message: "Listo, ya estás registrado." });
   }
 
@@ -106,7 +106,7 @@ export async function POST(request: Request) {
   const needsFinger = input.action === "lookup" || input.action === "identify" || input.action === "enroll";
   // Both reads at once: they do not depend on each other.
   const [finger, day] = await Promise.all([needsFinger ? hasTemplates(current.id) : true, readAttendance(current.id, date)]);
-  const person = { name: String(e.name ?? "").split(" ")[0], label: `${e.name ?? ""} ${e.last_name ?? ""}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c: string) => c.toUpperCase()), finger, pending: e.status === "PENDING", shift, doc_number: Number(e.doc_number) || 0 };
+  const person = { id: current.id, name: String(e.name ?? "").split(" ")[0], label: `${e.name ?? ""} ${e.last_name ?? ""}`.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c: string) => c.toUpperCase()), finger, pending: e.status === "PENDING", shift, doc_number: Number(e.doc_number) || 0 };
   const ref = attendanceRef(current.id, date);
 
   if (input.action === "lookup" || input.action === "identify") return reply({ employee: person, day: summary(day) });

@@ -5,7 +5,8 @@ import { useAuthStore } from "@/app/context/AuthProvider";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { authFetch } from "@/lib/auth-fetch";
 import { FingerEnroll } from "@/components/attendance/FingerEnroll";
-import { FingerPad } from "@/components/attendance/FingerPad";
+import { feel } from "@/lib/haptic";
+import { FingerPad, useFingerLoop } from "@/components/attendance/FingerPad";
 import { NumberPad } from "@/components/attendance/NumberPad";
 import { enrollEnd, type EnrollResult } from "@/utils/finger-enroll";
 import type { FingerState } from "@/utils/finger-flow";
@@ -23,7 +24,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // The admin authorizes the computer once, from Nómina; without that key nothing here works.
 
 type Day = { arrival: string; late_min: number; cash_in: number; expenses: { amount: number; concept: string }[]; leave: string | null; cash_out: number | null; request: { kind: "END" | "LUNCH_OUT" | "LUNCH_BACK"; at: string } | null; lunch: boolean; breaks: number };
-type Person = { name: string; label?: string; finger?: boolean; pending: boolean; shift: Shift; doc_number?: number };
+type Person = { id?: string; name: string; label?: string; finger?: boolean; pending: boolean; shift: Shift; doc_number?: number };
 type Answer = {
   success: boolean;
   message?: string;
@@ -118,14 +119,14 @@ export default function AttendancePost() {
     setMethod("cedula");
     setShowDoc(false);
   }, []);
-  // After a result or a minute without touching anything, back to the start so the next person never sees someone else's data.
+  // After a result or ten seconds without touching anything, back to the start so the next person never sees someone else's data.
   useEffect(() => {
     if (idle.current) clearTimeout(idle.current);
     // On a register's computer (a cashier is signed in) the post hands the screen back to the register when it is done or left alone.
     const toRegister = () => router.replace("/");
     if (step === "id") {
       if (access?.session && !isAdmin) idle.current = setTimeout(toRegister, 45_000);
-    } else idle.current = setTimeout(step === "done" && access?.session && !isAdmin ? toRegister : reset, step === "done" ? 8_000 : step === "enroll" ? 180_000 : 60_000);
+    } else idle.current = setTimeout(step === "done" && access?.session && !isAdmin ? toRegister : reset, step === "done" ? 8_000 : step === "enroll" ? 180_000 : 10_000);
     return () => {
       if (idle.current) clearTimeout(idle.current);
     };
@@ -247,6 +248,29 @@ export default function AttendancePost() {
     return true;
   };
 
+  // While someone's own screen is open the reader keeps listening: the same finger is nothing new; another person's finger takes the screen to
+  // that person (never two people's data mixed); a finger that is nobody's leaves to the start, where the pad says so.
+  const hub = step === "menu" || step === "arrive" || step === "leave";
+  useFingerLoop({
+    active: hub,
+    restartOn: person?.id,
+    loadTemplates,
+    onFound: async (id) => {
+      if (id === person?.id) return "ignore";
+      setAmount("");
+      setConcept("");
+      const taken = await onFinger(id);
+      if (taken) feel("ok");
+      return taken;
+    },
+    onState: (s) => {
+      if (s !== "nomatch") return;
+      feel("warn");
+      reset();
+      setMessage("No te reconocí. Intenta otra vez.");
+    },
+  });
+
   if (!access) return null;
   // A computer authorized for one store that opens the other one's address goes to its own.
   const keyBranch = access.key?.split(":")[0];
@@ -325,6 +349,11 @@ export default function AttendancePost() {
           <>
             <h1 className="text-3xl font-semibold xs:text-4xl">Primera vez</h1>
             <p className="text-lg text-soft-light">No te encontramos. Escribe tu nombre y después registras tu huella; la administradora completará el resto.</p>
+            {/* The names come first, at the top: the Android keyboard rises from the bottom and must not cover them. */}
+            <div className="grid grid-cols-2 gap-3">
+              <Input size="lg" label="Nombre" value={reg.name} onValueChange={(v) => setReg((r) => ({ ...r, name: v }))} maxLength={60} {...nameField} enterKeyHint="next" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), lastRef.current?.focus())} />
+              <Input ref={lastRef} size="lg" label="Apellido" value={reg.last_name} onValueChange={(v) => setReg((r) => ({ ...r, last_name: v }))} maxLength={60} {...nameField} enterKeyHint="go" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), reg.name.trim() && reg.last_name.trim() && !busy && startRegister())} />
+            </div>
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-layer-2 p-4">
               <div>
                 <p className="text-sm text-soft-light">Tu cédula</p>
@@ -335,10 +364,6 @@ export default function AttendancePost() {
               </Button>
             </div>
             <p className="text-sm text-soft-light">Revisa que esté bien escrita: con esa cédula quedas registrado.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <Input size="lg" label="Nombre" value={reg.name} onValueChange={(v) => setReg((r) => ({ ...r, name: v }))} maxLength={60} {...nameField} enterKeyHint="next" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), lastRef.current?.focus())} />
-              <Input ref={lastRef} size="lg" label="Apellido" value={reg.last_name} onValueChange={(v) => setReg((r) => ({ ...r, last_name: v }))} maxLength={60} {...nameField} enterKeyHint="go" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), reg.name.trim() && reg.last_name.trim() && !busy && startRegister())} />
-            </div>
             <div className="flex flex-col gap-2">
               <p className="flex items-baseline justify-between gap-3 text-base text-soft-light">
                 Tu turno

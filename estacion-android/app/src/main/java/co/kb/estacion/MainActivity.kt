@@ -21,8 +21,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import fi.iki.elonen.NanoHTTPD
 
-/** What the page can ask of the tablet: a short buzz as the answer to a finger. Nothing else is exposed, and only our own address ever loads here. */
+/** What the page can ask of the tablet: a short buzz and a short sound as the answer to a finger. Nothing else is exposed, and only our own address ever loads here. */
 class Haptics(private val vibrator: Vibrator?) {
+    /** `kind`: "ok", "warn" or "done" (see Tones). Anything else is silence. */
+    @JavascriptInterface
+    fun tone(kind: String) = Tones.play(kind)
+
     /** `pattern` is a JSON-free list of milliseconds: "40" or "0,60,80,60" (wait, buzz, wait, buzz…). Capped, so a page can never leave it running. */
     @JavascriptInterface
     fun buzz(pattern: String) {

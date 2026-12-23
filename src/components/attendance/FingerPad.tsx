@@ -3,7 +3,7 @@
 import { IconFingerprint, IconFingerprintOff } from "@tabler/icons-react";
 import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { buzz } from "@/lib/haptic";
+import { feel } from "@/lib/haptic";
 import { identifyFinger, readerUp } from "@/lib/reader";
 import { type Candidate, type FingerState, fingerLoop, fingerText } from "@/utils/finger-flow";
 
@@ -12,7 +12,7 @@ import { type Candidate, type FingerState, fingerLoop, fingerText } from "@/util
 type Props = {
   active: boolean;
   loadTemplates: () => Promise<Candidate[] | null>;
-  onFound: (id: string) => Promise<boolean>;
+  onFound: (id: string) => Promise<boolean | "ignore">;
   /** Every state of the pad, so the page can offer the ID number when the finger cannot be used and enroll only when the reader works. */
   /** A message for the person (first sentence = title, the rest = hint): it takes the place of the pad's own text, in the amber of a warning, so it is read where the eyes already are and nothing moves. */
   notice?: string | null;
@@ -27,15 +27,22 @@ const TEXT = { ok: "text-primary", warn: "text-warning", muted: "text-soft-light
 const TINT = "bg-background bg-[image:linear-gradient(color-mix(in_srgb,currentColor_10%,transparent),color-mix(in_srgb,currentColor_10%,transparent))]";
 const CIRCLE = { ok: TINT + " text-primary ring-primary/30", warn: TINT + " text-warning ring-warning/30", muted: "bg-layer-2 text-soft-light ring-soft-light/10" } as const;
 
-export function FingerPad({ active, loadTemplates, onFound, onState, compact, notice }: Props) {
+/**
+ * The reader's loop as a hook: it listens while `active`, restarts when `restartOn` changes, and answers with the state and a counter that
+ * goes up each time a finger was read (the circle bounces, the tablet buzzes). Used by the pad on the main screen and, without any pad,
+ * to watch for another finger while someone's own screen is open.
+ */
+export function useFingerLoop({ active, restartOn, loadTemplates, onFound, onState }: { active: boolean; restartOn?: string; loadTemplates: () => Promise<Candidate[] | null>; onFound: (id: string) => Promise<boolean | "ignore">; onState?: (s: FingerState) => void }) {
   const [state, setState] = useState<FingerState>("starting");
   const [pulse, setPulse] = useState(0);
   // The loop runs once per activation; it always calls the latest versions of these.
   const load = useRef(loadTemplates);
   const found = useRef(onFound);
+  const report = useRef(onState);
   useEffect(() => {
     load.current = loadTemplates;
     found.current = onFound;
+    report.current = onState;
   });
 
   useEffect(() => {
@@ -48,6 +55,7 @@ export function FingerPad({ active, loadTemplates, onFound, onState, compact, no
       onState: (s) => {
         if (stop) return;
         setState(s);
+        report.current?.(s);
         if (s === "nomatch") setPulse((n) => n + 1); // a finger was read and is nobody's
       },
       onFound: (id) => {
@@ -60,26 +68,27 @@ export function FingerPad({ active, loadTemplates, onFound, onState, compact, no
     return () => {
       stop = true;
     };
-  }, [active]);
+  }, [active, restartOn]);
+  return { state, pulse };
+}
 
+export function FingerPad({ active, loadTemplates, onFound, onState, compact, notice }: Props) {
+  const { state, pulse } = useFingerLoop({ active, loadTemplates, onFound, onState });
   const t = fingerText(state);
   const off = state === "no-reader" || state === "no-prints" || state === "offline";
   const Icon = off ? IconFingerprintOff : IconFingerprint;
-  useEffect(() => {
-    onState?.(state);
-  }, [state, onState]);
   const [noticeTitle, ...noticeHint] = notice ? notice.split(/(?<=[.!?])\s+/) : [];
   if (noticeTitle) return <PadView tone="warn" compact={compact} pulse={pulse} Icon={Icon} title={noticeTitle} hint={noticeHint.join(" ")} />;
   return <PadView tone={t.tone} wave={state === "waiting"} compact={compact} pulse={pulse} Icon={Icon} title={t.title} hint={t.hint} />;
 }
 
 /** The look shared by every screen of the post's pad (waiting, enrolling, results): a circle that carries the state, rings behind it, fixed-height text. */
-export function PadView({ tone, wave = false, compact = false, pulse = 0, Icon, art, title, hint, children }: { tone: keyof typeof CIRCLE; wave?: boolean; compact?: boolean; /** Goes up by one each time the reader reads a finger: the circle answers with a bounce. */ pulse?: number; Icon: typeof IconFingerprint; art?: ReactNode; title: string; hint?: string; children?: ReactNode }) {
+export function PadView({ tone, wave = false, compact = false, pulse = 0, celebrate = false, Icon, art, title, hint, children }: { tone: keyof typeof CIRCLE; wave?: boolean; compact?: boolean; /** Goes up by one each time the reader reads a finger: the circle answers with a bounce. */ pulse?: number; /** The pulse is for something saved: the longer chime. */ celebrate?: boolean; Icon: typeof IconFingerprint; art?: ReactNode; title: string; hint?: string; children?: ReactNode }) {
   // The answer of the circle to a finger: a quick swell and settle, so the person knows the reader felt it, whatever comes next.
   const bounce = useAnimationControls();
   useEffect(() => {
     if (pulse === 0) return;
-    buzz(tone === "warn" ? "warn" : "ok");
+    feel(tone === "warn" ? "warn" : celebrate ? "done" : "ok");
     bounce.start({ scale: [1, 1.12, 0.97, 1.03, 1], transition: { duration: 0.55, ease: "easeOut" } });
   }, [pulse, bounce]);
   return (

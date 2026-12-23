@@ -17,7 +17,8 @@ export type FingerDeps = {
   identify: (candidates: Candidate[]) => Promise<Identified>;
   onState: (s: FingerState) => void;
   /** A finger was recognized as this person: true if the post took it (the loop ends), false if the server refused it (the loop goes on). */
-  onFound: (id: string) => Promise<boolean>;
+  /** true: accepted, the loop ends. "ignore": a finger that needs no answer (the person already on screen): keep listening, nothing to show. false: refused. */
+  onFound: (id: string) => Promise<boolean | "ignore">;
   pause: (ms: number) => Promise<void>;
   cancelled: () => boolean;
 };
@@ -55,8 +56,13 @@ export async function fingerLoop(d: FingerDeps) {
     }
     misses = 0;
     if (found.id) {
-      if (await d.onFound(found.id)) return;
+      const answer = await d.onFound(found.id);
+      if (answer === true) return;
       if (d.cancelled()) return;
+      if (answer === "ignore") {
+        await d.pause(WAIT.idle);
+        continue;
+      }
       d.onState("nomatch");
       await d.pause(WAIT.afterRejected);
     } else if (found.reason === "nomatch") {

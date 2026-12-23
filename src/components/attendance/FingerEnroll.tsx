@@ -67,7 +67,7 @@ export function FingerEnroll({ label, fresh, loadTemplates, save, onDone }: Prop
     );
 
   // The fingerprint is complete before it says so: all three ridges stay drawn.
-  if (end === "saved") return <PadView tone="ok" pulse={1} Icon={IconCheck} art={<FingerProgress done={PLACEMENTS} />} title="Listo, tu huella quedó registrada" />;
+  if (end === "saved") return <PadView tone="ok" pulse={1} celebrate Icon={IconCheck} art={<FingerProgress done={PLACEMENTS} />} title="Listo, tu huella quedó registrada" />;
 
   if (end)
     return (
