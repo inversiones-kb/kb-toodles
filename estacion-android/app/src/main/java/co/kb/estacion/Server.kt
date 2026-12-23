@@ -23,6 +23,9 @@ class Server(private val reader: FingerSource, private val origin: String, port:
 
     override fun serve(s: IHTTPSession): Response {
         val res = try { route(s) } catch (e: Exception) { json(Response.Status.INTERNAL_ERROR, JSONObject().put("error", e.message ?: "error")) }
+        // One request per connection: a capture can hold a request for seconds, and a kept-alive connection that the server closes meanwhile
+        // fails the page's next request ("invalid HTTP response"). It is loopback: opening a new one costs nothing.
+        res.closeConnection(true)
         if (s.headers["origin"] == origin) {
             res.addHeader("Access-Control-Allow-Origin", origin)
             res.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")

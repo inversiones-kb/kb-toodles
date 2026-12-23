@@ -85,6 +85,11 @@ class ServerTest {
         assertNull(call("GET", "/health").headers["access-control-allow-origin"])
     }
 
+    @Test fun everyAnswerClosesItsConnection() {
+        assertEquals("close", call("GET", "/health").headers["connection"])
+        assertEquals("close", call("POST", "/match", candidates()).headers["connection"])
+    }
+
     @Test fun preflightIsAnsweredWithNoContent() {
         val r = call("OPTIONS", "/identify", origin = origin)
         assertEquals(204, r.code)

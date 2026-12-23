@@ -84,10 +84,10 @@ export function PadView({ tone, wave = false, compact = false, pulse = 0, Icon, 
   }, [pulse, bounce]);
   return (
     <div role="status" aria-live="polite" className={"relative flex flex-col items-center text-center transition-all duration-500 " + (compact ? "gap-4 xs:gap-5 " : "gap-6 xs:gap-8 ") + TEXT[tone]}>
-      {/* Rings that leave the circle (their centre is the circle's: half of its height, so it follows the circle's own sizes), like the ridges of a fingerprint: barely there, and the color of the state. */}
+      {/* Rings that leave the circle (their centre is the circle's: half of its height, so it follows the circle's own sizes), like the ridges of a fingerprint: barely there, and the color of the state. The fade is a share of the box, so on a phone the box is half as big: the rings still die out before the edge of the screen. Gray ones are fainter than the colored ones (light gray reads brighter). */}
       <span
         aria-hidden
-        className={"pointer-events-none absolute left-1/2 size-[2200px] transition-all duration-500 " + (compact ? "top-14 xs:top-20" : "top-[88px] xs:top-32") + " -translate-x-1/2 -translate-y-1/2 opacity-[0.22]"}
+        className={"pointer-events-none absolute left-1/2 size-[1100px] transition-all xs:size-[2200px] duration-500 " + (compact ? "top-14 xs:top-20" : "top-[88px] xs:top-32") + " -translate-x-1/2 -translate-y-1/2 " + (tone === "muted" ? "opacity-[0.18]" : "opacity-[0.28]")}
         style={{ background: "repeating-radial-gradient(circle closest-side, transparent 0 26px, currentColor 26px 27px)", maskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)", WebkitMaskImage: "radial-gradient(circle closest-side, #000 12%, rgba(0,0,0,0.4) 24%, transparent 42%)" }}
       />
       <motion.span animate={bounce} className={"relative flex shrink-0 items-center justify-center rounded-full ring-4 transition-[width,height,background-color,color,box-shadow] duration-500 " + (compact ? "size-28 xs:size-40 " : "size-44 xs:size-64 ") + CIRCLE[tone]}>
