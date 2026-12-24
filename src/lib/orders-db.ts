@@ -11,8 +11,7 @@ export const MEMORY_COLLECTION = "product_memory";
  * Remembers what an order taught us about each product (links, unit, pieces per bundle, name,
  * block, last cost/supplier/quantity). Called when the order is sent, so drafts never pollute it.
  */
-export async function rememberOrder(db: Firestore, order: Pick<OrderBody, "supplier" | "lines">) {
-  const at = new Date().toISOString();
+export async function rememberOrder(db: Firestore, order: Pick<OrderBody, "supplier" | "lines">, at = new Date().toISOString()) {
   const supplier = order.supplier.trim();
   const key = supplierKey(supplier);
   const batch = db.batch();

@@ -32,6 +32,8 @@ export type InvoiceLine = {
   piezas?: number | null;
   /** Sale price of one piece, in COP. */
   precio_venta?: number | null;
+  /** Linked product only, optional: the name it must take in ADN (empty = it keeps its own). */
+  nombre_nuevo?: string | null;
 };
 
 export type InvoiceImport = {
@@ -48,11 +50,18 @@ export type InvoiceImport = {
   photo_path: string;
   photo_type: string;
   order_id?: string | null;
-  /** Pesos per dollar for this invoice's supplier: drives the peso hints and the order's costs. Missing = DEFAULT_RATE; null = none. */
+  /** Pesos per dollar of this invoice (dollar invoices only): drives the peso hints and the order's costs. Missing = DEFAULT_RATE; null = none. */
   tasa?: number | null;
 };
 
 export const DEFAULT_RATE = 3600;
+
+/** The currency the invoice is written in: dollars unless it says pesos (the model wrote "COP", "pesos"...). */
+export type InvoiceCurrency = "USD" | "COP";
+export const currencyOf = (inv: Pick<InvoiceImport, "moneda">): InvoiceCurrency => (/^(cop|peso)/i.test((inv.moneda ?? "").trim()) ? "COP" : "USD");
+/** Pesos per unit of the invoice's currency: 1 for a peso invoice; for dollars its own rate, or `fallback` when none was set (null = no rate known). */
+export const pesosPer = (inv: Pick<InvoiceImport, "moneda" | "tasa">, fallback: number | null = DEFAULT_RATE): number | null =>
+  currencyOf(inv) === "COP" ? 1 : inv.tasa === undefined ? fallback : inv.tasa;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -159,20 +168,21 @@ export function orderLinesOf(invoices: InvoiceImport[], rate: number | null, new
   for (const inv of invoices) {
     const branch = inv.branch;
     if (!branch) continue;
+    const perUnit = pesosPer(inv, rate);
     for (const l of inv.lineas) {
       if (!l.cantidad || l.cantidad <= 0) continue;
       const unit = lineUnit(l);
       const price = unitPrice(l);
       const key = `${normalizeName(l.descripcion)}|${unit}`;
       const ref = referenceOf(l.descripcion);
-      const note = [`Factura ${inv.numero || "s/n"}`,ref ? `ref ${ref}` : "", price != null ? `${inv.moneda || "USD"} ${r2(price)}/${unit}` : "", l.nuevo ? `PRODUCTO NUEVO${l.departamento ? ` · depto ${l.departamento}` : ""}` : "", l.nota ?? ""].filter(Boolean).join(" · ").slice(0, 200);
+      const note = [`Factura ${inv.numero || "s/n"}`,ref ? `ref ${ref}` : "", price != null ? `${currencyOf(inv)} ${r2(price)}/${unit}` : "", l.nuevo ? `PRODUCTO NUEVO${l.departamento ? ` · depto ${l.departamento}` : ""}` : "", l.nota ?? ""].filter(Boolean).join(" · ").slice(0, 200);
       // Same product of ours in the same store (a linked code, or the same new name): the quantities add up, supplier references only go to the note.
       const name = l.link ? "" : l.nuevo && l.nombre?.trim() ? normalizeName(l.nombre) : "";
       const pk = l.link ? `${branch}|${l.link.code}|${unit}` : name ? `${branch}|new|${name}|${l.departamento ?? ""}|${l.precio_venta ?? ""}|${unit}` : "";
       const same = pk ? mine.get(pk) : undefined;
       if (same) {
         const before = Object.values(same.qty).reduce((a, b) => a + (b ?? 0), 0);
-        const cost = price != null && rate ? Math.round(price * rate) : null;
+        const cost = price != null && perUnit ? Math.round(price * perUnit) : null;
         if (same.cost != null && cost != null) same.cost = Math.round((same.cost * before + cost * l.cantidad) / (before + l.cantidad));
         same.qty[branch] = (same.qty[branch] ?? 0) + l.cantidad;
         const ref = referenceOf(l.descripcion);
@@ -189,13 +199,13 @@ export function orderLinesOf(invoices: InvoiceImport[], rate: number | null, new
       }
       const line: OrderLine = {
         id: newId(),
-        description: (l.link?.name ?? (l.nuevo && l.nombre?.trim() ? l.nombre : l.descripcion)).slice(0, 200),
+        description: (l.link ? l.nombre_nuevo?.trim() || l.link.name : l.nuevo && l.nombre?.trim() ? l.nombre : l.descripcion).slice(0, 200),
         group: l.nuevo && l.departamento ? categoryName(branch, l.departamento) : "",
         links: l.link ? { [branch]: l.link } : {},
         qty: { [branch]: l.cantidad },
         unit,
         pieces_per_unit: unit === "und" ? null : (l.piezas ?? (unit === "doc" ? 12 : null)),
-        cost: price != null && rate ? Math.round(price * rate) : null,
+        cost: price != null && perUnit ? Math.round(price * perUnit) : null,
         price: l.precio_venta ?? null,
         note,
       };
@@ -203,6 +213,57 @@ export function orderLinesOf(invoices: InvoiceImport[], rate: number | null, new
       open.set(key, line);
       if (pk) mine.set(pk, line);
     }
+  }
+  return out;
+}
+
+const words = (d: string) => new Set(normalizeName(stripReference(d)).split(/[^\p{L}\p{N}]+/u).map((w) => w.replace(/S$/i, "")).filter((w) => w.length > 2 && !/^(set|peque[ñn][oa]|grande|median[oa])$/i.test(w)));
+
+/** The rows of the OTHER store's invoices of the same supplier that read like this one (best first): what was done with them there. */
+export function otherStoreLines(l: InvoiceLine, branch: BusinessBranch, invoices: Pick<InvoiceImport, "branch" | "proveedor" | "lineas">[], supplier: string): InvoiceLine[] {
+  const mine = words(l.descripcion);
+  const group = supplierGroup(supplier);
+  return invoices
+    .filter((i) => i.branch && i.branch !== branch && supplierGroup(i.proveedor) === group)
+    .flatMap((i) => i.lineas)
+    .filter((x) => x.link || (x.nuevo && x.nombre?.trim()))
+    .map((x) => {
+      const theirs = words(x.descripcion);
+      const same = [...mine].filter((w) => theirs.has(w)).length;
+      const cost = unitPrice(l) != null && unitPrice(l) === unitPrice(x) ? 0.1 : 0;
+      return { x, score: same ? (2 * same) / (mine.size + theirs.size) + cost : 0 };
+    })
+    .filter((m) => m.score >= 0.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((m) => m.x);
+}
+
+/**
+ * Adds one store's lines to an order that already has the other store's. Two lines become one only when the products are
+ * linked and unit, pieces, cost and price agree; anything else stays on its own line, so no figure changes.
+ */
+export function joinStores(base: OrderLine[], extra: OrderLine[], paired: (colon: string, laFria: string) => boolean): OrderLine[] {
+  const out = base.map((l) => ({ ...l, qty: { ...l.qty }, links: { ...l.links } }));
+  for (const line of extra) {
+    const branch = (Object.keys(line.qty) as BusinessBranch[])[0];
+    const other: BusinessBranch = branch === "colon" ? "la-fria" : "colon";
+    const mine = line.links[branch];
+    const twin = mine
+      ? out.find((l) => {
+          const theirs = l.links[other];
+          if (!theirs || l.qty[branch] || l.unit !== line.unit) return false;
+          if (l.pieces_per_unit !== line.pieces_per_unit || l.cost !== line.cost || l.price !== line.price) return false;
+          return branch === "colon" ? paired(mine.code, theirs.code) : paired(theirs.code, mine.code);
+        })
+      : undefined;
+    if (!twin) {
+      out.push(line);
+      continue;
+    }
+    twin.qty[branch] = line.qty[branch];
+    twin.links[branch] = mine;
+    twin.note = `${twin.note} | ${line.note}`.slice(0, 200);
   }
   return out;
 }

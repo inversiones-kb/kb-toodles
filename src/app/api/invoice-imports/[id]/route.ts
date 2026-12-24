@@ -25,6 +25,7 @@ const lineSchema = z.object({
   departamento: z.string().regex(/^\d{2}$/).nullable().optional(),
   piezas: num.optional(),
   precio_venta: num.optional(),
+  nombre_nuevo: z.string().max(80).nullable().optional(),
 });
 const body = z.object({
   branch: z.enum(BUSINESS_BRANCHES).nullable(),
@@ -33,6 +34,7 @@ const body = z.object({
   fecha: z.string().max(10),
   total_factura: num,
   tasa: num.optional(),
+  moneda: z.enum(["USD", "COP"]).optional(),
   lineas: z.array(lineSchema).max(400),
 });
 

@@ -341,7 +341,18 @@ export default function InventoryPage() {
           )}
         </div>
 
-        <ProductStats branch={statsFor?.branch ?? branch} product={statsFor?.product ?? null} onClose={() => setStatsFor(null)} />
+        <ProductStats
+          branch={statsFor?.branch ?? branch}
+          product={statsFor?.product ?? null}
+          twin={(() => {
+            if (!statsFor) return null;
+            const mine = statsFor.branch === branch;
+            const p = (mine ? products : otherProducts)?.find((x) => x.code === statsFor.product.code);
+            const t = p && (mine ? pairing : otherPairing).twinFor(p);
+            return t ? { store: BUSINESS_BRANCH_MAP[mine ? other : branch].title, code: t.code, name: t.name } : null;
+          })()}
+          onClose={() => setStatsFor(null)}
+        />
         <BulkOrder
           isOpen={bulk !== null}
           onClose={() => setBulk(null)}

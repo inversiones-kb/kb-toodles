@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { suggestResolution, refGroups, stripReference, adnName, invoiceIssues, lineState, lineUnit, orderLinesOf, supplierGroup, unitPrice, type InvoiceImport, type InvoiceLine } from "./invoice-import";
+import { currencyOf, pesosPer, suggestResolution, refGroups, stripReference, adnName, invoiceIssues, lineState, lineUnit, orderLinesOf, supplierGroup, unitPrice, type InvoiceImport, type InvoiceLine, otherStoreLines, joinStores } from "./invoice-import";
 
 const line = (o: Partial<InvoiceLine>): InvoiceLine => ({ id: "x", cantidad: 5, unidad: "docena", descripcion: "BODY DAMA", precio_unitario: 20, total_linea: 100, ...o });
 const inv = (o: Partial<InvoiceImport>): InvoiceImport => ({ id: "i", archivo: "", branch: "la-fria", proveedor: "Maricell", numero: "1452", fecha: "", moneda: "USD", lineas: [], total_factura: 100, comentarios: "", photo_path: "", photo_type: "", ...o });
@@ -126,4 +126,48 @@ test("suggestResolution: same reference (or text and price) in the other store's
   assert.equal(suggestResolution(l({ descripcion: "Blusa sencilla", precio_unitario: 10 }), "la-fria", [other], twin as never)?.nombre, "BLUSA S P10");
   assert.equal(suggestResolution(l({ descripcion: "Blusa sencilla", precio_unitario: 11 }), "la-fria", [other], twin as never), null);
   assert.equal(suggestResolution(l({ descripcion: "7720A Brassier" , precio_unitario: 26 }), "la-fria", [other], (() => null) as never), null);
+});
+
+test("a peso invoice costs what it says (no rate); a dollar invoice uses its own rate, else the fallback", () => {
+  assert.equal(currencyOf(inv({ moneda: "COP" })), "COP");
+  assert.equal(currencyOf(inv({ moneda: "Pesos" })), "COP");
+  assert.equal(currencyOf(inv({ moneda: "" })), "USD");
+  assert.equal(pesosPer(inv({ moneda: "COP", tasa: 4000 })), 1);
+  assert.equal(pesosPer(inv({ tasa: 4100 }), 3600), 4100);
+  assert.equal(pesosPer(inv({}), 3600), 3600);
+  assert.equal(pesosPer(inv({ tasa: null }), 3600), null);
+  // Lucas: all in pesos, in the same order as a dollar invoice of another store.
+  const lucas = inv({ moneda: "COP", branch: "la-fria", lineas: [line({ descripcion: "LAPIZ", cantidad: 10, unidad: "und", precio_unitario: 1500, total_linea: 15000 })] });
+  const usd = inv({ id: "j", branch: "colon", tasa: 4000, lineas: [line({ descripcion: "BORRADOR", cantidad: 2, unidad: "und", precio_unitario: 2, total_linea: 4 })] });
+  const lines = orderLinesOf([lucas, usd], 3600, () => "n" + Math.random());
+  assert.equal(lines.find((l) => l.description === "LAPIZ")!.cost, 1500);
+  assert.equal(lines.find((l) => l.description === "BORRADOR")!.cost, 8000);
+  assert.match(lines.find((l) => l.description === "LAPIZ")!.note, /COP 1500\/und/);
+});
+
+test("a linked line can carry a new ADN name: the order shows it, the link keeps ADN's", () => {
+  const l = line({ link: { code: "030032", name: "PIZARRA LCD P10" }, nombre_nuevo: 'PIZARRA LCD 6.5" P7' });
+  const [o] = orderLinesOf([inv({ lineas: [l] })], 3600, () => "n");
+  assert.equal(o.description, 'PIZARRA LCD 6.5" P7');
+  assert.equal(o.links["la-fria"]!.name, "PIZARRA LCD P10");
+});
+
+test("otherStoreLines: same supplier, other store, resolved rows that read alike", () => {
+  const line = (id: string, descripcion: string, extra = {}) => ({ id, cantidad: 1, unidad: null, descripcion, precio_unitario: 7000, total_linea: 7000, ...extra });
+  const link = { code: "1", name: "A" };
+  const inv = [
+    { branch: "la-fria" as const, proveedor: "Lucas", lineas: [line("a", "Set de cocina kitchen", { link }), line("b", "Cubo rubik", { link }), line("c", "Set de cocina")] },
+    { branch: "colon" as const, proveedor: "Lucas", lineas: [line("d", "Set cocina kitchen", { link })] },
+  ];
+  assert.deepEqual(otherStoreLines(line("e", "Sets cocina kitchen"), "colon", inv, "Lucas").map((x) => x.id), ["a"]);
+  assert.deepEqual(otherStoreLines(line("e", "Set cocina kitchen"), "colon", inv, "Boom"), []);
+});
+
+test("joinStores merges linked lines with the same figures and keeps the rest apart", () => {
+  const line = (id: string, branch: "colon" | "la-fria", code: string, cost: number) =>
+    ({ id, description: code, group: "", links: { [branch]: { code, name: code } }, qty: { [branch]: 2 }, unit: "und", pieces_per_unit: null, cost, price: 10, note: id });
+  const out = joinStores([line("a", "la-fria", "1", 5), line("b", "la-fria", "2", 5)], [line("c", "colon", "10", 5), line("d", "colon", "20", 6)], (c, l) => (c === "10" && l === "1") || (c === "20" && l === "2"));
+  assert.equal(out.length, 3);
+  assert.deepEqual(out[0].qty, { "la-fria": 2, colon: 2 });
+  assert.equal(out[2].id, "d");
 });

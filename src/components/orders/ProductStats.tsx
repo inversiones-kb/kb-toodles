@@ -25,9 +25,11 @@ export type StatsTarget = { code: string; name: string; stock: number; price: nu
 
 /** One product's sales (by month), pace, how long its stock lasts, and its latest entries. */
 export default function ProductStats({
-  branch, product, season = 1, onClose,
+  branch, product, twin, season = 1, onClose,
 }: {
   branch: BusinessBranch; product: StatsTarget | null;
+  /** The same product in the other store, shown under the name. */
+  twin?: { store: string; code: string; name: string } | null;
   /** The group's season factor (see seasonIndexes), when the page has it. */
   season?: number; onClose: () => void;
 }) {
@@ -67,6 +69,11 @@ export default function ProductStats({
         <ModalHeader className="flex flex-col gap-0.5">
           <span className="text-base">{product?.name}</span>
           <span className="text-xs font-normal text-soft-light">{product?.code}</span>
+          {twin && (
+            <span className="mt-1 text-xs font-normal text-soft-light">
+              {twin.store}: <span className="text-light">{twin.name}</span> · {twin.code}
+            </span>
+          )}
         </ModalHeader>
         <ModalBody className="gap-4 pb-6">
           {!stats && !error && <Spinner label="Consultando la sucursal..." className="py-8" />}
