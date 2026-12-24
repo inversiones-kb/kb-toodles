@@ -47,7 +47,7 @@ const FORCE = process.argv.includes("--force");
         moneda: fa.moneda ?? "USD",
         total_factura: fa.total_factura ?? null,
         comentarios: fa.comentarios ?? "",
-        lineas: (fa.lineas as any[]).map((l) => ({ id: randomUUID(), cantidad: l.cantidad ?? null, unidad: l.unidad ?? null, descripcion: l.descripcion ?? "", precio_unitario: l.precio_unitario ?? null, total_linea: l.total_linea ?? null, ...(l.dudoso ? { dudoso: true, nota: l.nota ?? "" } : {}) })),
+        lineas: (fa.lineas as any[]).map((l) => ({ id: randomUUID(), cantidad: l.cantidad ?? null, unidad: l.unidad ?? null, descripcion: l.descripcion ?? "", precio_unitario: l.precio_unitario ?? null, total_linea: l.total_linea ?? null, ...(l.piezas ? { piezas: l.piezas } : {}), ...(l.dudoso ? { dudoso: true, nota: l.nota ?? "" } : {}) })),
         photo_path: uploaded,
         photo_type: isPdf ? "pdf" : "image",
         order_id: null,
