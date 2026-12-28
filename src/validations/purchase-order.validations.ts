@@ -26,9 +26,30 @@ export const orderLineSchema = z.object({
   /** Block title in the sheet; defaults to the product's category. */
   group: z.string().max(60),
   links: perBranch(linkSchema),
+  /** The code is reserved for a product ADN does not have yet. */
+  is_new: perBranch(z.boolean()).optional(),
   /** Set when the user unlinked a branch, so it isn't auto-paired again. */
   pair_off: z.boolean().optional(),
   qty: perBranch(z.number().positive().max(1_000_000)),
+  /** The store found it and it was not on the list: waiting for her to say which product it is. */
+  found: perBranch(z.boolean()).optional(),
+  /** Units (order unit) the store had counted apart under another name, added to this line. */
+  merged: perBranch(z.number().nonnegative()).optional(),
+  /** What the store had called it, when she said which product it was: the store is told, with its code. */
+  was: perBranch(z.string().max(200)).optional(),
+  /** Neither ordered nor on an invoice (found, or added by hand): its quantity is only what there is. */
+  unbilled: perBranch(z.boolean()).optional(),
+  /** The invoice row the line came from: giving it a product teaches the supplier's memory. */
+  source: perBranch(z.object({ invoice: z.string().max(60), id: z.string().max(80) })).optional(),
+  /** The paper's unit price (pesos) when it does not give the row's total: she has to say the real cost. */
+  cost_doubt: perBranch(z.number().nonnegative()).optional(),
+  /** Invoice rows without a product yet: what it can be, and whether memory knows that text as several. */
+  options: perBranch(z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(4)).optional(),
+  ambiguous: perBranch(z.boolean()).optional(),
+  /** Its product was offered by the search and nobody has said yes. */
+  suggested: perBranch(z.boolean()).optional(),
+  /** What she ordered, kept when the supplier's invoice changed `qty` (which is then what the invoice says should arrive). */
+  ordered: perBranch(z.number().nonnegative().max(1_000_000)).optional(),
   unit: z.string().max(20),
   /** Pieces in one order unit (a "doc" is 12 without saying so). */
   pieces_per_unit: z.number().positive().max(1_000_000).nullable().optional(),
@@ -46,6 +67,14 @@ export const orderLineSchema = z.object({
   recount: perBranch(z.boolean()).optional(),
   /** Employee's photo of the product (Storage path), per branch: stands in for the physical sample. */
   photo: perBranch(z.string().max(200)).optional(),
+  /** The admin wants another photo: holds the `photo_at` she saw, so the next upload answers it. */
+  rephoto: perBranch(z.string().max(40)).optional(),
+  /** When the store last sent the photo. */
+  photo_at: perBranch(z.string().max(40)).optional(),
+  /** The admin wants to see this product in her hands: the store keeps it apart. */
+  set_aside: perBranch(z.coerce.number().int().min(0).max(999)).optional(),
+  /** When the admin sent the request to the store: until then the store sees nothing. */
+  asked: perBranch(z.string().max(40)).optional(),
   /** Someone verified this line against the invoice. */
   verified: perBranch(z.boolean()).optional(),
   /** Legacy: every branch of the line verified. */
@@ -65,9 +94,17 @@ export const orderBodySchema = z.object({
   /** Per store, set by the admin: who checked the store's part against the invoice, and who loaded it into ADN. */
   reviewed: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60) })).optional(),
   adn_done: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60) })).optional(),
+  /** Per store: she took back "Cargado en ADN", so the app no longer marks it by itself. */
+  adn_undone: perBranch(z.boolean()).optional(),
   /** Per store: when the warehouse said the goods arrived (the employee's tap, or the admin by hand). */
   arrival: perBranch(z.object({ at: z.string().max(40), by: z.string().max(60), employee_id: z.string().max(60).optional() })).optional(),
+  /** Pesos per dollar used on this order, when the admin typed a cost or price in dollars. */
+  usd_rate: z.number().positive().max(1_000_000).optional(),
+  /** Stores whose products came from the supplier's invoice, with nothing ordered before. */
+  from_invoice: perBranch(z.boolean()).optional(),
   lines: z.array(orderLineSchema).max(600),
+  /** Found lines she merged or removed: a save without them must not bring them back. */
+  resolved: z.array(z.string().max(60)).max(600).optional(),
 });
 export type OrderBody = z.infer<typeof orderBodySchema>;
 
@@ -81,7 +118,8 @@ export interface PurchaseOrder extends OrderBody {
   /** Loaded into ADN's stock ahead of the goods (a reception note per branch) while the order is still SENT: that stock is "on the way", not on the shelf. */
   adn_loaded?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { note: string; at: string }>>;
   /** The store's warehouse count of this order (lines' `received`): who counted, when, and whether they finished. */
-  reception?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { by: string; employee_id?: string; at: string; done: boolean }>>;
+  /** `redo`: the only lines open while a recount the admin asked for is being done. */
+  reception?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { by: string; employee_id?: string; at: string; done: boolean; redo?: string[] }>>;
   /** Each store's stage, kept in step by the server (see utils/order-stage.ts). */
   stages?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], "SENT" | "ARRIVED" | "COUNTED" | "REVIEWED" | "LOADED">>;
 }

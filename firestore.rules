@@ -30,6 +30,11 @@ service cloud.firestore {
 
     // Each person reads only their own user; only an admin lists or changes users (nobody edits their own
     // role). The names on the login screen come from the server, not from here.
+    // Reception phones have no sign-in: they only learn that something changed (a time, no data).
+    match /reception_signals/{branch} {
+      allow read: if true;
+      allow write: if false;
+    }
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if isAdmin();

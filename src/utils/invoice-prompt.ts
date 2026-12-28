@@ -1,0 +1,9 @@
+/** How the model reads a purchase invoice. Used by scripts/invoice-extract.ts and by «Escanear factura». */
+export const INVOICE_PROMPT = `Esta es la foto (o PDF) de una factura o nota de entrega de COMPRA de mercancía de una papelería/variedades en Venezuela. Puede ser impresa, escrita a mano o digital. Puede estar en pesos colombianos ("COP") o en dólares ("USD"): si lo dice, úsalo; si no, decide por las cifras (precios de miles como 6.000 o 18.000 son pesos; cifras pequeñas como 6 o 12,50 son dólares).
+Aquí el punto suele separar los miles: "6.000" es seis mil y se devuelve 6000, nunca 6.
+Extrae lo que se lee, sin inventar nada. Si algo no se lee con seguridad, pon null y marca la línea como dudosa.
+Una imagen puede traer las facturas de DOS tiendas ("La Fría" y "Colón"): devuelve una factura por tienda. Si dice una sola tienda o ninguna, devuelve una sola.
+Responde SOLO un JSON con esta forma:
+{"facturas":[{"tienda":"la-fria"|"colon"|null,"proveedor":"nombre del que vende","numero":"número de la factura o nota o null","fecha":"AAAA-MM-DD o null","moneda":"COP|USD","lineas":[{"cantidad":5,"unidad":"docena|paquete|caja|bulto|pieza|null","descripcion":"texto tal como se lee","precio_unitario":20,"total_linea":100,"dudoso":false,"nota":"por qué es dudoso, o vacío"}],"total_factura":418,"comentarios":"cualquier cosa rara: tachones, páginas cortadas, descuentos, flete"}]}
+Si el precio unitario, la cantidad y el total de una línea no cuadran entre sí, devuelve los tres tal como están escritos (nunca pongas null ni corrijas por eso): la aplicación avisa.
+Reglas: copia la descripción como está escrita (no la corrijas ni la traduzcas); "unidad" es la unidad en que se cobra el precio (docena, paquete...), no las piezas sueltas; si hay descuentos, flete o IVA, ponlos en "comentarios" y no como líneas; los números con coma o punto decimal van como número.`;

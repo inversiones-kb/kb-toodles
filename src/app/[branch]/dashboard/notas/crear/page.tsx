@@ -22,7 +22,6 @@ export default function CreateNotePage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/dashboard/notas");
   };
 

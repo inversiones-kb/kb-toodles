@@ -224,3 +224,23 @@ test("units are forgiving: uni, Unidad. and u all mean und", async () => {
   assert.equal(piecesUnknown(line("bulto")), true);
   assert.equal(piecesUnknown(line("uni")), false);
 });
+
+test("joining one product's two lines keeps what each store did", () => {
+  const link = (code: string) => ({ code, name: "PELOTA" });
+  const base = { description: "PELOTA", group: "", unit: "und", note: "" };
+  const lines = [
+    { ...base, id: "a", links: { "la-fria": link("1"), colon: link("2") }, qty: { "la-fria": 4 }, counted: { "la-fria": 6 } },
+    { ...base, id: "b", links: { colon: link("2") }, qty: { colon: 3 }, ordered: { colon: 0 }, recount: { colon: true } },
+  ];
+  const [line] = autoPair(lines, { "la-fria": new Map(), colon: new Map() })!;
+  assert.deepEqual(line.qty, { "la-fria": 4, colon: 3 });
+  assert.deepEqual(line.recount, { colon: true });
+  assert.deepEqual(line.ordered, { colon: 0 });
+  assert.deepEqual(line.counted, { "la-fria": 6 });
+});
+
+test("two lines of one store given the same product add up", () => {
+  const base = { description: "CUBO", group: "", unit: "und", note: "", links: { "la-fria": { code: "1", name: "CUBO" } } };
+  const [line] = autoPair([{ ...base, id: "a", qty: { "la-fria": 4 } }, { ...base, id: "b", qty: { "la-fria": 3 } }], { "la-fria": new Map(), colon: new Map() })!;
+  assert.deepEqual(line.qty, { "la-fria": 7 });
+});

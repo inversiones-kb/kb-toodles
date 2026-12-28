@@ -116,7 +116,6 @@ function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person; date:
     const res = await authFetch("/api/payroll/day", { method: "PUT", body: JSON.stringify({ employee_id: p.id, branch, date, worked_shift: shift }) });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo guardar");
-    toast.success("Turno del día guardado");
     onSaved();
   };
   const [adding, setAdding] = useState(false);

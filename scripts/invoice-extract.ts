@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { generateText } from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { openai } from "@ai-sdk/openai";
+import { INVOICE_PROMPT as PROMPT } from "../src/utils/invoice-prompt";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const DIR = arg("dir") ?? join(process.env.HOME!, "Documents/inversiones-kb/dev/facturas-compra");
@@ -20,12 +21,6 @@ const TMP = join(tmpdir(), "invoice-extract");
 mkdirSync(OUT, { recursive: true });
 mkdirSync(TMP, { recursive: true });
 
-const PROMPT = `Esta es la foto (o PDF) de una factura o nota de entrega de COMPRA de mercancía de una papelería/variedades en Venezuela. Puede ser impresa, escrita a mano o digital. La moneda es dólares (USD) salvo que diga otra cosa.
-Extrae lo que se lee, sin inventar nada. Si algo no se lee con seguridad, pon null y marca la línea como dudosa.
-Una imagen puede traer las facturas de DOS tiendas ("La Fría" y "Colón"): devuelve una factura por tienda. Si dice una sola tienda o ninguna, devuelve una sola.
-Responde SOLO un JSON con esta forma:
-{"facturas":[{"tienda":"la-fria"|"colon"|null,"proveedor":"nombre del que vende","numero":"número de la factura o nota o null","fecha":"AAAA-MM-DD o null","moneda":"USD","lineas":[{"cantidad":5,"unidad":"docena|paquete|caja|bulto|pieza|null","descripcion":"texto tal como se lee","precio_unitario":20,"total_linea":100,"dudoso":false,"nota":"por qué es dudoso, o vacío"}],"total_factura":418,"comentarios":"cualquier cosa rara: tachones, páginas cortadas, descuentos, flete"}]}
-Reglas: copia la descripción como está escrita (no la corrijas ni la traduzcas); "unidad" es la unidad en que se cobra el precio (docena, paquete...), no las piezas sueltas; si hay descuentos, flete o IVA, ponlos en "comentarios" y no como líneas; los números con coma o punto decimal van como número.`;
 
 type Linea = { cantidad: number | null; unidad: string | null; descripcion: string; precio_unitario: number | null; total_linea: number | null; dudoso?: boolean; nota?: string };
 type Factura = { tienda: string | null; proveedor: string | null; numero: string | null; fecha: string | null; moneda: string | null; lineas: Linea[]; total_factura: number | null; comentarios?: string };

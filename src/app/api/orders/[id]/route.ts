@@ -1,3 +1,5 @@
+import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { signalReception } from "@/lib/reception-signal";
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION as COLLECTION, rememberOrder, saveOrder } from "@/lib/orders-db";
@@ -48,5 +50,6 @@ export async function DELETE(request: Request, ctx: Ctx) {
   const r = await load(request, ctx);
   if ("error" in r) return r.error;
   await r.ref.update({ is_deleted: true, deleted_at: new Date().toISOString() });
+  await signalReception([...BUSINESS_BRANCHES]);
   return NextResponse.json({ success: true });
 }

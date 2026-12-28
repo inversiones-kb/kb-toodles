@@ -1,0 +1,16 @@
+/** Bottom sheet of the warehouse screens: HeroUI's Modal with these props. */
+export const SHEET = {
+  placement: "bottom",
+  backdrop: "blur",
+  // The default spring of the modal feels slow on a phone.
+  motionProps: {
+    variants: {
+      enter: { y: 0, opacity: 1, transition: { duration: 0.18, ease: "easeOut" } },
+      exit: { y: 80, opacity: 0, transition: { duration: 0.12, ease: "easeIn" } },
+    },
+  },
+  classNames: { base: "m-3 rounded-[2rem]", closeButton: "end-4 top-4 text-xl" },
+} as const;
+
+/** Main action on these screens. Neutral, never the app's pink: warehouse employees read it as an error. */
+export const MAIN_BUTTON = "bg-foreground text-background";

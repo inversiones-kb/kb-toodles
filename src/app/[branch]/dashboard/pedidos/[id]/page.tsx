@@ -3,15 +3,18 @@
 import { FIELD } from "@/components/orders/fieldStyle";
 import BranchLink from "@/components/general/BranchLink";
 import LineEditor from "@/components/orders/LineEditor";
-import OrderReceipts from "@/components/orders/OrderReceipts";
+import InvoiceDraft, { DraftProgress } from "@/components/orders/InvoiceDraft";
+import InvoiceScan from "@/components/orders/InvoiceScan";
 import OrderRectify from "@/components/orders/OrderRectify";
 import SupplierInput from "@/components/orders/SupplierInput";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
 import useProductLinks from "@/hooks/useProductLinks";
 import { isDecided, linkedTo } from "@/utils/link-index";
+import { storesOf } from "@/utils/order-stage";
 import type { ProductMemory } from "@/types/productMemory.types";
 import { authFetch } from "@/lib/auth-fetch";
+import { MAIN_BUTTON } from "@/components/reception/sheet";
 import { useOrderStore } from "@/store/orderStore";
 import { useMemoryStore } from "@/store/memoryStore";
 import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderFileName, orderTotal } from "@/utils/orders.utils";
@@ -19,7 +22,6 @@ import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/
 import { ORDER_STATUS_MAP } from "@/validations/purchase-order.validations";
 import {
   Button,
-  Chip,
   Dropdown,
   DropdownItem,
   DropdownMenu,
@@ -33,9 +35,9 @@ import {
   Spinner,
   useDisclosure,
 } from "@heroui/react";
-import { IconDots, IconInvoice, IconPlus } from "@tabler/icons-react";
+import { IconFileOff, IconChevronLeft, IconDots, IconPlus } from "@tabler/icons-react";
 import { useParams } from "next/navigation";
-import { ComponentProps, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
@@ -150,7 +152,29 @@ export default function OrderEditorPage() {
     router.replace("/dashboard/pedidos");
   };
 
-  if (loadError) return <p className="p-6 text-sm text-danger">{loadError}</p>;
+  if (loadError) {
+    // Gone (deleted, or an old link) is not the same as a failed load, which is worth another try.
+    const gone = loadError === "Pedido no encontrado";
+    return (
+      <main className="flex h-full">
+        <section className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-3xl bg-layer-2 p-6 text-center">
+          <IconFileOff size={40} className="text-soft-light" />
+          <p className="text-base">{gone ? "Este pedido ya no existe" : "No se pudo abrir el pedido"}</p>
+          <p className="max-w-64 text-sm text-soft-light">{gone ? "Puede que lo hayan borrado o que el enlace sea viejo." : loadError}</p>
+          <div className="flex w-full max-w-64 flex-col gap-2 pt-2">
+            {!gone && (
+              <Button variant="flat" className="h-12" onPress={() => store.open(id)}>
+                Reintentar
+              </Button>
+            )}
+            <Button className={`h-12 ${MAIN_BUTTON}`} onPress={() => router.replace("/dashboard/pedidos")}>
+              Volver a pedidos
+            </Button>
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (!order || loading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -160,21 +184,40 @@ export default function OrderEditorPage() {
   }
 
   const status = ORDER_STATUS_MAP[order.status];
-  const refs = order.ref ? ` · ${order.ref}` : "";
 
   return (
     <main className="flex gap-5 h-full">
-      <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-3 min-h-0 max-sm:overflow-y-auto print:h-auto print:bg-transparent print:p-0">
-        <div className="sticky top-0 z-10 flex flex-col gap-3 print:hidden">
+      <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-3 min-h-0 max-sm:overflow-y-auto max-sm:overflow-x-hidden print:h-auto print:bg-transparent print:p-0">
+        <div className="sticky top-0 z-30 flex flex-col gap-3 max-sm:-top-3 max-sm:-mx-3 max-sm:-mt-3 max-sm:bg-layer-2 max-sm:p-3 print:hidden">
           {/* Discreet identification: who, which invoice, where it stands. Fields only while the draft is open. */}
           <div className="flex items-center gap-2">
-            <IconInvoice size={18} className="shrink-0 text-soft-light" />
-            <p className="min-w-0 flex-1 truncate text-sm">
-              <span className="font-medium">{order.supplier || "Sin proveedor"}</span>
-              <span className="text-soft-light">{refs}</span>
-            </p>
-            <Chip color={status.color} variant="flat" size="sm">{status.title}</Chip>
-            <span className="text-xs text-soft-light max-sm:hidden">{save === "saving" ? "Guardando…" : save === "error" ? "No se pudo guardar" : "Guardado"}</span>
+            <Button as={BranchLink} href="/dashboard/pedidos" isIconOnly size="sm" variant="flat" aria-label="Volver a los pedidos" className="shrink-0">
+              <IconChevronLeft size={18} />
+            </Button>
+            <div className="min-w-0 flex-1">
+              {editing ? (
+                // The title is the supplier itself. Amber until there is one: the invoice memory depends on it.
+                <SupplierInput
+                  key={`supplier-${order.id}-${order.supplier}`}
+                  value={order.supplier}
+                  placeholder="Elegir proveedor"
+                  onCommit={(supplier) => store.patchOrder({ supplier })}
+                  inputProps={{ classNames: { inputWrapper: "h-7 min-h-7 bg-transparent px-0 shadow-none data-[hover=true]:bg-transparent group-data-[focus=true]:bg-transparent", input: "text-base font-semibold placeholder:text-warning" } }}
+                />
+              ) : (
+                <p className="line-clamp-2 text-base font-semibold leading-tight">{order.supplier || "Sin proveedor"}</p>
+              )}
+              <p className="truncate text-xs text-soft-light">
+                {[
+                  editing && storesOf(order.lines).concat(order.lines.length ? [] : BUSINESS_BRANCHES.filter((b) => order.from_invoice?.[b])).map((b) => BUSINESS_BRANCH_MAP[b].title).join(" y "),
+                  // Once sent, each store says its own stage below.
+                  editing && status.title,
+                  save === "saving" ? "Guardando…" : save === "error" ? "No se pudo guardar" : "",
+                ].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+            {/* Started from an invoice: scanning it is what fills the order; afterwards it is only there to look at. */}
+            {isDraft && BUSINESS_BRANCHES.filter((b) => order.from_invoice?.[b]).map((b) => <InvoiceScan key={b} order={order} branch={b} compact={order.lines.length > 0} label="Subir factura" />)}
             <Dropdown>
               <DropdownTrigger>
                 <Button isIconOnly size="sm" variant="flat" aria-label="Más acciones del pedido">
@@ -199,54 +242,44 @@ export default function OrderEditorPage() {
               </DropdownMenu>
             </Dropdown>
           </div>
-          {editing && (
-            <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[8rem_1fr_auto]">
-              <HeaderInput
-                key={`ref-${order.id}`}
-                aria-label="Referencia"
-                placeholder="Referencia (ej. 7)"
-                size="sm"
-                variant="flat"
-                value={order.ref}
-                onCommit={(ref) => store.patchOrder({ ref })}
-                classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
-              />
-              <SupplierInput
-                key={`supplier-${order.id}`}
-                value={order.supplier}
-                onCommit={(supplier) => store.patchOrder({ supplier })}
-                className="max-sm:col-span-2 sm:order-2"
-                inputProps={{ classNames: { inputWrapper: FIELD, input: "max-sm:text-base" } }}
-              />
-              {isDraft && (
-                <Button size="sm" color="primary" onPress={() => store.setStatus("SENT")} className="max-sm:col-span-2 max-sm:h-10 sm:order-3">
-                  Enviar pedido
-                </Button>
-              )}
-            </div>
-          )}
+          {isDraft && <DraftProgress order={order} />}
         </div>
+        {/* At any stage: the invoice number often arrives after the order. It scrolls away: only who and how far stay in sight. */}
+        {!(isDraft && order.from_invoice && !order.lines.length) && (
+          <HeaderInput
+            key={`ref-${order.id}-${order.ref}`}
+            aria-label="Referencia"
+            placeholder="Referencia (ej. 7)"
+            size="sm"
+            variant="flat"
+            value={order.ref}
+            onCommit={(ref) => store.patchOrder({ ref })}
+            startContent={<span className="shrink-0 text-xs text-soft-light">Ref.</span>}
+            classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
+          />
+        )}
 
         {!isDraft && order.adn_loaded && Object.keys(order.adn_loaded).length > 0 && order.status === "SENT" && (
           <p className="rounded-xl bg-light/5 p-3 text-xs text-soft-light">
             Ya está anotado en ADN ({Object.entries(order.adn_loaded).map(([b, v]) => `${BUSINESS_BRANCH_MAP[b as BusinessBranch].title}: nota ${v.note}`).join(" · ")}), pero la mercancía todavía no llega.
           </p>
         )}
-        {(order.status === "RECTIFIED" || order.status === "LOADED") && <OrderReceipts orderId={id} status={order.status} />}
 
         {!isDraft && !fixing && <OrderRectify order={order} />}
 
-        {editing && (
+        {/* Started from an invoice: its rows are the cards. */}
+        {isDraft && order.from_invoice && !!order.lines.length && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto max-sm:flex-none max-sm:overflow-visible">
+            {BUSINESS_BRANCHES.filter((b) => order.from_invoice?.[b]).map((b) => (
+              <InvoiceDraft key={b} order={order} branch={b} />
+            ))}
+          </div>
+        )}
+
+        {editing && !(isDraft && order.from_invoice) && (
           <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 max-sm:flex-none max-sm:overflow-visible print:hidden">
             {total > 0 && <p className="text-xs text-soft-light">Costo estimado: ${money.format(total)}</p>}
-            {!order.lines.length && (
-              <div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-soft-light">
-                <p>Aún no hay productos. Búscalos en el inventario y escribe la cantidad en «Pedir».</p>
-                <Button as={BranchLink} href="/dashboard/inventario" color="primary" size="sm">
-                  Ir al inventario
-                </Button>
-              </div>
-            )}
+            {!order.lines.length && <p className="pt-8 text-center text-sm text-soft-light">Aún no hay productos.</p>}
             {groups.map(({ group, lines }) => (
               <div key={group} className="flex flex-col gap-2">
                 <h3 className="px-1 pt-1 text-xs uppercase text-soft-light">{group}</h3>
@@ -270,14 +303,21 @@ export default function OrderEditorPage() {
                 ))}
               </div>
             ))}
-            <div className="flex flex-wrap gap-2 pb-2">
-              <Button as={BranchLink} href="/dashboard/inventario" size="sm" variant="flat" startContent={<IconPlus size={16} />}>
+            <div className="flex flex-col gap-1 pb-2">
+              <Button as={BranchLink} href="/dashboard/inventario" color={order.lines.length ? "default" : "primary"} variant={order.lines.length ? "flat" : "solid"} className="shrink-0" startContent={<IconPlus size={18} />}>
                 Agregar desde el inventario
               </Button>
-              <Button size="sm" variant="flat" onPress={() => store.addFreeLine()} startContent={<IconPlus size={16} />}>
+              <Button size="sm" variant="light" className="shrink-0 self-center" onPress={() => store.addFreeLine()} startContent={<IconPlus size={16} />}>
                 Línea libre
               </Button>
             </div>
+          </div>
+        )}
+        {isDraft && !order.from_invoice && order.lines.length > 0 && (
+          <div className="sticky -bottom-3 z-30 -mx-3 -mb-3 mt-auto shrink-0 bg-layer-2 p-3 print:hidden">
+            <Button color="primary" className="h-12 w-full" onPress={() => store.setStatus("SENT")}>
+              Crear pedido
+            </Button>
           </div>
         )}
       </section>

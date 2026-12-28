@@ -48,7 +48,6 @@ const LoginForm = ({ users }: Props) => {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
 
     if (res.data.role === "CASHIER") {
       const branch = res.data.branch;

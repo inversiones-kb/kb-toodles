@@ -40,7 +40,7 @@ interface OrderState {
   patchLine: (id: string, patch: Partial<OrderLine>) => void;
   setLines: (lines: OrderLine[]) => void;
   removeLine: (id: string) => void;
-  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier" | "received_by" | "rectified_by" | "reviewed" | "adn_done" | "arrival">>, immediate?: boolean) => void;
+  patchOrder: (patch: Partial<Pick<PurchaseOrder, "ref" | "supplier" | "received_by" | "rectified_by" | "reviewed" | "adn_done" | "adn_undone" | "arrival" | "usd_rate" | "resolved" | "from_invoice">>, immediate?: boolean) => void;
   /** Picks up what the warehouse did meanwhile (arrival, counts, photos, stages) without touching the admin's own edits. */
   refresh: () => Promise<void>;
   setStatus: (status: OrderStatus) => void;
@@ -69,8 +69,8 @@ export const useOrderStore = create<OrderState>((set, get) => {
     inflight = true;
     set({ save: "saving" });
     try {
-      const { ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, arrival } = order;
-      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, arrival }) });
+      const { ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, adn_undone, arrival, usd_rate, resolved, from_invoice } = order;
+      const res = await authFetch(`/api/orders/${order.id}`, { method: "PUT", body: JSON.stringify({ ref, supplier, status, lines, received_by, rectified_by, reviewed, adn_done, adn_undone, arrival, usd_rate, resolved, from_invoice }) });
       set({ save: res.ok ? "saved" : "error" });
       if (res.ok) {
         // The server derives the status from what each store did: adopt it.
@@ -246,10 +246,16 @@ export const useOrderStore = create<OrderState>((set, get) => {
             stages: server.stages,
             arrival: server.arrival,
             reception: server.reception,
-            lines: now.lines.map((l) => {
-              const p = theirs.get(l.id);
-              return p ? { ...l, counted: p.counted, photo: p.photo, recount: p.recount } : l;
-            }),
+            // Found products come and go from the store: new ones join, ones the employee took back leave.
+            lines: [
+              ...now.lines
+                .filter((l) => theirs.has(l.id) || !Object.values(l.found ?? {}).some(Boolean))
+                .map((l) => {
+                  const p = theirs.get(l.id);
+                  return p ? { ...l, counted: p.counted, photo: p.photo, photo_at: p.photo_at, recount: p.recount, merged: p.merged } : l;
+                }),
+              ...server.lines.filter((p) => Object.values(p.found ?? {}).some(Boolean) && !now.lines.some((l) => l.id === p.id) && !now.resolved?.includes(p.id)),
+            ],
           },
         });
       } catch {

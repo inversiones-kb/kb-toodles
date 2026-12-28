@@ -1,3 +1,4 @@
+import { signalReception } from "@/lib/reception-signal";
 import { type DocumentData, type DocumentReference, FieldValue, type Firestore } from "firebase-admin/firestore";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { branchesOf, diffCount, productKeys, supplierKey } from "@/utils/orders.utils";
@@ -113,8 +114,8 @@ function keepWarehouse(previous: DocumentData, body: OrderBody): OrderBody {
   const lines = body.lines.map((l) => {
     const p = before.get(l.id);
     if (!p) return l;
-    const { counted, photo, recount, ...rest } = l;
-    void counted; void photo; void recount;
+    const { counted, photo, photo_at, recount, ...rest } = l;
+    void counted; void photo; void photo_at; void recount;
     // A recount the admin asked for is cleared by the employee counting again: keep that if the page had not seen the new count yet.
     const sawCount = JSON.stringify(l.counted ?? null) === JSON.stringify(p.counted ?? null);
     const keepRecount = sawCount ? l.recount : p.recount;
@@ -122,16 +123,22 @@ function keepWarehouse(previous: DocumentData, body: OrderBody): OrderBody {
       ...rest,
       ...(p.counted ? { counted: p.counted } : {}),
       ...(p.photo ? { photo: p.photo } : {}),
+      ...(p.photo_at ? { photo_at: p.photo_at } : {}),
       ...(keepRecount ? { recount: keepRecount } : {}),
     };
   });
-  return { ...body, lines, arrival: { ...previous.arrival, ...body.arrival } };
+  // What the store found while the page was open is not in its copy yet.
+  const sent = new Set([...body.lines.map((l) => l.id), ...(body.resolved ?? [])]);
+  const unseen = ([...before.values()] as OrderBody["lines"]).filter((l) => !sent.has(l.id) && Object.values(l.found ?? {}).some(Boolean));
+  return { ...body, lines: [...lines, ...unseen], arrival: { ...previous.arrival, ...body.arrival } };
 }
 
 /** Saves the editor's order and returns the status and stages the server derived from it (the page adopts them). */
 export async function saveOrder(ref: DocumentReference, previous: DocumentData, body: OrderBody) {
   const fields = orderFields(previous, keepWarehouse(previous, body));
   await ref.update(fields);
+  // Drafts never reach the warehouse.
+  if (fields.status !== "DRAFT") await signalReception(storesOf(body.lines));
   return { status: fields.status, stages: fields.stages };
 }
 

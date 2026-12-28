@@ -292,7 +292,6 @@ export default function RegisterBalancesPage() {
     }
 
     refetch();
-    toast.success("Cuadre de caja eliminado");
   };
 
   return (

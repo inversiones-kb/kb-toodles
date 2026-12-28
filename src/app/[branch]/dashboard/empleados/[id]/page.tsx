@@ -110,7 +110,6 @@ export default function UpdateEmployeePage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/dashboard/empleados");
   };
 

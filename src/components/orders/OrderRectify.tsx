@@ -1,16 +1,26 @@
 "use client";
 
-import ReceptionDiffs, { differences } from "@/components/orders/ReceptionDiffs";
+import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
+import { costOf } from "@/components/orders/InvoiceDraft";
+import InvoiceScan from "@/components/orders/InvoiceScan";
+import LineData, { missingData } from "@/components/orders/LineData";
+import useReceptionSignal from "@/hooks/useReceptionSignal";
+import Photo from "@/components/reception/Photo";
 import { authFetch } from "@/lib/auth-fetch";
+import { SHEET } from "@/components/reception/sheet";
 import { useOrderStore } from "@/store/orderStore";
-import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
+import { BUSINESS_BRANCH_MAP, BusinessBranch, BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import type { LineArrival } from "@/lib/order-receipts";
+import { pendingInAdn } from "@/utils/order-arrivals";
 import { canonicalUnit, cleanName, countedUnits, expectedUnits, piecesPerUnit } from "@/utils/orders.utils";
-import { isCounted, STAGE_TITLE, stageOf, storesOf, type Stage } from "@/utils/order-stage";
+import { linePieces, sayQty } from "@/utils/invoice-match";
+import { isCounted, STAGE_TITLE, sampleState, stageOf, storesOf, wantsPhoto, type Stage } from "@/utils/order-stage";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
-import { Button, Checkbox, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Tab, Tabs } from "@heroui/react";
-import { IconDots } from "@tabler/icons-react";
+import { Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
+import { IconCamera, IconCameraOff, IconCheck, IconChevronDown, IconChevronUp, IconDots, IconEye, IconEyeOff, IconLock, IconNote, IconRefresh, IconRefreshOff, IconUser, IconX } from "@tabler/icons-react";
+import { motion, useReducedMotion } from "framer-motion";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
@@ -20,128 +30,238 @@ const hasQty = (l: OrderLine, b: BusinessBranch) => (l.qty[b] ?? 0) > 0;
 /** Units inside one order unit (a dozen is 12), or null when the order does not say. */
 const factor = (l: OrderLine) => piecesPerUnit(l) ?? (canonicalUnit(l.unit) === "und" ? 1 : null);
 
-type View = "single" | "joint" | "tabs";
-const VIEWS: { key: View; label: string }[] = [
-  { key: "single", label: "Una tienda" },
-  { key: "joint", label: "Las dos juntas" },
-  { key: "tabs", label: "Por pestañas" },
-];
-const VIEW_KEY = "order_check_view";
 const STAGE_COLOR: Record<Stage, "default" | "primary" | "secondary" | "success"> = { SENT: "default", ARRIVED: "primary", COUNTED: "secondary", REVIEWED: "success", LOADED: "default" };
 
 type Photos = Record<string, Record<string, string>>;
 
 /** The amount that is right once the admin checked it: what she wrote, else what they counted, else what we ordered. */
-const gotUnits = (l: OrderLine, b: BusinessBranch) => (l.received?.[b] !== undefined ? expectedUnits(l, b, true) : (countedUnits(l, b) ?? expectedUnits(l, b, false)));
-/** A product that deserves her eyes: the count differs, a recount was asked, or there is a note. */
-const isProblem = (l: OrderLine, b: BusinessBranch) => countedUnits(l, b) !== expectedUnits(l, b, false) || !!l.recount?.[b] || !!l.receipt_note;
+/** Asked of the store and never counted yet: a product the invoice added after the count. */
+const firstCount = (l: OrderLine, b: BusinessBranch) => !!l.recount?.[b] && l.counted?.[b] === undefined;
+// Nothing is shown as arrived before someone counted it.
+const gotUnits = (l: OrderLine, b: BusinessBranch) => (l.received?.[b] !== undefined ? expectedUnits(l, b, true) : firstCount(l, b) ? null : (countedUnits(l, b) ?? expectedUnits(l, b, false)));
+/** The photo she asked to repeat is here and she has not checked the product since. */
+const newPhoto = (l: OrderLine, b: BusinessBranch) => l.rephoto?.[b] !== undefined && !wantsPhoto(l, b) && !l.verified?.[b];
+/** A product that deserves her eyes: the count differs, or a count or photo is on its way. A note or a sample does not move it. */
+const isProblem = (l: OrderLine, b: BusinessBranch) => countedUnits(l, b) !== expectedUnits(l, b, false) || l.ordered?.[b] === 0 || !!l.recount?.[b] || wantsPhoto(l, b) || newPhoto(l, b);
 
-/** One product in one store: tick when checked, what we ordered, what they counted and the right amount. */
-function StoreRow({ line: l, branch: b, photo, locked, reviewer }: { line: OrderLine; branch: BusinessBranch; photo?: string; locked: boolean; reviewer?: string }) {
+/** What the admin can ask the store about one product. */
+function LineMenu({ line: l, branch: b, onNote }: { line: OrderLine; branch: BusinessBranch; onNote?: () => void }) {
+  const waiting = !!l.recount?.[b];
+  const photoAsked = wantsPhoto(l, b);
+  const aside = !!l.set_aside?.[b];
+  const patch = (change: Partial<OrderLine>) => useOrderStore.getState().patchLine(l.id, change);
+  const items = [
+    ...(firstCount(l, b) ? [] : [{ key: "recount", icon: waiting ? IconRefreshOff : IconRefresh, title: waiting ? "No contar de nuevo" : "Contar de nuevo" }]),
+    { key: "photo", icon: photoAsked ? IconCameraOff : IconCamera, title: photoAsked ? "No repetir foto" : "Repetir foto" },
+    { key: "aside", icon: aside ? IconEyeOff : IconEye, title: aside ? "No ver la muestra" : "Ver la muestra" },
+    ...(onNote ? [{ key: "note", icon: IconNote, title: "Agregar nota" }] : []),
+  ];
+  return (
+    <Dropdown placement="bottom-end">
+      <DropdownTrigger>
+        <Button isIconOnly variant="light" aria-label="Más opciones del producto">
+          <IconDots size={20} />
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu
+        aria-label="Opciones del producto"
+        items={items}
+        onAction={(key) => {
+          if (key === "recount") patch({ recount: { ...l.recount, [b]: !waiting }, ...(waiting ? {} : { received: { ...l.received, [b]: undefined }, merged: { ...l.merged, [b]: 0 } }) });
+          if (key === "photo") patch({ rephoto: { ...l.rephoto, [b]: photoAsked ? undefined : (l.photo_at?.[b] ?? "0") } });
+          if (key === "aside") {
+            // While a request is still waiting to leave the store, one more joins it.
+            const waitingTrip = useOrderStore.getState().order?.lines.some((x) => sampleState(x, b) === "asked");
+            patch({ set_aside: { ...l.set_aside, [b]: aside ? 0 : 1 }, asked: { ...l.asked, [b]: !aside && waitingTrip ? new Date().toISOString() : undefined } as never });
+          }
+          if (key === "note") onNote?.();
+        }}
+      >
+        {(i) => (
+          <DropdownItem key={i.key} startContent={<i.icon size={18} />}>
+            {i.title}
+          </DropdownItem>
+        )}
+      </DropdownMenu>
+    </Dropdown>
+  );
+}
+
+/** A short mark on a card, the same look the employee sees. */
+const Tag = ({ icon: Icon, tone = "warning", children }: { icon: typeof IconNote; tone?: "warning" | "success"; children: React.ReactNode }) => (
+  <p className={`flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-xs ${tone === "success" ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`}>
+    <Icon size={14} className="shrink-0" /> {children}
+  </p>
+);
+
+/** Slides to the height of what is inside, so folding and unfolding a card does not jump. The tint lives here. */
+function Grow({ className, children }: { className: string; children: React.ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | "auto">("auto");
+  const still = useReducedMotion();
+  useEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => setHeight(el.offsetHeight));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <motion.div initial={false} animate={{ height }} transition={{ duration: still ? 0 : 0.2, ease: "easeOut" }} className={`overflow-hidden rounded-2xl ${className}`}>
+      <div ref={inner}>{children}</div>
+    </motion.div>
+  );
+}
+
+/** One product in one store, the same card whether it matches or not. Once checked it folds to a line. */
+function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: BusinessBranch; photo?: string }) {
   const store = useOrderStore.getState();
   const [noteOpen, setNoteOpen] = useState(!!l.receipt_note);
+  const [zoom, setZoom] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const ordered = expectedUnits(l, b, false);
   const counted = countedUnits(l, b);
   const waiting = !!l.recount?.[b];
+  const photoAsked = wantsPhoto(l, b);
+  const fresh = newPhoto(l, b);
+  const samples = Number(l.set_aside?.[b] ?? 0);
+  const sample = sampleState(l, b);
   const f = factor(l);
   const got = gotUnits(l, b);
-  const off = counted !== null && counted !== ordered;
+  const fromInvoice = useOrderStore((s) => !!s.order?.from_invoice?.[b]);
+  const done = verified(l, b);
+  const name = cleanName(l.description) || "Sin descripción";
   const patch = (change: Partial<OrderLine>) => store.patchLine(l.id, change);
   const review = (value: boolean, extra: Partial<OrderLine> = {}) => patch({ ...extra, verified: { ...l.verified, [b]: value } });
-  const tick = (v: boolean) => review(v, v && l.received?.[b] === undefined && got !== null ? { received: { ...l.received, [b]: f ? got / f : got } } : {});
+  const tick = () => {
+    setExpanded(false);
+    review(!done, !done && l.received?.[b] === undefined && got !== null ? { received: { ...l.received, [b]: f ? got / f : got } } : {});
+  };
   // Her box is in single units; the order keeps it in its own unit (dozens...).
   const setFinal = (value: string) => {
     const n = Number(value.replace(",", "."));
     const units = Number.isFinite(n) && n >= 0 ? n : 0;
-    review(true, { received: { ...l.received, [b]: f ? units / f : units } });
+    patch({ received: { ...l.received, [b]: f ? units / f : units } });
   };
-
-  return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-3">
-      <div>
-        <p className="text-sm leading-snug">{cleanName(l.description) || "Sin descripción"}</p>
-        <p className="text-xs text-soft-light">
-          Código {l.links[b]?.code ?? "—"}
-          {l.price ? ` · se vende a $${money.format(l.price)}` : ""}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Checkbox isSelected={verified(l, b)} onValueChange={tick} isDisabled={locked} size="sm" className="m-0">
-          Revisado
-        </Checkbox>
-        <p className="text-xs text-soft-light">
-          Pedimos <b className="text-sm text-light">{ordered ?? "?"}</b>
-        </p>
-        <p className="text-xs text-soft-light">
-          Contaron <b className={`text-sm ${waiting || off ? "text-warning" : counted === null ? "text-soft-light" : "text-success"}`}>{waiting ? "de nuevo" : counted ?? "—"}</b>
-        </p>
-        <Input
-          size="sm"
-          type="number"
-          min={0}
-          label="Cantidad correcta"
-          labelPlacement="outside-left"
-          className="w-52"
-          classNames={{ label: "text-xs text-soft-light", input: "text-center" }}
-          color={got !== null && got !== ordered ? "warning" : "default"}
-          value={String(got ?? "")}
-          onValueChange={setFinal}
-          isDisabled={locked}
-        />
-        {photo && (
-          <a href={photo} target="_blank" rel="noreferrer" className="shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo} alt="Foto de la muestra" className="size-10 rounded-lg object-cover" />
-          </a>
-        )}
-        {!locked && (
-          <Dropdown>
-            <DropdownTrigger>
-              <Button isIconOnly size="sm" variant="light" aria-label="Más opciones del producto" className="ml-auto">
-                <IconDots size={18} />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu
-              aria-label="Opciones del producto"
-              onAction={(key) => {
-                if (key === "recount") patch({ recount: { ...l.recount, [b]: !waiting } });
-                if (key === "note") setNoteOpen(true);
-              }}
-            >
-              <DropdownItem key="recount">{waiting ? "Cancelar «contar de nuevo»" : "Pedir que cuenten de nuevo"}</DropdownItem>
-              <DropdownItem key="note">Agregar una nota</DropdownItem>
-            </DropdownMenu>
-          </Dropdown>
-        )}
-      </div>
-      {waiting && <p className="text-xs text-warning">Le pedimos a {reviewer ?? "la tienda"} que cuente este producto de nuevo.</p>}
-      {f && f > 1 && got !== null && <p className="text-xs text-soft-light">{got} unidades son {got / f} {l.unit}.</p>}
-      {noteOpen && <Input size="sm" aria-label="Nota" placeholder="Llegó roto, cambió la referencia…" value={l.receipt_note ?? ""} onValueChange={(receipt_note) => patch({ receipt_note })} isDisabled={locked} />}
-    </div>
+  // Opening a new photo is seeing it. Cleared on close: clearing it on open can move the card and take the modal with it.
+  const closeZoom = () => {
+    setZoom(false);
+    if (fresh) patch({ rephoto: { ...l.rephoto, [b]: undefined } });
+  };
+  const check = (
+    <Button isIconOnly radius="full" variant="flat" color={done ? "success" : "default"} isDisabled={!done && firstCount(l, b)} className={`size-12 min-w-12 shrink-0 ${done ? "" : "bg-light/5"}`} aria-label={done ? "Revisado" : "Marcar como revisado"} aria-pressed={done} onPress={tick}>
+      <IconCheck size={24} stroke={3} className={done ? "" : "text-foreground opacity-25"} />
+    </Button>
   );
-}
 
-/** A product that matches, folded to a tile: photo, name, amount and its tick. */
-function Tile({ line: l, branch: b, photo }: { line: OrderLine; branch: BusinessBranch; photo?: string }) {
-  const tick = (v: boolean) => {
-    const f = factor(l);
-    const got = gotUnits(l, b);
-    useOrderStore.getState().patchLine(l.id, { verified: { ...l.verified, [b]: v }, ...(v && l.received?.[b] === undefined && got !== null ? { received: { ...l.received, [b]: f ? got / f : got } } : {}) });
-  };
+  const fullPhoto = (
+    <Modal isOpen={zoom} onClose={closeZoom} placement="center" backdrop="blur" classNames={{ base: "m-3 w-auto max-w-none", closeButton: "end-3 top-3 z-10 bg-background/80 text-xl" }}>
+      <ModalContent className="p-2">{photo && <Photo src={photo} alt="Foto de la muestra" fit="object-contain" className="aspect-[4/5] w-[min(calc(100vw-2.5rem),calc(80dvh-8rem))] shrink-0 rounded-xl" />}</ModalContent>
+    </Modal>
+  );
+
+  // Folded only while nothing is pending on it.
+  const foldable = done && !waiting && !photoAsked && !fresh && !samples;
+  if (foldable && !expanded) {
+    return (
+      <Grow className="bg-success/10">
+      <div className="flex items-center gap-3 p-2">
+        {photo ? (
+          <button type="button" aria-label="Ver la foto de la muestra" onClick={() => setZoom(true)} className="shrink-0">
+            <Photo src={photo} className="h-12 w-10 rounded-lg" />
+          </button>
+        ) : (
+          <span className="h-12 w-10 shrink-0 rounded-lg bg-light/5" />
+        )}
+        <button type="button" aria-expanded={false} onClick={() => setExpanded(true)} className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm">{name}</span>
+            {/* Checked means the amount is right: what ADN still needs stays in sight. */}
+            {missingData(l, b).length > 0 && <span className="block text-xs text-warning">Faltan datos</span>}
+          </span>
+          <b className={`shrink-0 text-lg ${got !== ordered ? "text-warning" : ""}`}>{got}</b>
+          <IconChevronDown size={22} className="mr-1 shrink-0 text-success" />
+        </button>
+      </div>
+      {fullPhoto}
+      </Grow>
+    );
+  }
+
   return (
-    <label className="flex cursor-pointer items-center gap-3 rounded-xl bg-layer-3 p-2">
-      {photo ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={photo} alt="" className="size-12 shrink-0 rounded-lg object-cover" />
-      ) : (
-        <span className="size-12 shrink-0 rounded-lg bg-light/5" />
+    <Grow className={waiting || photoAsked || samples || (!done && l.receipt_note) ? "bg-warning/10" : done ? "bg-success/10" : "bg-layer-3"}>
+    <div className="flex flex-col gap-3 p-2">
+      <div className="flex items-center gap-3">
+        {photo ? (
+          <button type="button" aria-label="Ver la foto de la muestra" onClick={() => setZoom(true)} className="shrink-0">
+            <Photo src={photo} className={`h-12 w-10 rounded-lg ${fresh ? "ring-2 ring-success" : ""}`} />
+          </button>
+        ) : (
+          <span className="h-12 w-10 shrink-0 rounded-lg bg-light/5" />
+        )}
+        {foldable ? (
+          <button type="button" aria-expanded onClick={() => setExpanded(false)} className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left">
+            <span className="min-w-0 flex-1 text-sm leading-snug">{name}</span>
+            <IconChevronUp size={22} className="mr-1 shrink-0 text-success" />
+          </button>
+        ) : (
+          <p className="min-w-0 flex-1 text-sm leading-snug">{name}</p>
+        )}
+        {/* Checked is settled: she unchecks it to ask the store for something. */}
+        {!done && <LineMenu line={l} branch={b} onNote={() => setNoteOpen(true)} />}
+      </div>
+      <LineData line={l} branch={b} />
+      <div className="flex items-start gap-3 text-center">
+        <div className="flex-1">
+          {/* With an invoice, what should arrive is what it says; her own figure stays beside it when they differ. */}
+          <p className="text-xs text-soft-light">{(l.ordered?.[b] !== undefined || fromInvoice) && !l.unbilled?.[b] ? "Factura" : "Pedimos"}</p>
+          <p className="flex h-12 items-center justify-center text-xl">{l.unbilled?.[b] ? "—" : (ordered ?? "?")}</p>
+          {l.ordered?.[b] !== undefined && <p className="text-xs text-warning">{l.ordered[b] ? `Pedimos ${f ? l.ordered[b]! * f : l.ordered[b]}` : "No lo pedimos"}</p>}
+        </div>
+        <div className="flex-1">
+          <p className="flex items-center justify-center gap-1 text-xs text-soft-light">
+            {done && <IconLock size={12} />} Llegó
+            {/* What the store counted stays in sight once she changes it. */}
+            {counted !== null && got !== counted && (
+              <span aria-label={`Contaron ${counted}`} className={`ml-1 flex items-center gap-0.5 rounded-md px-1 ${done ? "bg-light/10" : "bg-warning/15 text-warning"}`}>
+                <IconUser size={12} /> {counted}
+              </span>
+            )}
+          </p>
+          {done ? (
+            // Checked: the amount is settled, so it is no longer a box to type in. Tapping it says how to unlock it.
+            <button type="button" className={`flex h-12 w-full items-center justify-center text-xl ${got !== ordered ? "text-warning" : ""}`} onClick={() => toast("Quita el chulito para editar", { id: "locked" })}>
+              {got}
+            </button>
+          ) : (
+            <Input
+              aria-label="Cantidad que llegó"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              classNames={{ inputWrapper: "h-12", input: "text-center text-xl" }}
+              color={got !== null && got !== ordered ? "warning" : "default"}
+              placeholder="?"
+              value={String(got ?? "")}
+              onValueChange={setFinal}
+            />
+          )}
+        </div>
+        <div className="pt-4">{check}</div>
+      </div>
+      {waiting && <Tag icon={IconRefresh}>{firstCount(l, b) ? "Falta que lo cuenten" : "Lo están contando de nuevo"}</Tag>}
+      {photoAsked && <Tag icon={IconCamera}>Pedimos otra foto</Tag>}
+      {fresh && <Tag icon={IconCamera} tone="success">Llegó la foto nueva</Tag>}
+      {samples > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <Tag icon={IconEye}>{sample === "asked" ? `Pedida a la tienda: ${samples}` : "Elegida para ver"}</Tag>
+          {sample !== "chosen" && <Button size="sm" variant="flat" onPress={() => patch({ set_aside: { ...l.set_aside, [b]: 0 } })}>Ya la vi</Button>}
+        </div>
       )}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{cleanName(l.description) || "Sin descripción"}</span>
-        <span className="text-xs text-soft-light">{l.links[b]?.code ?? "—"} · {gotUnits(l, b)} unidades</span>
-      </span>
-      <Checkbox isSelected={verified(l, b)} onValueChange={tick} size="sm" aria-label="Revisado" className="m-0" />
-    </label>
+      {noteOpen && <Input aria-label="Nota" placeholder="Llegó roto, cambió la referencia…" value={l.receipt_note ?? ""} onValueChange={(receipt_note) => patch({ receipt_note })} />}
+      {fullPhoto}
+    </div>
+    </Grow>
   );
 }
 
@@ -153,19 +273,156 @@ function loadText(order: PurchaseOrder, b: BusinessBranch) {
     .join("\n");
 }
 
+/** The samples she picked while reviewing, asked for all together (one trip from the depot). */
+function SampleSheet({ lines, branch: b, photos, secondTrip, label, onAsk, onClose }: { lines: OrderLine[]; branch: BusinessBranch; photos: Photos; secondTrip: boolean; label: string; onAsk: () => void; onClose: () => void }) {
+  const units = (l: OrderLine, n: number) => useOrderStore.getState().patchLine(l.id, { set_aside: { ...l.set_aside, [b]: n } });
+  return (
+    <Modal isOpen onClose={onClose} scrollBehavior="inside" {...SHEET}>
+      <ModalContent className="max-h-[80dvh] gap-3 p-4">
+        <p className="pr-8 text-base">Muestras a pedir</p>
+        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+          {lines.map((l) => {
+            const name = cleanName(l.description) || "Sin descripción";
+            const n = Number(l.set_aside?.[b] ?? 0);
+            const photo = photos[l.id]?.[b];
+            return (
+              <div key={l.id} className="flex shrink-0 items-center gap-2 rounded-2xl bg-light/5 p-2">
+                {photo ? <Photo src={photo} className="h-12 w-10 shrink-0 rounded-lg" /> : <span className="h-12 w-10 shrink-0 rounded-lg bg-light/5" />}
+                <p className="line-clamp-2 min-w-0 flex-1 text-sm leading-snug">{name}</p>
+                <Button isIconOnly size="sm" variant="flat" aria-label={`Una menos de ${name}`} isDisabled={n <= 1} onPress={() => units(l, n - 1)}>−</Button>
+                <span className="w-5 text-center text-lg">{n}</span>
+                <Button isIconOnly size="sm" variant="flat" aria-label={`Una más de ${name}`} onPress={() => units(l, n + 1)}>+</Button>
+                <Button isIconOnly size="sm" variant="light" aria-label={`Quitar ${name}`} onPress={() => units(l, 0)}>
+                  <IconX size={18} />
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+        {secondTrip && <p className="text-xs text-warning">Ya te llevaron muestras de este pedido: esto es un segundo viaje.</p>}
+        <Button color="warning" className="h-12 shrink-0" startContent={<IconEye size={20} />} onPress={onAsk}>
+          {label}
+        </Button>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+/** The last look at ADN, by order and store: changing tab shows it again without asking the store's server. */
+type Answer = { arrivals?: LineArrival[]; error?: string; at: Date };
+const asked = new Map<string, Answer>();
+
+/**
+ * Whether ADN already has this store's goods: its reception notes are read, and once they cover every product the
+ * order is marked by itself (by "ADN"). Marking by hand stays for the odd cases (loaded under another code).
+ */
+function AdnCheck({ order, branch: b, onCopy }: { order: PurchaseOrder; branch: BusinessBranch; onCopy: () => void }) {
+  const store = useOrderStore.getState();
+  const key = `${order.id}:${b}`;
+  const [mine, setMine] = useState(() => asked.get(key));
+  const [asking, setAsking] = useState(false);
+  const check = () => {
+    setAsking(true);
+    authFetch(`/api/orders/${order.id}/receipts?branch=${b}`)
+      .then((r) => r.json())
+      .then((d): Answer => ({ arrivals: d.success ? d.arrivals : undefined, error: d.success ? undefined : d.message, at: new Date() }))
+      .catch((): Answer => ({ error: "Error de red", at: new Date() }))
+      .then((answer) => {
+        asked.set(key, answer);
+        setMine(answer);
+        setAsking(false);
+      });
+  };
+  useEffect(() => {
+    if (!asked.has(key)) check();
+    else setMine(asked.get(key));
+    // Only when this store's card appears: afterwards she asks with the button.
+  }, [key]);
+
+  const result = mine?.arrivals ? pendingInAdn(order.lines, b, mine.arrivals) : null;
+  const loaded = !!result && result.checked > 0 && !result.pending.length;
+  const mark = (by: string) => useOrderStore.getState().patchOrder({ adn_done: { ...useOrderStore.getState().order?.adn_done, [b]: { at: new Date().toISOString(), by } } }, true);
+  const auto = loaded && !order.adn_undone?.[b];
+  useEffect(() => {
+    if (auto) mark("ADN");
+  }, [auto]);
+
+  const missing = !!result && !loaded;
+  return (
+    <div className={`flex flex-col gap-2 rounded-2xl p-3 text-sm ${missing ? "bg-warning/10" : loaded ? "bg-success/10" : "bg-light/5"}`}>
+      {!mine ? (
+        <p className="text-soft-light">Revisando ADN...</p>
+      ) : !result ? (
+        <p className="text-soft-light">No se pudo revisar ADN: {mine.error}</p>
+      ) : loaded ? (
+        <p className="text-base font-medium text-success">ADN ya tiene todos los productos</p>
+      ) : (
+        <div>
+          <p className="text-base font-medium text-warning">Falta cargar en ADN</p>
+          <p className="text-soft-light">
+            ADN tiene {result.checked - result.pending.length} de {result.checked} productos
+          </p>
+          <ul className="mt-1 text-xs text-soft-light">
+            {result.pending.slice(0, 4).map((p) => (
+              <li key={p.code ?? p.name} className="py-0.5">
+                {p.name}: {!p.code ? "sin código" : p.expected === null ? "falta cuántas unidades trae" : p.received ? `ADN tiene ${p.received} de ${p.expected}` : "sin entrada"}
+              </li>
+            ))}
+            {result.pending.length > 4 && <li className="py-0.5">y {result.pending.length - 4} más</li>}
+          </ul>
+        </div>
+      )}
+      {mine && <p className="text-xs text-soft-light">Consultado a las {mine.at.toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" })}</p>}
+      <Button variant="flat" isLoading={asking} startContent={!asking && <IconRefresh size={16} />} onPress={check}>
+        Revisar otra vez
+      </Button>
+      <div className="flex justify-between gap-2">
+        <Button size="sm" variant="light" onPress={() => { store.patchOrder({ adn_undone: { ...order.adn_undone, [b]: false } }); mark("Administración"); }}>
+          Marcar a mano
+        </Button>
+        <Button size="sm" variant="light" onPress={onCopy}>Copiar lista</Button>
+      </div>
+    </div>
+  );
+}
+
 /** One store's part of the order, with what it needs at its stage. */
 function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; branch: BusinessBranch; photos: Photos }) {
   const store = useOrderStore.getState();
-  const stage = stageOf(order, b);
-  const mine = order.lines.filter((l) => hasQty(l, b));
+  // What the store found and she has not identified is apart (FoundProducts) until she does.
+  const mine = order.lines.filter((l) => hasQty(l, b) && !l.found?.[b]);
+  const unknown = order.lines.filter((l) => hasQty(l, b) && l.found?.[b]).length;
   const counted = mine.filter((l) => isCounted(l, b)).length;
   const rec = order.reception?.[b];
-  const reviewer = (order.rectified_by ?? "").trim();
+  // A recount she asked for sends the store back to the depot, but she keeps reviewing the rest meanwhile.
+  const real = stageOf(order, b);
+  const redoing = real === "ARRIVED" && (!!rec?.redo?.length || (!!rec?.done && mine.some((l) => l.recount?.[b])));
+  const stage = redoing ? "COUNTED" : real;
+  const redoLabel = mine.some((l) => l.recount?.[b] && !firstCount(l, b)) ? "Contando de nuevo" : "Contando";
+  // One admin account: nobody types their name.
+  const reviewer = "Administración";
   const reviewed = mine.filter((l) => verified(l, b)).length;
   const problems = mine.filter((l) => isProblem(l, b));
   const fine = mine.filter((l) => !isProblem(l, b));
-  const diffs = differences(order, b).rows.length;
+  const sampled = mine.filter((l) => sampleState(l, b) !== "none");
+  // "Solo diferencias" keeps what was on screen when she turned it on: a product that starts to match (a recount) stays put.
+  const [only, setOnly] = useState<Set<string> | null>(null);
+  const shown = only ? mine.filter((l) => only.has(l.id) || isProblem(l, b)) : mine;
+  const unmarked = fine.filter((l) => !verified(l, b)).length;
+  // Nothing blocks the review; only loading into ADN asks for every code, cost and price.
+  const pendingData = mine.reduce((n, l) => n + missingData(l, b).length, 0);
   const now = () => new Date().toISOString();
+  const chosen = mine.filter((l) => sampleState(l, b) === "chosen");
+  const onTheWay = mine.filter((l) => sampleState(l, b) === "asked").length;
+  // She already saw samples of this order: asking again is a second trip.
+  const secondTrip = !onTheWay && mine.some((l) => l.asked?.[b] && sampleState(l, b) === "none");
+  const [cart, setCart] = useState(false);
+  const askLabel = chosen.length === 1 ? "Pedir 1 muestra" : `Pedir ${chosen.length} muestras`;
+  const askSamples = () => {
+    setCart(false);
+    const at = now();
+    for (const l of chosen) store.patchLine(l.id, { asked: { ...l.asked, [b]: at } });
+  };
   const stamp = (by: string) => ({ at: now(), by });
 
   const markAll = () => {
@@ -177,7 +434,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
     }
   };
   const undo = () => {
-    if (stage === "LOADED") store.patchOrder({ adn_done: { ...order.adn_done, [b]: undefined } as never }, true);
+    if (stage === "LOADED") store.patchOrder({ adn_done: { ...order.adn_done, [b]: undefined } as never, adn_undone: { ...order.adn_undone, [b]: true } }, true);
     else if (stage === "REVIEWED") store.patchOrder({ reviewed: { ...order.reviewed, [b]: undefined } as never }, true);
   };
   const copy = async () => {
@@ -190,23 +447,17 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
   };
 
   return (
-    <section className="flex flex-col gap-3 rounded-3xl bg-layer-2 p-3">
-      <div className="flex items-center gap-2">
-        <h3 className="text-base font-medium">{BUSINESS_BRANCH_MAP[b].title}</h3>
-        <Chip size="sm" variant="flat" color={STAGE_COLOR[stage]}>{STAGE_TITLE[stage]}</Chip>
-        {(stage === "REVIEWED" || stage === "LOADED") && (
-          <Dropdown>
-            <DropdownTrigger>
-              <Button isIconOnly size="sm" variant="light" aria-label={`Más opciones de ${BUSINESS_BRANCH_MAP[b].title}`} className="ml-auto">
-                <IconDots size={18} />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu aria-label="Opciones de la tienda" onAction={undo}>
-              <DropdownItem key="undo">{stage === "LOADED" ? "Volver a «Rectificado»" : "Volver a revisar"}</DropdownItem>
-            </DropdownMenu>
-          </Dropdown>
-        )}
-      </div>
+    <section className="flex flex-col gap-3 rounded-3xl bg-layer-2 p-3 max-sm:rounded-none max-sm:bg-transparent max-sm:p-0">
+      {redoing && (
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-medium">{BUSINESS_BRANCH_MAP[b].title}</h3>
+          <Chip size="sm" variant="flat" color={redoing ? "warning" : STAGE_COLOR[stage]}>{redoing ? redoLabel : STAGE_TITLE[stage]}</Chip>
+        </div>
+      )}
+
+      {(stage === "SENT" || stage === "ARRIVED" || stage === "COUNTED") && <InvoiceScan order={order} branch={b} />}
+
+      {(stage === "ARRIVED" || stage === "COUNTED") && <FoundProducts order={order} branch={b} photos={photos} />}
 
       {stage === "SENT" && (
         <div className="flex flex-wrap items-center gap-3">
@@ -214,6 +465,22 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
           <Button size="sm" variant="flat" className="ml-auto" onPress={() => store.patchOrder({ arrival: { ...order.arrival, [b]: stamp("Administración") } }, true)}>
             Ya llegó (avisar yo)
           </Button>
+        </div>
+      )}
+
+      {/* What is coming or being counted, to look at: she changes nothing here until the store finishes. */}
+      {(stage === "SENT" || stage === "ARRIVED") && mine.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="px-1 text-sm text-soft-light">Productos ({mine.length})</p>
+          {mine.map((l) => (
+            <div key={l.id} className="flex items-center gap-3 rounded-2xl bg-light/5 p-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <p>{cleanName(l.description)}</p>
+                <p className="text-xs text-soft-light">{[l.links[b]?.code, l.cost ? `costo ${costOf(l, b)}` : ""].filter(Boolean).join(" · ")}</p>
+              </div>
+              <span className="shrink-0 text-soft-light">{sayQty(l.qty[b]!, l.unit, linePieces(l))}</span>
+            </div>
+          ))}
         </div>
       )}
 
@@ -229,77 +496,97 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
           <p className="text-sm text-soft-light">
             {rec?.by} contó el {day(rec?.at)}. Revisaste {reviewed} de {mine.length}.
           </p>
-          {problems.length > 0 ? (
-            <>
-              <p className="text-sm text-warning">{problems.length} {problems.length === 1 ? "producto necesita" : "productos necesitan"} que lo mires</p>
-              {problems.map((l) => (
-                <StoreRow key={l.id} line={l} branch={b} photo={photos[l.id]?.[b]} locked={false} reviewer={rec?.by} />
-              ))}
-            </>
-          ) : (
-            <p className="text-sm text-success">Todo lo contado coincide con lo pedido.</p>
+{!problems.length && <p className="text-sm text-success">Todo lo contado coincide con lo pedido.</p>}
+          {(problems.length > 0 || only || unmarked > 0) && (
+            <div className="flex gap-2">
+              {(problems.length > 0 || only) && (
+                <Button size="sm" variant="flat" className="flex-1" color={only ? "warning" : "default"} aria-pressed={!!only} onPress={() => setOnly(only ? null : new Set(problems.map((l) => l.id)))}>
+                  {only ? "Ver todos" : `Solo diferencias (${problems.length})`}
+                </Button>
+              )}
+              {unmarked > 0 && (
+                <Button size="sm" variant="flat" className="flex-1" onPress={markAll}>Marcar correctos ({unmarked})</Button>
+              )}
+            </div>
           )}
-          {fine.length > 0 && (
-            <details className="rounded-xl bg-light/5 p-2">
-              <summary className="cursor-pointer text-sm">{fine.length} {fine.length === 1 ? "coincide" : "coinciden"} con lo pedido · ver</summary>
-              <div className="mt-2 flex flex-col gap-2">
-                <Button size="sm" variant="flat" className="self-start" onPress={markAll}>Marcar todos como revisados</Button>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {fine.map((l) => (
-                    <Tile key={l.id} line={l} branch={b} photo={photos[l.id]?.[b]} />
-                  ))}
-                </div>
-              </div>
-            </details>
-          )}
-          <div className="flex flex-wrap items-end gap-3">
-            <Input size="sm" className="min-w-48 flex-1" label="Tu nombre (quien revisa)" value={order.rectified_by ?? ""} onValueChange={(rectified_by) => store.patchOrder({ rectified_by })} />
-            <Button size="sm" color="success" isDisabled={reviewed < mine.length || !reviewer} onPress={() => store.patchOrder({ reviewed: { ...order.reviewed, [b]: stamp(reviewer) } }, true)}>
-              Terminar revisión de {BUSINESS_BRANCH_MAP[b].title}
-            </Button>
-          </div>
-        </>
-      )}
-
-      {stage === "REVIEWED" && (
-        <>
-          <p className="text-sm text-soft-light">
-            Revisado por {order.reviewed?.[b]?.by} el {day(order.reviewed?.[b]?.at)}
-            {diffs ? ` · ${diffs} ${diffs === 1 ? "producto con diferencia" : "productos con diferencia"}` : " · todo llegó bien"}. Estas son las cantidades para cargar en ADN:
-          </p>
-          <div className="flex flex-col divide-y divide-light/10 rounded-xl bg-layer-3 px-3">
-            {mine.map((l) => (
-              <p key={l.id} className="flex items-baseline gap-3 py-2 text-sm">
-                <span className="w-16 shrink-0 text-xs text-soft-light">{l.links[b]?.code ?? "—"}</span>
-                <span className="min-w-0 flex-1 truncate">{cleanName(l.description)}</span>
-                <b>{gotUnits(l, b)}</b>
-              </p>
+          <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+            {shown.map((l) => (
+              <ProductCard key={l.id} line={l} branch={b} photo={photos[l.id]?.[b]} />
             ))}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="flat" onPress={copy}>Copiar lista</Button>
-            <Button size="sm" color="success" className="ml-auto" onPress={() => store.patchOrder({ adn_done: { ...order.adn_done, [b]: stamp(reviewer || order.reviewed?.[b]?.by || "Administración") } }, true)}>
-              Marcar como cargado en ADN
+          {/* The cart is there while there is something in it. */}
+          {chosen.length > 0 && (
+            <div className="h-16 shrink-0">
+              {/* Android-style: pinned to the corner, above the phone's bottom bar. The box around it keeps the list's end clear. */}
+              <div className="fixed bottom-8 right-8 z-30 max-sm:bottom-28">
+              <Badge content={chosen.length} color="default" size="lg" classNames={{ badge: "bg-background text-warning border-warning font-semibold" }}>
+                <Button isIconOnly color="warning" radius="full" variant="shadow" className="size-14 min-w-14" aria-label={askLabel} onPress={() => setCart(true)}>
+                  <IconEye size={26} />
+                </Button>
+              </Badge>
+              </div>
+            </div>
+          )}
+          {cart && chosen.length > 0 && <SampleSheet lines={chosen} branch={b} photos={photos} secondTrip={secondTrip} label={askLabel} onAsk={askSamples} onClose={() => setCart(false)} />}
+          {onTheWay > 0 && <p className="text-xs text-warning">{onTheWay === 1 ? "1 muestra pedida." : `${onTheWay} muestras pedidas.`}</p>}
+          <AddProduct order={order} branch={b} />
+          {reviewed === mine.length && !chosen.length && !redoing && !unknown && (
+            <Button color="success" className="h-12 shrink-0" onPress={() => {
+              for (const l of sampled) store.patchLine(l.id, { set_aside: { ...l.set_aside, [b]: 0 } });
+              store.patchOrder({ reviewed: { ...order.reviewed, [b]: stamp(reviewer) } }, true);
+            }}>
+              Terminar revisión de {BUSINESS_BRANCH_MAP[b].title}
             </Button>
+          )}
+        </>
+      )}
+
+      {(stage === "REVIEWED" || stage === "LOADED") && (
+        <>
+          <div className="-mt-2 flex items-center justify-between gap-2">
+            <p className="text-xs text-soft-light">Revisado el {day(order.reviewed?.[b]?.at)}</p>
+            {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
+          </div>
+          {stage === "REVIEWED" ? (
+            <AdnCheck order={order} branch={b} onCopy={copy} />
+          ) : (
+            <div className="flex flex-col gap-2 rounded-2xl bg-success/10 p-3 text-sm">
+              <p className="text-base font-medium text-success">Ya está en ADN</p>
+              <p className="text-soft-light">
+                Cargado el {day(order.adn_done?.[b]?.at)}
+                {order.adn_done?.[b] && order.adn_done[b]!.by !== "ADN" ? " (marcado a mano)" : ""}
+                {order.adn_loaded?.[b] ? ` (nota ${order.adn_loaded[b]!.note})` : ""}
+              </p>
+              <Button variant="flat" onPress={undo}>Volver a «Rectificado»</Button>
+              <Button size="sm" variant="light" className="self-end" onPress={copy}>Copiar lista</Button>
+            </div>
+          )}
+          <div className="mt-1 flex items-baseline justify-between gap-2 px-1">
+            <p className="text-xs text-soft-light">Productos ({mine.length})</p>
+            {stage === "REVIEWED" && pendingData > 0 && <p className="text-xs text-warning">{pendingData === 1 ? "Falta 1 dato" : `Faltan ${pendingData} datos`}</p>}
+          </div>
+          {/* Once in ADN the data is history: shown, not edited. */}
+          <div inert={stage === "LOADED"} className="flex flex-col divide-y divide-light/10 rounded-xl bg-layer-3 px-3">
+            {mine.map((l) => {
+              const got = gotUnits(l, b);
+              const ordered = expectedUnits(l, b, false);
+              return (
+                <div key={l.id} className="flex flex-col gap-1.5 py-2 text-sm">
+                  <p className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate">{cleanName(l.description)}</span>
+                    {/* Only what did not arrive as ordered says so. */}
+                    {got !== ordered && <span className="shrink-0 text-xs text-soft-light">Pedimos {ordered ?? "?"}</span>}
+                    <b className={got !== ordered ? "text-warning" : ""}>{got}</b>
+                  </p>
+                  {l.receipt_note && <p className="text-xs text-warning">{l.receipt_note}</p>}
+                  <LineData line={l} branch={b} />
+                </div>
+              );
+            })}
           </div>
         </>
       )}
 
-      {stage === "LOADED" && (
-        <p className="text-sm text-soft-light">
-          Revisado por {order.reviewed?.[b]?.by ?? "—"}. Cargado en ADN el {day(order.adn_done?.[b]?.at)}
-          {order.adn_loaded?.[b] ? ` (nota ${order.adn_loaded[b]!.note})` : ""}.{diffs ? ` ${diffs} ${diffs === 1 ? "producto tuvo diferencia" : "productos tuvieron diferencia"}.` : ""}
-        </p>
-      )}
-
-      {(stage === "REVIEWED" || stage === "LOADED") && diffs > 0 && (
-        <details className="rounded-xl bg-light/5 p-2 text-xs text-soft-light">
-          <summary className="cursor-pointer text-warning">Ver diferencias</summary>
-          <div className="mt-2">
-            <ReceptionDiffs order={order} only={b} />
-          </div>
-        </details>
-      )}
     </section>
   );
 }
@@ -307,59 +594,76 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
 /**
  * The stores of an order, each at its own stage (en camino, en el depósito, contado, rectificado, cargado en ADN):
  * a store never waits for the other. Written for someone who is not technical: single units and plain words.
- * With two stores she chooses how to see them: only the one she is in, both one after the other, or one tab each.
+ * With two stores, one tab each.
  */
 export default function OrderRectify({ order }: { order: PurchaseOrder }) {
   const current = useParams().branch as BusinessBranch;
   const stores = storesOf(order.lines);
-  const [view, setViewState] = useState<View>("joint");
-  const [tab, setTab] = useState<BusinessBranch>(stores.includes(current) ? current : (stores[0] ?? current));
-  useEffect(() => {
-    const saved = localStorage.getItem(VIEW_KEY);
-    if (saved === "single" || saved === "joint" || saved === "tabs") setViewState(saved);
-  }, []);
-  const setView = (v: View) => {
-    setViewState(v);
-    localStorage.setItem(VIEW_KEY, v);
-  };
+  // Opens on the store that waits for her (to review, then to load into ADN), else the one she is in. Chosen once: it never jumps.
+  const [tab, setTab] = useState<BusinessBranch>(
+    () => (["COUNTED", "REVIEWED"] as const).map((s) => stores.find((b) => stageOf(order, b) === s)).find(Boolean) ?? (stores.includes(current) ? current : (stores[0] ?? current)),
+  );
 
   // Links to the employees' photos (they stand in for the physical sample).
   const [photos, setPhotos] = useState<Photos>({});
-  const photoKey = order.lines.map((l) => Object.values(l.photo ?? {}).join()).join("|");
+  // A link per version of each photo: only the one that changed gets a new link, the others do not load again.
+  const held = useRef<{ photos: Photos; versions: Record<string, string> }>({ photos: {}, versions: {} });
+  const photoKey = order.lines.map((l) => [...Object.values(l.photo ?? {}), ...Object.values(l.photo_at ?? {})].join()).join("|");
   useEffect(() => {
     if (!photoKey.replace(/\|/g, "")) return;
-    authFetch(`/api/orders/${order.id}/photos`).then((r) => r.json()).then((d) => d.success && setPhotos(d.photos)).catch(() => {});
+    authFetch(`/api/orders/${order.id}/photos`).then((r) => r.json()).then((d) => {
+      if (!d.success) return;
+      const next: Photos = d.photos;
+      const versions: Record<string, string> = {};
+      for (const l of order.lines) {
+        for (const b of Object.keys(next[l.id] ?? {}) as BusinessBranch[]) {
+          const k = `${l.id}.${b}`;
+          versions[k] = l.photo_at?.[b] ?? "";
+          const old = held.current.photos[l.id]?.[b];
+          if (old && held.current.versions[k] === versions[k]) next[l.id][b] = old;
+        }
+      }
+      held.current = { photos: next, versions };
+      setPhotos(next);
+    }).catch(() => {});
   }, [order.id, photoKey]);
 
-  // The warehouse works meanwhile (arrivals, counts, photos): pick it up every 15 s.
+  // The warehouse works meanwhile (arrivals, counts, photos): picked up as it happens. The slow timer covers a signal
+  // that landed while she was saving.
+  useReceptionSignal(stores, () => useOrderStore.getState().refresh());
   useEffect(() => {
-    const t = setInterval(() => useOrderStore.getState().refresh(), 15000);
+    const t = setInterval(() => useOrderStore.getState().refresh(), 30000);
     return () => clearInterval(t);
   }, []);
 
-  const shown: BusinessBranch[] = view === "single" ? [stores.includes(current) ? current : stores[0]] : view === "tabs" ? [tab] : stores;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto max-sm:flex-none max-sm:overflow-visible">
-      {stores.length > 1 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Tabs selectedKey={view} onSelectionChange={(k) => setView(k as View)} size="sm" variant="solid" aria-label="Cómo ver el pedido">
-            {VIEWS.map((v) => (
-              <Tab key={v.key} title={v.label} />
-            ))}
-          </Tabs>
-          {view === "tabs" && (
-            <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as BusinessBranch)} size="sm" variant="underlined" aria-label="Tienda">
-              {stores.map((b) => (
-                <Tab key={b} title={`${BUSINESS_BRANCH_MAP[b].title} · ${STAGE_TITLE[stageOf(order, b)]}`} />
-              ))}
-            </Tabs>
-          )}
-        </div>
+      {stores.length > 0 && (
+        <Tabs fullWidth selectedKey={tab} onSelectionChange={(k) => setTab(k as BusinessBranch)} aria-label="Tienda" classNames={{ base: "shrink-0", tab: "h-auto py-1.5" }}>
+          {BUSINESS_BRANCHES.map((b) => (
+            <Tab
+              key={b}
+              title={
+                <span className="flex flex-col leading-tight">
+                  <span className="text-sm font-medium">{BUSINESS_BRANCH_MAP[b].title}</span>
+                  <span className="text-xs text-soft-light">{stores.includes(b) ? STAGE_TITLE[stageOf(order, b)] : "Sin productos"}</span>
+                </span>
+              }
+            />
+          ))}
+        </Tabs>
       )}
-      {shown.map((b) => (
-        <StoreSection key={b} order={order} branch={b} photos={photos} />
-      ))}
+      {stores.includes(tab) ? (
+        <StoreSection key={tab} order={order} branch={tab} photos={photos} />
+      ) : (
+        stores.length > 0 && (
+          // The other store bought in the same purchase: its invoice joins this order.
+          <div className="flex flex-col gap-3">
+            <InvoiceScan key={tab} order={order} branch={tab} label={`Agregar factura de ${BUSINESS_BRANCH_MAP[tab].title}`} />
+            <p className="text-center text-sm text-soft-light">Este pedido no trae mercancía para {BUSINESS_BRANCH_MAP[tab].title}.</p>
+          </div>
+        )
+      )}
     </div>
   );
 }

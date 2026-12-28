@@ -15,6 +15,7 @@ import { readSalesCache } from "@/lib/sales-cache";
 import { readDayShifts } from "@/lib/today";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { StockOverride } from "@/types/stockOverride.types";
+import { attachAliases } from "@/lib/product-aliases";
 import { type Card, matchProducts, mergeByBranch, normalize, type SalesItem, variants } from "@/utils/assistant";
 import { caracasDay } from "@/utils/checkout.utils";
 import { inOrderingSeason } from "@/utils/events";
@@ -47,12 +48,12 @@ function cached(key: string, load: () => Promise<InventoryProduct[]>) {
   return products;
 }
 /** The branch's live catalog: names, prices, stock. */
-const catalog = (branch: BusinessBranch) => cached(branch, async () => buildInventory(await adnQuery(branch, CATALOG_SQL), []));
+const catalog = (branch: BusinessBranch) => cached(branch, async () => attachAliases(branch, buildInventory(await adnQuery(branch, CATALOG_SQL), [])));
 /** Same, with each product's last purchase: much slower, only for the stock tools. */
 const catalogWithEntries = (branch: BusinessBranch) =>
   cached(`${branch}:entries`, async () => {
     const [c, e] = await Promise.all([adnQuery(branch, CATALOG_SQL), adnQuery(branch, ENTRIES_SQL)]);
-    return buildInventory(c, e);
+    return attachAliases(branch, buildInventory(c, e));
   });
 
 /** Runs `work` for each branch; a store whose server is off is reported, not fatal. */

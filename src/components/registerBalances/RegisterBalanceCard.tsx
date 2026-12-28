@@ -122,7 +122,6 @@ const RegisterBalanceCard = ({ data, refetch, dayShifts = [] }: Props) => {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
 
     if (refetch) refetch();
   };

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adnQuery } from "@/lib/adn";
 import { CATALOG_SQL, ENTRIES_SQL } from "@/lib/adn-inventory-queries";
+import { attachAliases } from "@/lib/product-aliases";
 import { isAdminRequest } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { buildInventory } from "@/utils/inventory.utils";
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
       adnQuery(branch, CATALOG_SQL),
       adnQuery(branch, ENTRIES_SQL),
     ]);
-    return NextResponse.json({ success: true, products: buildInventory(catalog, entries) });
+    return NextResponse.json({ success: true, products: await attachAliases(branch, buildInventory(catalog, entries)) });
   } catch (error) {
     console.error("Inventory fetch failed", error);
     return NextResponse.json(

@@ -126,7 +126,6 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
     const data = await res.json().catch(() => null);
     setSaving(false);
     if (!res.ok || !data?.success) return toast.error(data?.message ?? "No se pudo anotar");
-    toast.success(adding === "BONUS" ? "Bono anotado" : "Descuento anotado");
     if (fromSuggestion) await authFetch("/api/payroll/events", { method: "PATCH", body: JSON.stringify({ id: fromSuggestion, reviewed: true }) }).catch(() => {});
     setFromSuggestion(null);
     setAdding(null);
@@ -381,7 +380,6 @@ export default function QuincenaPage() {
     const d = await res.json().catch(() => null);
     setBusy(false);
     if (!res.ok) return toast.error(d?.message ?? "No se pudo");
-    toast.success(method === "POST" ? "Quincena cerrada" : "Quincena reabierta");
     load();
   };
 

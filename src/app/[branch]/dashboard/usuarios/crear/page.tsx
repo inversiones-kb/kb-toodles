@@ -48,7 +48,6 @@ export default function CreateUserPage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/dashboard/usuarios");
   };
 

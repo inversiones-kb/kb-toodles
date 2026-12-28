@@ -149,7 +149,6 @@ export default function ProvidersPage() {
     }
 
     refetch();
-    toast.success(res.message);
   };
 
   return (

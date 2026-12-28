@@ -275,7 +275,6 @@ export default function EmployeesPage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
 
     setIsTerminating(false);
     refetch();
@@ -293,7 +292,6 @@ export default function EmployeesPage() {
     }
 
     refetch();
-    toast.success("Proveedor eliminado");
   };
 
   return (

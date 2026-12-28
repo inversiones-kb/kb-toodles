@@ -142,7 +142,6 @@ export default function FacturasPage() {
   const sync = async () => {
     setSyncing(true);
     const ok = await Promise.all(unsynced.map(save));
-    if (ok.every(Boolean)) toast.success("Cambios sincronizados");
     setSyncing(false);
   };
 

@@ -11,6 +11,8 @@ export interface InventoryProduct {
   /** Latest entry that names a supplier (most are "INDEFINIDO" in ADN). */
   supplier: string | null;
   supplier_date: string | null;
+  /** What else it is called (by suppliers or by her); the search finds it by these too. */
+  aliases?: string[];
 }
 
 type Row = Record<string, string | number | null>;
@@ -77,7 +79,7 @@ const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLow
 const searchText = new WeakMap<InventoryProduct, string>();
 const textOf = (p: InventoryProduct) => {
   let t = searchText.get(p);
-  if (t === undefined) searchText.set(p, (t = normalize(`${p.code} ${p.name}`)));
+  if (t === undefined) searchText.set(p, (t = normalize(`${p.code} ${p.name} ${p.aliases?.join(" ") ?? ""}`)));
   return t;
 };
 

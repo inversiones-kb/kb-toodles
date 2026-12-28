@@ -1,3 +1,7 @@
+import type { BusinessBranch } from "@/types/businessBranch.types";
+import { arrivedQty, cleanName, expectedUnits } from "@/utils/orders.utils";
+import type { OrderLine } from "@/validations/purchase-order.validations";
+
 export type Receipt = { date: string; qty: number };
 /** One order line waiting for a product: sent on `sentDay` (YYYY-MM-DD), `ordered` pieces (null if uncountable). */
 export type Want = { sentDay: string; ordered: number | null };
@@ -27,4 +31,28 @@ export function allocateReceipts(wants: Want[], receipts: Receipt[]): Allocation
     }
   }
   return out;
+}
+
+/**
+ * The products of one store's part of an order that ADN's reception notes do not cover yet (empty = it is all loaded).
+ * A product ADN cannot be asked about (no code, or a unit without its pieces) is never taken as loaded.
+ * `checked` says how many products there were to cover.
+ */
+export function pendingInAdn(lines: OrderLine[], branch: BusinessBranch, arrivals: { branch: BusinessBranch; code: string; received: number }[]) {
+  const wanted = new Map<string, { name: string; expected: number | null; code: string | null }>();
+  for (const l of lines) {
+    if (!(l.qty[branch] ?? 0) || arrivedQty(l, branch) <= 0) continue;
+    const code = l.links[branch]?.code ?? null;
+    const key = code ?? `line:${l.id}`;
+    const pieces = expectedUnits(l, branch, true);
+    const before = wanted.get(key);
+    // Two lines of the same code are one product in ADN.
+    const expected = !before ? pieces : before.expected === null || pieces === null ? null : before.expected + pieces;
+    wanted.set(key, { name: before?.name ?? cleanName(l.description), expected, code });
+  }
+  const received = (code: string) => arrivals.filter((a) => a.branch === branch && a.code === code).reduce((n, a) => n + a.received, 0);
+  const pending = [...wanted.values()]
+    .map((w) => ({ ...w, received: w.code ? received(w.code) : 0 }))
+    .filter((w) => !w.code || w.expected === null || w.received < w.expected);
+  return { checked: wanted.size, pending };
 }

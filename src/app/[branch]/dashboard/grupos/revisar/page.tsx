@@ -95,7 +95,6 @@ export default function ReviewPage() {
     const res = await authFetch(`/api/product-families?branch=${branch}&dept=${c.dept}`, { method: "PUT", body: JSON.stringify({ regroup: [{ family: c.family, group: keep ? c.from : c.to }] }) }).catch(() => null);
     setBusy(false);
     if (!res?.ok) return toast.error("No se pudo guardar");
-    toast.success(keep ? "Listo, se queda como está" : `«${c.family}» pasó a «${c.to}»`);
     setFamilies((prev) => prev.filter((f) => !(f.dept === c.dept && f.family === c.family)));
   };
 
@@ -116,7 +115,6 @@ export default function ReviewPage() {
     }
     setBusy(false);
     if (failed) toast.error("Algo no se pudo guardar");
-    else toast.success(keep ? "Listo, se queda como está" : `${items.length} productos movidos`);
     const done = new Set(items.map((c) => c.code));
     setCases((prev) => (failed ? prev : (prev ?? []).filter((c) => !done.has(c.code))));
     if (failed) load();

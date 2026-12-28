@@ -1,5 +1,6 @@
 "use client";
 
+import AliasSheet from "@/components/inventory/AliasSheet";
 import CardTitle from "@/components/home/CardTitle";
 import useInventory from "@/hooks/useInventory";
 import { authFetch } from "@/lib/auth-fetch";
@@ -155,8 +156,10 @@ function FamilyCard({
   startOpen,
   action,
   groupMove,
+  otherNames,
   ...props
 }: Props & {
+  otherNames?: () => void;
   groupMove?: {
     current: string;
     onMove: (group: string) => void;
@@ -199,6 +202,11 @@ function FamilyCard({
               {action && (
                 <Button size="sm" color="primary" variant="flat" className="self-start" onPress={action.run}>
                   {action.label}
+                </Button>
+              )}
+              {otherNames && (
+                <Button size="sm" variant="flat" className="self-start" onPress={otherNames}>
+                  Otros nombres del grupo
                 </Button>
               )}
               {groupMove && <GroupMove current={groupMove.current} onMove={groupMove.onMove} onMerge={groupMove.onMerge} self={groupMove.self} names={props.names} />}
@@ -248,6 +256,7 @@ export default function FamiliesPage() {
   };
 
   const [q, setQ] = useState("");
+  const [naming, setNaming] = useState<string | null>(null);
   const { review, groups, unplaced } = useMemo(() => {
     if (!data) return { review: [], groups: [], unplaced: 0 };
     const byFamily = new Map<string, FamilyEntry[]>();
@@ -377,6 +386,7 @@ export default function FamiliesPage() {
                     entries={members}
                     names={names}
                     onMove={onMove}
+                    otherNames={() => setNaming(family.name)}
                     groupMove={{
                       current: family.group,
                       self: family.name,
@@ -398,6 +408,7 @@ export default function FamiliesPage() {
           ))}
         </div>
       </section>
+      {naming && <AliasSheet branch={branch} aliasKey={`f|${dept}|${naming}`} title={`Grupo: ${naming}`} onClose={() => setNaming(null)} />}
     </main>
   );
 }

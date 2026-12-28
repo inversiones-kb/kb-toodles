@@ -96,8 +96,7 @@ export default function NotesPage() {
       }
 
       refetch();
-      toast.success("Nota eliminado");
-    } catch (error) {
+      } catch (error) {
       console.error("Error al eliminar:", error);
     } finally {
       setIsDeleting(false);

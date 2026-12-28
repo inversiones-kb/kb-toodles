@@ -5,8 +5,8 @@ import { IconCamera, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 
 /**
- * Full-screen camera inside the app: asks for the camera, shows what it sees and gives back a JPEG (a data URL reduced to
- * ~1000 px) with one tap. It closes at once so the caller can send the picture in the background.
+ * Full-screen camera inside the app: asks for the camera, shows what it sees and gives back a JPEG (a data URL) with one
+ * tap. Sample photos are always 4:5 (at most 800 x 1000 px), whatever the phone's or webcam's shape: what she frames is kept. It closes at once so the caller can send the picture in the background.
  */
 export default function CameraCapture({ onCapture, onClose }: { onCapture: (jpeg: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -33,9 +33,12 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (jpeg
   const shoot = () => {
     const v = video.current;
     if (!v?.videoWidth) return;
-    const scale = Math.min(1, 1000 / Math.max(v.videoWidth, v.videoHeight));
-    const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(v.videoWidth * scale), height: Math.round(v.videoHeight * scale) });
-    canvas.getContext("2d")!.drawImage(v, 0, 0, canvas.width, canvas.height);
+    // The biggest centred 4:5 cut of what the camera sees.
+    const w = Math.min(v.videoWidth, v.videoHeight * 0.8);
+    const h = w * 1.25;
+    const width = Math.round(Math.min(w, 800));
+    const canvas = Object.assign(document.createElement("canvas"), { width, height: Math.round(width * 1.25) });
+    canvas.getContext("2d")!.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
     onCapture(canvas.toDataURL("image/jpeg", 0.7));
   };
 
@@ -49,7 +52,10 @@ export default function CameraCapture({ onCapture, onClose }: { onCapture: (jpeg
       {error ? (
         <p className="m-auto max-w-xs px-4 text-center text-sm">{error}</p>
       ) : (
-        <video ref={video} autoPlay playsInline muted className="min-h-0 flex-1 object-contain" />
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          {/* Same 4:5 frame the capture keeps. */}
+          <video ref={video} autoPlay playsInline muted className="aspect-[4/5] max-h-full w-full max-w-[min(100%,52dvh)] object-cover" />
+        </div>
       )}
       {!error && (
         <div className="flex justify-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">

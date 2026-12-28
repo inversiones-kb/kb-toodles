@@ -2,7 +2,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { cleanName, piecesPerUnit, canonicalUnit } from "@/utils/orders.utils";
-import { isCounted, stageOf, storesOf } from "@/utils/order-stage";
+import { isCounted, sampleState, stageOf, storesOf, wantsPhoto } from "@/utils/order-stage";
 import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 
 export { isCounted };
@@ -27,7 +27,7 @@ export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
     .filter((l) => (l.qty[branch] ?? 0) > 0)
     .map((l) => {
       const factor = factorOf(l);
-      const got = l.recount?.[branch] ? undefined : l.counted?.[branch];
+      const got = l.recount?.[branch] || l.counted?.[branch] === undefined ? undefined : l.counted[branch]! + (l.merged?.[branch] ?? 0);
       return {
         id: l.id,
         name: cleanName(l.description || l.links[branch]?.name || "Sin descripción"),
@@ -37,7 +37,19 @@ export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
         label: factor ? "unidades" : l.unit || "unidades",
         counted: got === undefined ? null : factor ? Math.round(got * factor) : got,
         recount: !!l.recount?.[branch],
+        /** Counted before: a new product on the order is counted for the first time, not again. */
+        again: l.counted?.[branch] !== undefined,
+        /** He added it himself and she has not said what it is yet. */
+        found: !!l.found?.[branch],
+        /** Not on her order: its code is what the label needs. */
+        extra: l.ordered?.[branch] === 0,
+        was: l.was?.[branch],
         photo: !!l.photo?.[branch],
+        rephoto: wantsPhoto(l, branch),
+        photo_at: l.photo_at?.[branch],
+        /** Samples the admin asked to be taken to her (units; 0 = none, or not sent yet). */
+        aside: sampleState(l, branch) === "asked" ? Number(l.set_aside?.[branch]) : 0,
+        note: l.receipt_note?.trim() || undefined,
       };
     });
 }

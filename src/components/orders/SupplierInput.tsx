@@ -10,8 +10,8 @@ import { ComponentProps, useEffect, useState } from "react";
  * Keeps its own text while she types; the order and the Proveedores list get it on leaving the field.
  */
 export default function SupplierInput({
-  value, onCommit, ...props
-}: Pick<ComponentProps<typeof Autocomplete>, "className" | "inputProps"> & { value: string; onCommit: (name: string) => void }) {
+  value, onCommit, placeholder = "Proveedor", ...props
+}: Pick<ComponentProps<typeof Autocomplete>, "className" | "inputProps" | "placeholder"> & { value: string; onCommit: (name: string) => void }) {
   const [text, setText] = useState(value);
   const [names, setNames] = useState<string[]>([]);
 
@@ -38,10 +38,11 @@ export default function SupplierInput({
     <Autocomplete
       {...props}
       aria-label="Proveedor"
-      placeholder="Proveedor"
+      placeholder={placeholder}
       size="sm"
       variant="flat"
       allowsCustomValue
+      isClearable={false}
       menuTrigger="focus"
       defaultItems={names.map((name) => ({ name }))}
       inputValue={text}

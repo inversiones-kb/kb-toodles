@@ -36,7 +36,6 @@ export default function CreateProviderPage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/dashboard/proveedores");
   };
 

@@ -175,7 +175,7 @@ export const expectedUnits = (l: OrderLine, branch: BusinessBranch, arrived: boo
 
 /** Pieces the warehouse employee counted for a branch (null if not counted yet). */
 export const countedUnits = (l: OrderLine, branch: BusinessBranch): number | null =>
-  l.counted?.[branch] === undefined ? null : piecesOf(l, l.counted[branch]!) ?? l.counted[branch]!;
+  l.counted?.[branch] === undefined ? null : piecesOf(l, l.counted[branch]! + (l.merged?.[branch] ?? 0)) ?? l.counted[branch]! + (l.merged?.[branch] ?? 0);
 
 /** True if what arrived differs from what was ordered in any branch. */
 export const hasDifference = (l: OrderLine) =>
@@ -283,16 +283,28 @@ export function orderToText(order: Pick<OrderBody, "ref" | "supplier" | "lines">
 
 type Twin = { code: string; name: string } | null | undefined;
 
+const isPerStore = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
 /** `keep` absorbs `other` (same product on two lines): keep's values win, gaps are filled. */
-const mergeLines = (keep: OrderLine, other: OrderLine): OrderLine => ({
-  ...keep,
-  links: { ...other.links, ...keep.links },
-  qty: { ...other.qty, ...keep.qty },
-  cost: keep.cost ?? other.cost,
-  price: keep.price ?? other.price,
-  pieces_per_unit: keep.pieces_per_unit ?? other.pieces_per_unit,
-  note: [keep.note, other.note].filter((n, i, all) => n && all.indexOf(n) === i).join(" · "),
-});
+const mergeLines = (keep: OrderLine, other: OrderLine): OrderLine => {
+  const line: Record<string, unknown> = { ...other, ...keep };
+  // Everything kept per store (quantity, count, photo, recount…) keeps both stores' values.
+  for (const [k, v] of Object.entries(other)) if (isPerStore(v) && isPerStore(line[k])) line[k] = { ...v, ...(line[k] as object) };
+  // Two lines of the same store for one product (a card given a product already there): the amounts add up.
+  for (const k of ["qty", "counted", "received"] as const) {
+    for (const [b, n] of Object.entries(other[k] ?? {})) {
+      const mine = keep[k]?.[b as BusinessBranch];
+      if (mine !== undefined && n !== undefined) line[k] = { ...(line[k] as object), [b]: mine + n };
+    }
+  }
+  return {
+    ...(line as OrderLine),
+    cost: keep.cost ?? other.cost,
+    price: keep.price ?? other.price,
+    pieces_per_unit: keep.pieces_per_unit ?? other.pieces_per_unit,
+    note: [keep.note, other.note].filter((n, i, all) => n && all.indexOf(n) === i).join(" · "),
+  };
+};
 
 /**
  * Links the same product across branches when its name is identical (and unique

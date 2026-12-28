@@ -168,7 +168,6 @@ export default function UsersPage() {
     }
 
     refetch();
-    toast.success(res.message);
   };
 
   const handleMigration = async () => {

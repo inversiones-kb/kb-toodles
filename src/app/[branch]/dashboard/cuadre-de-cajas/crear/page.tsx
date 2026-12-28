@@ -93,7 +93,6 @@ export default function CreateRegisterBalancePage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/cuadre-de-cajas");
   };
 

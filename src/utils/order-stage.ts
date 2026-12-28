@@ -28,6 +28,19 @@ const brings = (l: OrderLine, b: BusinessBranch) => (l.qty[b] ?? 0) > 0;
 /** The stores an order brings goods to. */
 export const storesOf = (lines: OrderLine[]): BusinessBranch[] => BUSINESS_BRANCHES.filter((b) => lines.some((l) => brings(l, b)));
 
+/** Whether the warehouse may still change a line: finishing locks the count, a recount opens only the lines asked for. */
+export const canCount = (reception: { done: boolean; redo?: string[] } | null | undefined, line: { id: string; recount: boolean }) =>
+  line.recount || (reception?.redo?.length ? reception.redo.includes(line.id) : !reception?.done);
+
+/** The admin asked for another photo and it has not arrived yet. */
+export const wantsPhoto = (l: OrderLine, b: BusinessBranch) => l.rephoto?.[b] !== undefined && l.rephoto[b] === (l.photo_at?.[b] ?? "0");
+
+/** The sample of one product: marked by the admin, then sent to the store together with the rest. */
+export function sampleState(l: OrderLine, b: BusinessBranch): "none" | "chosen" | "asked" {
+  if (!Number(l.set_aside?.[b] ?? 0)) return "none";
+  return l.asked?.[b] ? "asked" : "chosen";
+}
+
 /** A line the store counted and nobody asked to count again. */
 export const isCounted = (l: OrderLine, b: BusinessBranch) => l.counted?.[b] !== undefined && !l.recount?.[b];
 
@@ -40,7 +53,7 @@ export function stageOf(order: StageData, b: BusinessBranch): Stage {
   return "SENT";
 }
 
-const STAGE_STATUS: Record<Stage, OrderStatus> = { SENT: "SENT", ARRIVED: "ARRIVED", COUNTED: "COUNTED", REVIEWED: "RECTIFIED", LOADED: "LOADED" };
+export const STAGE_STATUS: Record<Stage, OrderStatus> = { SENT: "SENT", ARRIVED: "ARRIVED", COUNTED: "COUNTED", REVIEWED: "RECTIFIED", LOADED: "LOADED" };
 
 /** Status (of a sent order) and stage of each store, derived from what happened in each store. */
 export function derive(order: StageData): { status: OrderStatus; stages: Partial<Record<BusinessBranch, Stage>> } {

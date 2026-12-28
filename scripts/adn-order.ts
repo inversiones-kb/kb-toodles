@@ -62,6 +62,7 @@ async function plan(orderId: string, branch: BusinessBranch, out: string) {
   const rate = Number(flag("--rate") ?? 3600);
   const catalog = new Map((await adnQuery(branch, CATALOG_SQL)).map((r) => [String(r.code), r]));
   const taken = new Set((await adnQuery(branch, "SELECT PDT_CODIGO c FROM adn_productos")).map((r) => String(r.c)));
+  for (const d of (await adminDb!.collection("reserved_codes").where("branch", "==", branch).get()).docs) taken.add(String(d.data().code));
   const next = new Map<string, number>(args.flatMap((a, i) => (args[i - 1] === "--start" ? [[a.split("=")[0], Number(a.split("=")[1])] as [string, number]] : [])));
   const newCode = (dept: string) => {
     let n = next.get(dept) ?? Math.max(...[...taken].filter((c) => /^\d{6}$/.test(c) && c.startsWith(dept)).map(Number)) + 1;

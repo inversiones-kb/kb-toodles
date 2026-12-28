@@ -33,7 +33,7 @@ export default function RootLayout({
         <Providers>
           {/* "!" because the library's own styles are more specific. Only the icon carries the color. */}
           <Toaster
-            position="bottom-right"
+            position="top-center"
             theme="dark"
             toastOptions={{
               classNames: {

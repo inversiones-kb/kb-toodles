@@ -10,6 +10,7 @@ import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
 import QtyInput from "@/components/orders/QtyInput";
 import useIsWide from "@/hooks/useIsWide";
 import usePairing from "@/hooks/usePairing";
+import AliasSheet from "@/components/inventory/AliasSheet";
 import useInventory from "@/hooks/useInventory";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { moneyFormatter, numberFormatter } from "@/utils/formatters";
@@ -138,6 +139,7 @@ export default function InventoryPage() {
       <QtyInput branch={r.at} code={r.p.code} name={r.p.name} price={r.p.price} stock={r.p.stock} pairing={r.with} />
     </>
   );
+  const [naming, setNaming] = useState<{ branch: BusinessBranch; product: InventoryProduct } | null>(null);
   const nameButton = (r: (typeof rows)[number]) => (
     <>
       <button type="button" className="cursor-pointer text-left text-sm break-words hover:underline" onClick={() => setStatsFor({ branch: r.at, product: r.p })}>
@@ -149,6 +151,9 @@ export default function InventoryPage() {
           Solo {BUSINESS_BRANCH_MAP[r.at].title}
         </Chip>
       )}
+      <button type="button" className="block cursor-pointer text-left text-xs text-soft-light hover:underline" onClick={() => setNaming({ branch: r.at, product: r.p })}>
+        {r.p.aliases ? `También: ${r.p.aliases.join(", ")}` : "+ Otro nombre"}
+      </button>
     </>
   );
 
@@ -341,6 +346,15 @@ export default function InventoryPage() {
           )}
         </div>
 
+        {naming && (
+          <AliasSheet
+            branch={naming.branch}
+            aliasKey={naming.product.code}
+            title={naming.product.name}
+            onClose={() => setNaming(null)}
+            onSaved={() => (naming.branch === branch ? own : theirs).refresh()}
+          />
+        )}
         <ProductStats
           branch={statsFor?.branch ?? branch}
           product={statsFor?.product ?? null}

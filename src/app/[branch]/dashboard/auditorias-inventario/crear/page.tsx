@@ -70,7 +70,6 @@ export default function NewInventoryAuditPage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/auditorias-inventario");
   };
 

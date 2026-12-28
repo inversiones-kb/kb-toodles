@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { receptionEmployee, sentOrders } from "@/lib/reception";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { cleanName } from "@/utils/orders.utils";
-import { isCounted, stageOf } from "@/utils/order-stage";
+import { isCounted, sampleState, wantsPhoto, stageOf } from "@/utils/order-stage";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,11 @@ export async function POST(request: Request) {
       // A few product names, so an employee who does not know the supplier recognises the goods. Never amounts.
       items: [...new Set(mine.map((l) => cleanName(l.description)))].slice(0, 3),
       counted: mine.filter((l) => isCounted(l, b)).length,
-      recount: mine.filter((l) => l.recount?.[b]).length,
+      recount: mine.filter((l) => l.recount?.[b] && l.counted?.[b] !== undefined).length,
+      added: mine.filter((l) => l.recount?.[b] && l.counted?.[b] === undefined).length,
+      solved: mine.filter((l) => l.was?.[b]).length,
+      rephoto: mine.filter((l) => wantsPhoto(l, b)).length,
+      aside: mine.filter((l) => sampleState(l, b) === "asked").length,
     };
   });
   return NextResponse.json({ success: true, name: me.name, orders });

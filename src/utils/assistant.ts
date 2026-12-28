@@ -75,7 +75,7 @@ export function variants(word: string): string[] {
  * Products whose code or name has every word of `text` (singular or plural, no accents). If none, a number
  * is taken as the price: she says "de 1000" and the name says "P1".
  */
-export function matchProducts<T extends { code: string; name: string; price?: number }>(products: T[], text: string): T[] {
+export function matchProducts<T extends { code: string; name: string; price?: number; aliases?: string[] }>(products: T[], text: string): T[] {
   const words = normalize(text)
     // Said prices: "mil", "3 mil".
     .replace(/\b(\d+)\s+mil\b/g, "$1000")
@@ -94,7 +94,7 @@ export function matchProducts<T extends { code: string; name: string; price?: nu
         .split(/[^a-z0-9.]+/)
         .some((t) => new RegExp(`^(\\d+x|x)?${n}(x\\d+|[a-z]+)?$`).test(t));
     return list.filter((p) => {
-      const hay = normalize(`${p.code} ${p.name}`);
+      const hay = normalize(`${p.code} ${p.name} ${p.aliases?.join(" ") ?? ""}`);
       const tokens = hay.split(/[^a-z0-9]+/);
       // What she typed matches anywhere; the other forms only a whole word, or "lapices" would find "lapicero".
       return forms.every(([typed, ...others]) => (/^\d+$/.test(typed) ? hasNumber(p, typed) : hay.includes(typed)) || others.some((f) => tokens.some((t) => t === f || t === `${f}s` || t === `${f}es`)));

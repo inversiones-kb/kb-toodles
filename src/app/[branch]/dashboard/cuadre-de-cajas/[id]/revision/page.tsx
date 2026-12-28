@@ -181,7 +181,6 @@ export default function CheckRegisterBalancePage() {
       return toast.error(res.message);
     }
 
-    toast.success(res.message);
     return router.push("/dashboard/cuadre-de-cajas");
   };
 
