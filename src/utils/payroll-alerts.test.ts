@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { payrollAlerts } from "./payroll-alerts";
 
-const day = (o: object) => ({ employee_id: "e1", name: "Ana Pérez", branch: "colon", date: "2026-12-10", status: "PRESENT", ...o });
+const day = (o: object) => ({ employee_id: "e1", name: "Ana Pérez", branch: "colon", date: "2026-12-10", status: "PRESENT", leave: "21:00", ...o });
 
 test("an unjustified absence alerts; a justified one does not", () => {
   const a = payrollAlerts([day({ status: "ABSENT" }), day({ employee_id: "e2", name: "Luis", status: "ABSENT", justified: true })], [], "2026-12-12");
@@ -36,4 +36,12 @@ test("bonus suggestions not yet reviewed show in Hoy; reviewed ones do not", () 
   assert.match(open!.title, /1 sugerencia de bono sin revisar/);
   assert.match(open!.href, /nomina\/quincena$/);
   assert.equal(payrollAlerts([], [ev("2026-12-16T10:00:00Z")], "2026-12-16").some((i) => i.id.startsWith("bonus:")), false);
+});
+
+test("a past day with an arrival and no exit alerts; today and closed days do not", () => {
+  const a = payrollAlerts([day({ leave: undefined }), day({ employee_id: "e2", leave: undefined, date: "2026-12-12" }), day({ employee_id: "e3", leave: undefined, status: "ABSENT", justified: true })], [], "2026-12-12");
+  assert.equal(a.length, 1);
+  assert.equal(a[0].id, "noexit:colon");
+  assert.match(a[0].title, /1 día sin salida/);
+  assert.match(a[0].detail, /Ana/);
 });

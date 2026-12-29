@@ -25,6 +25,8 @@ export type Line = {
   /** Days worked in another shift than their usual, with what each one paid (their own salary for that shift, or its base, over 30). */
   partials?: { date: string; shift: string; value: number }[];
   events: { id?: string; date: string; time?: string; type: string; amount: number; note: string; reviewed_at?: string }[];
+  /** Past days where they came and nobody registered their exit (the money was never counted): fixed from the day's window before closing. */
+  open?: string[];
   /** What happened each day of the quincena, for the notebook view: P worked, S worked another shift, A absent, J absent with justification, R rest, W worked its rest day. Missing = nobody marked it. */
   marks?: Record<string, string>;
   /** First and last day they count in this quincena (hired / let go), so days outside are not shown as unmarked. */
@@ -92,6 +94,7 @@ export async function computeQuincena(branch: BusinessBranch, year: number, mont
         .filter((d) => d.worked_shift && d.worked_shift !== usual && dates.includes(d.date) && (d.status === "PRESENT" || d.status === "WORKED_REST"))
         .map((d) => ({ date: d.date, shift: d.worked_shift!, value: Math.round(otherShiftDayValue(d.worked_shift!, e.shift_salaries)) }))
         .sort((a, b) => a.date.localeCompare(b.date)),
+      open: mine.filter((d) => (d.status === "PRESENT" || d.status === "WORKED_REST") && !d.leave && d.date < caracasDay(new Date())).map((d) => d.date).sort(),
       marks: Object.fromEntries(
         mine.map((d) => [d.date, d.status === "ABSENT" ? (d.justified ? "J" : "A") : d.status === "REST" ? "R" : d.status === "WORKED_REST" ? "W" : d.worked_shift && d.worked_shift !== usual ? "S" : "P"]),
       ),

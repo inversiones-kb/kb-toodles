@@ -1,6 +1,7 @@
 "use client";
 
 import { MoneyInput } from "@/components/forms/MoneyInput";
+import { DayModal } from "@/components/payroll/DayModal";
 import { SHIFT_TONE } from "@/components/payroll/shift-tone";
 import CardTitle from "@/components/home/CardTitle";
 import { authFetch } from "@/lib/auth-fetch";
@@ -14,7 +15,7 @@ import { dayLabel, FIRST_QUINCENA, hasData, quincenaDates, quincenaIndex } from 
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Tab, Tabs } from "@heroui/react";
 import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconCopy, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -92,7 +93,7 @@ function NetLine({ label, sub, value, tone }: { label: string; sub?: string; val
 }
 
 /** The detail of one person: how the net is made, what is unmarked, and the shortcut to note a bonus or a deduction (saved with today's date, or the nearest day of the quincena). */
-function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; branch: string; from: string; to: string; closed: boolean; onClose: () => void; onChanged: () => void }) {
+function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l: Line; branch: string; from: string; to: string; closed: boolean; onClose: () => void; onChanged: () => void; onDay: (date: string) => void }) {
   const [adding, setAdding] = useState<"BONUS" | "DEDUCTION" | null>(null);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -191,9 +192,9 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
           {late.length > 0 && (
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-warning/15 px-3 py-2 text-sm text-warning">
               <span>Sin marcar: {late.map(short).join(" · ")}</span>
-              <Link className="shrink-0 font-medium underline" href={`/${branch}/dashboard/nomina/dia?date=${late[0]}`}>
+              <button type="button" className="shrink-0 font-medium underline" onClick={() => onDay(late[0])}>
                 Marcar
-              </Link>
+              </button>
             </div>
           )}
 
@@ -234,9 +235,9 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged }: { l: Line; 
                       </button>
                     )}
                     {k === "JUSTIFICATION_SUGGESTION" && (
-                      <Link className="text-xs text-warning underline" href={`/${branch}/dashboard/nomina/dia?date=${e.date}`}>
+                      <button type="button" className="text-xs text-warning underline" onClick={() => onDay(e.date)}>
                         revisar el día
-                      </Link>
+                      </button>
                     )}
                     {!closed && e.id && (
                       <button type="button" className="text-xs text-soft-light underline" onClick={() => review(e.id!, !e.reviewed_at)}>
@@ -329,14 +330,18 @@ export default function QuincenaPage() {
   // The first quincena that exists in the system is the one the payroll started with; earlier ones cannot be chosen.
   const todayHalf: 1 | 2 = Number(today.slice(8)) <= 15 ? 1 : 2;
   const startsToday = hasData(Number(today.slice(0, 4)), Number(today.slice(5, 7)), todayHalf);
-  const [month, setMonth] = useState(startsToday ? today.slice(0, 7) : FIRST_MONTH);
-  const [half, setHalf] = useState<1 | 2>(startsToday ? todayHalf : FIRST_QUINCENA.half);
+  // A link from Hoy (?open=<employee>_<date>) lands on the quincena of that day, with its window open.
+  const asked = useSearchParams().get("open")?.match(/^(\w+)_(\d{4}-\d{2}-\d{2})$/) ?? null;
+  const [month, setMonth] = useState(asked ? asked[2].slice(0, 7) : startsToday ? today.slice(0, 7) : FIRST_MONTH);
+  const [half, setHalf] = useState<1 | 2>(asked ? (Number(asked[2].slice(8)) <= 15 ? 1 : 2) : startsToday ? todayHalf : FIRST_QUINCENA.half);
   const [data, setData] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [onlyPending, setOnlyPending] = useState(false);
   const [onlyNotes, setOnlyNotes] = useState(false);
   const [pickedId, setPickedId] = useState<string | null>(null);
+  // The day of a person opened from the calendar (same window the store administrator uses), also from a link in Hoy: ?open=<employee>_<date>.
+  const [openDay, setOpenDay] = useState<{ id: string; date: string } | null>(asked ? { id: asked[1], date: asked[2] } : null);
   const [collapsed, setCollapsed] = useState<Shift[]>([]);
   const qs = `branch=${branch}&year=${month.slice(0, 4)}&month=${Number(month.slice(5))}&half=${half}`;
 
@@ -393,6 +398,9 @@ export default function QuincenaPage() {
   const notesTotal = sum(lines, (l) => notesOf(l).n);
   const notesPeople = lines.filter((l) => notesOf(l).n > 0).length;
   const toCome = sum(lines, (l) => l.unmarked.length) - pending;
+  // Days someone came and nobody registered their exit: they are fixed from the day's window before the quincena can close.
+  const openDays = lines.flatMap((l) => (l.open ?? []).map((date) => ({ id: l.id, name: l.name.split(" ")[0], date })));
+  const blockers = (pending > 0 ? 1 : 0) + openDays.length;
   const last = days[days.length - 1];
   const q = plain(search.trim());
   const shown = lines.filter((l) => (!q || plain(l.name).includes(q)) && (!onlyPending || lateOf(l).length > 0) && (!onlyNotes || notesOf(l).n > 0));
@@ -446,6 +454,45 @@ export default function QuincenaPage() {
         <span>Toca una fila para ver el detalle y anotar bonos o descuentos.</span>
       </p>
 
+      {data && lines.length > 0 && !data.closed && (
+        <div className={"shrink-0 rounded-2xl px-4 py-3 " + (blockers === 0 ? "bg-success/10" : "bg-layer-3")}>
+          <p className={"mb-1 text-sm font-semibold " + (blockers === 0 ? "text-success" : "")}>
+            {blockers === 0 ? (toCome > 0 ? `Todo al día · se cierra el ${short(last)}` : "Lista para cerrar") : `Para cerrar la quincena falta resolver ${blockers}`}
+          </p>
+          <ul className="flex flex-col gap-1 text-sm">
+            {pending > 0 && (
+              <li className="flex flex-wrap items-center gap-2">
+                <span className="size-2 rounded-full bg-warning" />
+                <span>{plural(pending, "día por marcar", "días por marcar")} · {plural(pendingPeople, "persona", "personas")}</span>
+                {pendingPeople < lines.length && (
+                  <Button size="sm" variant="flat" onPress={() => setOnlyPending((v) => !v)}>{onlyPending ? "Ver todos" : "Ver solo ellos"}</Button>
+                )}
+              </li>
+            )}
+            {openDays.map((x) => (
+              <li key={x.id + x.date} className="flex flex-wrap items-center gap-2">
+                <span className="size-2 rounded-full bg-danger" />
+                <span>{x.name} no tiene salida el {short(x.date)}</span>
+                <Button size="sm" variant="flat" color="danger" onPress={() => setOpenDay({ id: x.id, date: x.date })}>Cerrar turno</Button>
+              </li>
+            ))}
+            {toCome > 0 && pending + openDays.length > 0 && (
+              <li className="flex items-center gap-2 text-soft-light">
+                <span className="size-2 rounded-full bg-light/30" />
+                <span>{plural(toCome, "día todavía no llega", "días todavía no llegan")} · se puede cerrar desde el {short(last)}</span>
+              </li>
+            )}
+            {notesTotal > 0 && (
+              <li className="flex flex-wrap items-center gap-2 text-soft-light">
+                <span className="size-2 rounded-full bg-primary" />
+                <span>{plural(notesTotal, "anotación", "anotaciones")} de la administradora · {plural(notesPeople, "persona", "personas")} (no impide cerrar)</span>
+                <Button size="sm" variant="flat" onPress={() => setOnlyNotes((v) => !v)}>{onlyNotes ? "Ver todos" : "Ver solo ellos"}</Button>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-auto rounded-2xl bg-layer-3">
         {data === null && <p className="p-4 text-sm text-soft-light">Cargando…</p>}
         {data && lines.length > 0 && (
@@ -490,7 +537,10 @@ export default function QuincenaPage() {
                           {days.map((d) => (
                             <td key={d} className={"bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-0 text-center"}>
                               <Slot open={o}>
-                                <Cell l={l} date={d} today={today} />
+                                <button type="button" className="relative mx-auto flex size-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors hover:bg-light/15 focus-visible:bg-light/15 focus-visible:ring-2 focus-visible:ring-brand-primary active:bg-light/25" aria-label={`Abrir el día ${short(d)} de ${l.name}`} onClick={(ev) => { ev.stopPropagation(); setOpenDay({ id: l.id, date: d }); }}>
+                                  <Cell l={l} date={d} today={today} />
+                                  {l.open?.includes(d) && <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-danger" title="Sin salida registrada" />}
+                                </button>
                               </Slot>
                             </td>
                           ))}
@@ -531,40 +581,14 @@ export default function QuincenaPage() {
             <Chip size="sm" color="success" variant="flat">
               Cerrada el {dayLabel(caracasDay(new Date(data.closed.at)), true)}
             </Chip>
-          ) : pending === 0 && toCome > 0 ? (
-            <Chip size="sm" variant="flat">
-              Todo al día · se cierra el {short(last)}
-            </Chip>
-          ) : pending > 0 ? (
-            // It only filters when some people are up to date; if everybody is pending there is nothing to filter, so it is plain information (not a button).
-            pendingPeople === lines.length ? (
-              <Chip size="sm" color="warning" variant="flat">
-                {plural(pending, "día", "días")} por marcar · {plural(pendingPeople, "persona", "personas")}
-              </Chip>
-            ) : (
-              <button type="button" onClick={() => setOnlyPending((v) => !v)} aria-pressed={onlyPending}>
-                <Chip size="sm" color="warning" variant={onlyPending ? "solid" : "flat"}>
-                  {plural(pending, "día", "días")} por marcar · {plural(pendingPeople, "persona", "personas")}
-                  {onlyPending ? " · ver todos" : " · ver solo ellos"}
-                </Chip>
-              </button>
-            )
           ) : null}
-          {notesTotal > 0 && (
-            <button type="button" onClick={() => setOnlyNotes((v) => !v)} aria-pressed={onlyNotes} title="Anotaciones de la administradora de tienda: toca para ver solo a quienes tienen">
-              <Chip size="sm" color="primary" variant={onlyNotes ? "solid" : "flat"}>
-                {plural(notesTotal, "anotación", "anotaciones")} · {plural(notesPeople, "persona", "personas")}
-                {onlyNotes ? " · ver todos" : " · ver solo ellos"}
-              </Chip>
-            </button>
-          )}
           <div className="ml-auto">
             {data.closed ? (
               <Button size="sm" variant="flat" isLoading={busy} onPress={() => act("DELETE")}>
                 Reabrir para corregir
               </Button>
             ) : (
-              <Button size="sm" color="primary" isLoading={busy} isDisabled={pending + toCome > 0} onPress={() => act("POST")}>
+              <Button size="sm" color="primary" isLoading={busy} isDisabled={pending + toCome + openDays.length > 0} onPress={() => act("POST")}>
                 Cerrar quincena
               </Button>
             )}
@@ -572,7 +596,8 @@ export default function QuincenaPage() {
         </div>
       )}
 
-      {picked && <Detail key={picked.id} l={picked} branch={branch} from={days[0]} to={days[days.length - 1]} closed={!!data?.closed} onClose={() => setPickedId(null)} onChanged={load} />}
+      {picked && <Detail key={picked.id} l={picked} branch={branch} from={days[0]} to={days[days.length - 1]} closed={!!data?.closed} onClose={() => setPickedId(null)} onChanged={load} onDay={(date) => { setPickedId(null); setOpenDay({ id: picked.id, date }); }} />}
+      <DayModal target={openDay} readOnly={!!data?.closed} preload={openDay?.date ?? ""} branch={branch} onClose={() => setOpenDay(null)} onSaved={load} />
     </div>
   );
 }

@@ -54,5 +54,14 @@ export async function GET(request: Request) {
     .filter((d) => !["TERMINATED", "SUSPENDED"].includes(d.data().status) && d.data().in_payroll !== false)
     .map((d) => ({ id: d.id, name: `${d.data().name ?? ""} ${d.data().last_name ?? ""}`.trim(), shift: d.data().shift ?? "FULL", pending: d.data().status === "PENDING", new_finger: newFinger.has(d.id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return NextResponse.json({ success: true, employees, days });
+  // Shifts nobody closed in the last days (they came, no exit was registered): the store administrator must close them the day they happened, whatever quincena that is.
+  const today = caracasDay(new Date());
+  const recent = await adminDb.collection("attendance").where("date", ">=", caracasDay(new Date(Date.now() - 7 * 864e5))).where("date", "<", today).get();
+  const byId = new Map(employees.map((e) => [e.id, e.name]));
+  const open = recent.docs
+    .map((d) => d.data() as Attendance)
+    .filter((a) => a.branch === branch.data && (a.status === "PRESENT" || a.status === "WORKED_REST") && !a.leave && byId.has(a.employee_id))
+    .map((a) => ({ id: a.employee_id, name: byId.get(a.employee_id)!, date: a.date, arrival: a.arrival ?? null }))
+    .sort((x, y) => x.date.localeCompare(y.date));
+  return NextResponse.json({ success: true, employees, days, open });
 }

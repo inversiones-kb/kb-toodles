@@ -70,7 +70,9 @@ export async function PUT(request: Request) {
   const isAdmin = staff.role === "ADMIN" || staff.extra.includes("ADMIN");
   // The store administrator records only today; earlier days are read-only for her.
   const when = (raw as { date?: unknown } | null)?.date;
-  if (!isAdmin && typeof when === "string" && when !== caracasDay(new Date())) return fail("Solo puedes registrar el día de hoy.", 403);
+  // The one exception: closing a shift nobody closed (the exit of a person who came and was never registered leaving), up to a week back.
+  const closesOldShift = typeof when === "string" && (raw as { end_cash?: unknown }).end_cash !== undefined && when >= caracasDay(new Date(Date.now() - 7 * 864e5));
+  if (!isAdmin && typeof when === "string" && when !== caracasDay(new Date()) && !closesOldShift) return fail("Solo puedes registrar el día de hoy.", 403);
   const corrected = correction.safeParse(raw);
   if (corrected.success) return correct(staff, corrected.data);
   const expenseChange = expenseOp.safeParse(raw);
@@ -104,7 +106,13 @@ export async function PUT(request: Request) {
       if (!mine.in_at || mine.leave || mine.exit_request || onLunch(mine as Attendance)) return fail("Esa persona no está en turno.", 409);
       const ref = attendanceRef(reviewed.data.employee_id, reviewed.data.date);
       // The system decides the shift of the day from the arrival and exit hours (nobody picks it); anything odd needs the store administrator's note.
-      const exitAt = caracasTime(new Date());
+      // She may say the hour they really left (they forgot to close the shift): never in the future, never before they arrived; a past day needs it.
+      const hm = reviewed.data.out_at;
+      const exitInstant = hm ? new Date(`${reviewed.data.date}T${hm}:00-04:00`) : new Date();
+      if (!hm && reviewed.data.date < caracasDay(new Date())) return fail("Escribe a qué hora salió.", 400);
+      if (exitInstant.getTime() > Date.now()) return fail("Esa hora todavía no ha llegado.", 409);
+      if (hm && mine.arrival && hm <= mine.arrival) return fail("No puede salir antes de haber llegado.", 409);
+      const exitAt = caracasTime(exitInstant);
       const ficha = mine.shift as PayShift;
       const current = (mine.worked_shift ?? ficha) as PayShift;
       const final = mine.arrival ? shiftOnExit(ficha, mine.arrival, exitAt) : current;
@@ -112,7 +120,7 @@ export async function PUT(request: Request) {
       const odd = final !== ficha || early > LATE_TOLERANCE_MIN;
       const note = reviewed.data.exit_note?.trim();
       if (odd && !isAdmin && !note) return fail("Escribe el motivo: la salida tiene algo distinto a lo normal.", 400);
-      const patch: Record<string, unknown> = { exit_request: { kind: "END", at: new Date().toISOString(), cash: reviewed.data.end_cash } };
+      const patch: Record<string, unknown> = { exit_request: { kind: "END", at: exitInstant.toISOString(), cash: reviewed.data.end_cash } };
       if (odd && note) patch.exit_note = note;
       if (early > LATE_TOLERANCE_MIN) patch.early_exit_min = early;
       if (final !== current) {
@@ -274,6 +282,15 @@ async function correct(staff: { uid: string; role: string; extra: string[]; bran
   if (c.expenses) next.expenses = c.expenses.map((e, i) => ({ ...e, at: before?.expenses?.[i]?.at ?? new Date().toISOString() }));
   if (c.leave !== undefined) Object.assign(next, { leave: c.leave, out_at: instant(c.leave) });
   if (c.cash_out !== undefined) next.cash_out = c.cash_out;
+  // Fixing the exit (or arrival) of a day that already has both re-judges the shift paid that day from the new hours, as the exit does; otherwise a late exit
+  // keeps paying a full day after it is corrected to 14:00 (found 2026-12-29: Mariangel, Rommey, Yenderlin).
+  if (!first && (c.leave !== undefined || c.arrival !== undefined) && next.arrival && next.leave) {
+    const final = shiftOnExit(shift, next.arrival, next.leave);
+    if (final !== ((before?.worked_shift ?? shift) as PayShift)) {
+      const mark = final === shift ? { worked_shift: FieldValue.delete(), shift_set_by: FieldValue.delete() } : { worked_shift: final, shift_set_by: { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() } };
+      Object.assign(next, mark, { late_min: minutesLate(lateRefShift(shift, final === shift ? null : final, byAppAdmin), next.arrival) });
+    }
+  }
   const measured = cashDay(next);
   if (measured.diff !== null) Object.assign(next, { cash_diff: measured.diff, cash_parts: measured.parts });
   const keys = ["arrival", "cash_in", "expenses", "leave", "cash_out", "status"] as const;

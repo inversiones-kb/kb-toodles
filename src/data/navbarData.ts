@@ -31,7 +31,7 @@ interface NavbarSection {
 
 // What a store administrator sees: only the day sheet. The server and the layout enforce it; this only hides the rest.
 export const storeAdminNavbar = (data: NavbarSection[], alsoCashier = false): NavbarSection[] => [
-  ...data.filter((s) => s.name === "Nómina").map((s) => ({ ...s, items: s.items.filter((i) => i.href.endsWith("/nomina/dia")), mobile: true })),
+  { name: "Nómina", Icon: IconCash, items: [{ name: "Hoja del día", href: "/dashboard/nomina/dia", Icon: IconHours24 }], mobile: true },
   // Someone who is also a cashier goes back to their register from here.
   ...(alsoCashier ? [{ name: "Mi caja", Icon: IconCashRegister, items: [{ name: "Ir a mi caja", href: "/cajero", Icon: IconCashRegister }], mobile: true }] : []),
 ];
@@ -108,11 +108,6 @@ export const NAVBAR_DATA: NavbarSection[] = [
     name: "Nómina",
     Icon: IconCash,
     items: [
-      {
-        name: "Hoja del día",
-        href: "/dashboard/nomina/dia",
-        Icon: IconHours24,
-      },
       {
         name: "Quincena",
         href: "/dashboard/nomina/quincena",
