@@ -16,6 +16,7 @@ import {
   IconPackages,
   IconAlertTriangle,
   IconReportMoney,
+  IconTag,
 } from "@tabler/icons-react";
 
 interface NavbarItem extends NavbarSection {
@@ -68,6 +69,11 @@ export const NAVBAR_DATA: NavbarSection[] = [
         name: "Ver",
         href: "/dashboard/inventario",
         Icon: IconEye,
+      },
+      {
+        name: "Etiquetas",
+        href: "/dashboard/etiquetas",
+        Icon: IconTag,
       },
       {
         name: "Mínimos",

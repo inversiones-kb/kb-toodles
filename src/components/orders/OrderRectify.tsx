@@ -10,6 +10,7 @@ import LoadedProducts from "@/components/orders/LoadedProducts";
 import useReceptionSignal from "@/hooks/useReceptionSignal";
 import Photo from "@/components/reception/Photo";
 import { authFetch } from "@/lib/auth-fetch";
+import Link from "next/link";
 import { SHEET } from "@/components/reception/sheet";
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BusinessBranch, BUSINESS_BRANCHES } from "@/types/businessBranch.types";
@@ -22,7 +23,7 @@ import { SplitSheet } from "@/components/orders/SplitSheets";
 import { isCounted, STAGE_TITLE, sampleState, stageOf, storesOf, wantsPhoto, type Stage } from "@/utils/order-stage";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
-import { IconCamera, IconCameraOff, IconCheck, IconChevronDown, IconChevronUp, IconDots, IconEye, IconEyeOff, IconLock, IconNote, IconRefresh, IconRefreshOff, IconUser, IconX } from "@tabler/icons-react";
+import { IconPrinter, IconCamera, IconCameraOff, IconCheck, IconChevronDown, IconChevronUp, IconDots, IconEye, IconEyeOff, IconLock, IconNote, IconRefresh, IconRefreshOff, IconUser, IconX } from "@tabler/icons-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useParams } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
@@ -578,6 +579,9 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
 
       {(stage === "REVIEWED" || stage === "LOADED") && (
         <>
+          <Button as={Link} href={`/${b}/dashboard/etiquetas?order=${order.id}`} color="primary" variant="flat" className="h-12 shrink-0" startContent={<IconPrinter size={18} />}>
+            Imprimir etiquetas
+          </Button>
           <div className="-mt-2 flex items-center justify-between gap-2">
             <p className="text-xs text-soft-light">{order.reviewed?.[b]?.at ? `Revisado el ${day(order.reviewed[b]!.at)}` : ""}</p>
             {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
