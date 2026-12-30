@@ -22,7 +22,7 @@ const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 const ROW = "lg:grid lg:grid-cols-[minmax(0,1fr)_5rem_24rem_18rem] lg:items-center lg:gap-4";
 
 /** Picks which product of the other store this one is. Mounted only while open. */
-function LinkSheet({ name, detail, price, branch, products, current, onPick, onRemove, onClose }: { name: string; /** What she is comparing against: the line in this store. */ detail: string; /** Sale price to compare with: the closest ones come first. */ price: number | null; branch: BusinessBranch; products: InventoryProduct[]; current: string | null; onPick: (code: string) => void; onRemove: () => void; onClose: () => void }) {
+export function LinkSheet({ name, detail, price, branch, products, current, onPick, onRemove, onClose, onCreate }: { /** It is not in that store: make it there. */ onCreate?: () => void; name: string; /** What she is comparing against: the line in this store. */ detail: string; /** Sale price to compare with: the closest ones come first. */ price: number | null; branch: BusinessBranch; products: InventoryProduct[]; current: string | null; onPick: (code: string) => void; onRemove: () => void; onClose: () => void }) {
   const [search, setSearch] = useState(() => cleanName(name).split(/\s+/)[0] ?? "");
   const found = search.trim() ? filterInventory(products, { search, category: "", maxStock: null }) : [];
   const results = (price ? [...found].sort((x, y) => Math.abs(x.price - price) - Math.abs(y.price - price)) : found).slice(0, 20);
@@ -45,6 +45,7 @@ function LinkSheet({ name, detail, price, branch, products, current, onPick, onR
           {!products.length && <p className="text-xs text-soft-light">Cargando productos…</p>}
           {!!search.trim() && !!products.length && !results.length && <p className="text-xs text-soft-light">Sin resultados</p>}
         </div>
+        {onCreate && <Button variant="flat" className="shrink-0" onPress={onCreate}>No está: crear en {BUSINESS_BRANCH_MAP[branch].title}</Button>}
         {current && <Button variant="light" onPress={onRemove}>Quitar la relación</Button>}
       </ModalContent>
     </Modal>

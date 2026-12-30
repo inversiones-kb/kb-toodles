@@ -294,3 +294,18 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
   return NextResponse.json({ success: true });
 }
+
+const againBody = z.object({ branch: z.enum(BUSINESS_BRANCHES), text: z.string().trim().min(2).max(200), cost: z.number().positive().nullable() });
+
+// PATCH /api/orders/:id/invoice {branch, text, cost} — suggestions again for one row whose name she corrected. Saves nothing.
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const order = await orderOf(request, params);
+  if (!order) return fail("Pedido no encontrado", 404);
+  const parsed = againBody.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return fail("Datos inválidos", 400);
+  const { branch, text, cost } = parsed.data;
+  const found = await suggestProducts(branch, [{ id: "row", text, cost }], [], { supplier: order.supplier, texts: order.lines.map((l) => l.description), note: /\p{L}/u.test(order.ref ?? "") ? order.ref : undefined });
+  // Nothing at all means the model did not answer: what was on screen stays.
+  const row = found.get("row");
+  return row ? NextResponse.json({ success: true, ...row }) : fail("No encontré sugerencias", 404);
+}

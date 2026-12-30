@@ -7,7 +7,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { categoryLabel, type InventoryProduct } from "@/utils/inventory.utils";
 import type { Department, Family, FamilyEntry } from "@/utils/product-families";
-import { Button, Chip, Select, SelectItem } from "@heroui/react";
+import { Autocomplete, AutocompleteItem, Button, Chip } from "@heroui/react";
 import { IconCategory, IconChevronDown } from "@tabler/icons-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -153,7 +153,6 @@ function FamilyCard({
   subtitle,
   badge,
   members,
-  startOpen,
   action,
   groupMove,
   otherNames,
@@ -170,11 +169,10 @@ function FamilyCard({
   subtitle: string;
   badge?: string;
   members: FamilyEntry[];
-  startOpen?: boolean;
   action?: { label: string; run: () => void };
 }) {
-  const [mounted, setMounted] = useState(!!startOpen);
-  const [open, setOpen] = useState(!!startOpen);
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
   const toggle = () => {
     if (mounted) return setOpen(!open);
     setMounted(true);
@@ -206,7 +204,7 @@ function FamilyCard({
               )}
               {otherNames && (
                 <Button size="sm" variant="flat" className="self-start" onPress={otherNames}>
-                  Otros nombres del grupo
+                  Otros nombres de la familia
                 </Button>
               )}
               {groupMove && <GroupMove current={groupMove.current} onMove={groupMove.onMove} onMerge={groupMove.onMerge} self={groupMove.self} names={props.names} />}
@@ -256,7 +254,7 @@ export default function FamiliesPage() {
   };
 
   const [q, setQ] = useState("");
-  const [naming, setNaming] = useState<string | null>(null);
+  const [naming, setNaming] = useState<{ level: "f" | "g"; name: string } | null>(null);
   const { review, groups, unplaced } = useMemo(() => {
     if (!data) return { review: [], groups: [], unplaced: 0 };
     const byFamily = new Map<string, FamilyEntry[]>();
@@ -282,21 +280,23 @@ export default function FamiliesPage() {
     return { review, groups, unplaced };
   }, [data, products, dept]);
 
-  /** With a search, only the families that hold a matching product (by name or code), opened and narrowed to those products. */
-  const searched = useMemo(() => {
+  /** With a search, only what matches (product, code, family or group): families stay folded, narrowed to the matches. */
+  const { searched, unsure } = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return null;
-    const hit = (e: FamilyEntry) => {
-      const text = `${products.get(e.c)?.name ?? ""} ${e.c}`.toLowerCase();
+    if (!words.length) return { searched: null, unsure: review };
+    const hit = (e: FamilyEntry, names = "") => {
+      const p = products.get(e.c);
+      const text = `${p?.name ?? ""} ${p?.aliases?.join(" ") ?? ""} ${e.c} ${names}`.toLowerCase();
       return words.every((w) => text.includes(w));
     };
-    return groups
+    const searched = groups
       .map((g) => {
-        const families = g.families.map((f) => ({ ...f, members: f.members.filter(hit) })).filter((f) => f.members.length);
+        const families = g.families.map((f) => ({ ...f, members: f.members.filter((e) => hit(e, `${f.family.name} ${g.name}`)) })).filter((f) => f.members.length);
         return { ...g, families, total: families.reduce((n, f) => n + f.members.length, 0) };
       })
       .filter((g) => g.families.length);
-  }, [q, groups, products]);
+    return { searched, unsure: review.filter((e) => hit(e)) };
+  }, [q, groups, review, products]);
 
   const names = useMemo(() => {
     const used = new Set((data?.items ?? []).map((e) => e.f));
@@ -317,22 +317,24 @@ export default function FamiliesPage() {
         <Link href={`/${branch}/dashboard/grupos/revisar`} className="self-start text-xs text-primary">
           Revisar productos mal clasificados →
         </Link>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden">
           <p className="text-xs text-soft-light">
-            Toodles propone qué productos se piden juntos. Mueve los que estén mal (escribe el nombre de la familia) y confirma los grupos que estén bien: lo confirmado no se vuelve a cambiar solo.
+            Toodles propone qué productos se piden juntos. Mueve los que estén mal (escribe el nombre de la familia) y confirma las familias que estén bien: lo confirmado no se vuelve a cambiar solo.
           </p>
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar un producto por nombre o código (en este departamento)…"
-            aria-label="Buscar un producto"
-            className="h-10 w-full max-w-md rounded-xl bg-layer-3 px-3 text-sm outline-none placeholder:text-soft-light focus:ring-1 focus:ring-primary"
-          />
-          <Select size="sm" label="Departamento" selectedKeys={[dept]} onSelectionChange={(k) => setDept([...k][0] ? String([...k][0]) : dept)} className="max-w-xs" disallowEmptySelection>
-            {(departments.length ? departments : ["01"]).map((d) => (
-              <SelectItem key={d}>{categoryLabel(branch, d)}</SelectItem>
-            ))}
-          </Select>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Buscar producto, código o familia…"
+              aria-label="Buscar en este departamento"
+              className="h-12 w-full min-w-0 shrink-0 rounded-xl bg-layer-3 px-3 text-sm outline-none placeholder:text-soft-light focus:ring-1 focus:ring-primary sm:flex-1"
+            />
+            <Autocomplete size="sm" aria-label="Departamento" selectedKey={dept} onSelectionChange={(k) => k != null && setDept(String(k))} className="w-full shrink-0 sm:w-80" inputProps={{ classNames: { inputWrapper: "h-12" } }} isClearable={false} listboxProps={{ emptyContent: "Sin resultados" }}>
+              {(departments.length ? departments : ["01"]).map((d) => (
+                <AutocompleteItem key={d}>{categoryLabel(branch, d)}</AutocompleteItem>
+              ))}
+            </Autocomplete>
+          </div>
           {error && <p className="text-sm text-danger">{error}</p>}
           {!data && !error && (
             <div className="flex flex-col gap-2" aria-busy>
@@ -354,39 +356,33 @@ export default function FamiliesPage() {
             ))}
           </datalist>
 
-          {review.length > 0 && (
-            <FamilyCard
-              title="Por revisar"
-              subtitle={`${review.length} productos que no se pudieron ubicar con seguridad`}
-              members={review}
-              products={products}
-              entries={review}
-              names={names}
-              onMove={onMove}
-              startOpen
-            />
-          )}
-          {searched && !searched.length && <p className="py-6 text-center text-sm text-soft-light">Ningún producto de este departamento coincide. Prueba con otro departamento.</p>}
           {(searched ?? groups).map((g) => (
-            <section key={g.name} className="flex flex-col gap-2">
-              <h2 className="pt-2 text-xs font-medium uppercase tracking-wide text-soft-light">
-                {g.name} · {g.total}
-              </h2>
+            <section key={g.name} className="flex shrink-0 flex-col gap-2 rounded-3xl border-2 border-light/15 p-2">
+              <div className="flex items-center justify-between gap-2 px-2 pt-1">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold">{g.name}</h2>
+                  <p className="text-xs text-soft-light">
+                    Grupo · {g.families.length} {g.families.length === 1 ? "familia" : "familias"} · {g.total} productos
+                  </p>
+                </div>
+                <Button size="sm" variant="flat" className="shrink-0" onPress={() => setNaming({ level: "g", name: g.name })}>
+                  Otros nombres del grupo
+                </Button>
+              </div>
               {g.families.map(({ family, members }) => {
                 const proposed = members.filter((m) => m.s === "ai").length;
                 return (
                   <FamilyCard
                     key={`${family.name}:${searched ? 1 : 0}`}
-                    startOpen={!!searched}
                     title={family.name}
-                    subtitle={`${members.length} productos${proposed ? ` · ${proposed} sin confirmar` : ""}`}
+                    subtitle={`${members.length} ${searched ? "coinciden" : "productos"}${proposed ? ` · ${proposed} sin confirmar` : ""}`}
                     badge={proposed === 0 ? "confirmada" : undefined}
                     members={members}
                     products={products}
                     entries={members}
                     names={names}
                     onMove={onMove}
-                    otherNames={() => setNaming(family.name)}
+                    otherNames={() => setNaming({ level: "f", name: family.name })}
                     groupMove={{
                       current: family.group,
                       self: family.name,
@@ -406,9 +402,22 @@ export default function FamiliesPage() {
               })}
             </section>
           ))}
+          {unsure.length > 0 && (
+            <FamilyCard
+              key={searched ? "search" : "all"}
+              title="Por revisar"
+              subtitle={`${unsure.length} productos que no se pudieron ubicar con seguridad`}
+              members={unsure}
+              products={products}
+              entries={unsure}
+              names={names}
+              onMove={onMove}
+            />
+          )}
+          {searched && !searched.length && !unsure.length && <p className="py-6 text-center text-sm text-soft-light">Ningún producto de este departamento coincide. Prueba con otro departamento.</p>}
         </div>
       </section>
-      {naming && <AliasSheet branch={branch} aliasKey={`f|${dept}|${naming}`} title={`Grupo: ${naming}`} onClose={() => setNaming(null)} />}
+      {naming && <AliasSheet branch={branch} aliasKey={`${naming.level}|${dept}|${naming.name}`} title={`${naming.level === "g" ? "Grupo" : "Familia"}: ${naming.name}`} onClose={() => setNaming(null)} />}
     </main>
   );
 }

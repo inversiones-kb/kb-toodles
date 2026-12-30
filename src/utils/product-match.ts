@@ -50,3 +50,47 @@ export function learnedName(descripcion: string, name: string): string | null {
   const fresh = said.some((w) => matchWords(w).some((m) => !own.includes(m)));
   return fresh ? said.slice(0, 5).join(" ") : null;
 }
+
+/** A brand or reference says which family a row is; a word in more names than this says nothing of the kind. */
+const RARE = 30;
+const FAMILY_MOST = 10;
+/** Who it is for: a product for someone else is not the row's. */
+const FOR: [RegExp, string][] = [[/\bninas?\b/, "girl"], [/\bninos?\b/, "boy"], [/\b(dam|damas?|mujer)\b/, "woman"], [/\b(cab|caballeros?|hombres?)\b/, "man"]];
+const forWhom = (s: string) => {
+  const plain = s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return FOR.filter(([re]) => re.test(plain)).map(([, who]) => who);
+};
+const fits = (row: string[], name: string) => {
+  const theirs = forWhom(name);
+  return !row.length || !theirs.length || theirs.some((w) => row.includes(w));
+};
+const sizes = (s: string) => [...s.matchAll(/(\d+)-(\d+)/g)].map((x) => [Number(x[1]), Number(x[2])]);
+
+/**
+ * The suggestions of a row, completed on screen: drops what is for someone else ("niña" is never "dam") and, when the row
+ * carries a rare word one of them has, shows every product of that word and kind, the row's size first. `search` is what
+ * finds that family, for choosing several codes. Pure: it works on suggestions saved earlier and asks no model.
+ */
+export function familyOptions(text: string, options: { code: string; name: string }[], products: { code: string; name: string }[]) {
+  const who = forWhom(text);
+  const kept = options.filter((o) => fits(who, o.name));
+  const base = kept.length ? kept : options;
+  const names = products.map((p) => ({ p, words: matchWords(p.name) }));
+  const count = (w: string) => names.filter((x) => x.words.includes(w)).length;
+  const rare = matchWords(text)
+    .filter((w) => !/\d/.test(w) && !forWhom(w).length)
+    .map((w) => ({ w, n: count(w) }))
+    .filter((x) => x.n > 1 && x.n <= RARE && base.some((o) => matchWords(o.name).includes(x.w)))
+    .sort((a, b) => a.n - b.n)[0]?.w;
+  if (!rare) return { options: base, search: null as string | null };
+  const kinds = new Set(base.map((o) => matchWords(o.name)).filter((w) => w.includes(rare)).map((w) => w[0]));
+  const wanted = sizes(text);
+  const sized = (name: string) => wanted.length > 0 && sizes(name).some(([a, b]) => wanted.some(([c, d]) => a <= d && c <= b));
+  const family = names.filter((x) => x.words.includes(rare) && kinds.has(x.words[0]) && fits(who, x.p.name)).map((x) => ({ code: x.p.code, name: x.p.name }));
+  family.sort((a, b) => Number(sized(b.name)) - Number(sized(a.name)));
+  const codes = new Set(family.map((f) => f.code));
+  return {
+    options: [...family, ...base.filter((o) => !codes.has(o.code))].slice(0, FAMILY_MOST),
+    search: kinds.size === 1 ? `${[...kinds][0]} ${rare}` : rare,
+  };
+}

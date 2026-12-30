@@ -222,7 +222,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
   const usdRate = Number(rate) > 0 ? Number(rate) : DEFAULT_RATE;
   const pesos = inPesos ? 1 : usdRate;
 
-  const toCards = async (read: InvoiceRow[], moneda: string, from: string, numero: string) => {
+  const toCards = async (read: InvoiceRow[], moneda: string, from: string) => {
     const store = useOrderStore.getState();
     const current = store.order!;
     const usd = /^usd|dol/i.test(moneda);
@@ -246,7 +246,6 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
     }
     if (usd) store.patchOrder({ usd_rate: perDollar });
     if (!current.supplier && from) store.patchOrder({ supplier: from });
-    if (!current.ref && numero && numero !== "null") store.patchOrder({ ref: numero.slice(0, 40) });
     store.setLines(lines);
     await store.flush();
     // Only once the lines are saved does the reading stop waiting.
@@ -267,7 +266,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
       // Two readers of the same pages (the screen came back while reading) must not add them twice.
       if (converting.has(key)) return true;
       converting.add(key);
-      await toCards(r.rows, r.currency, r.supplier ?? "", r.numero ?? "").finally(() => converting.delete(key));
+      await toCards(r.rows, r.currency, r.supplier ?? "").finally(() => converting.delete(key));
       return true;
     }
     setCurrency(r.currency);
@@ -590,7 +589,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
                       {(o) => <AutocompleteItem key={o.id}>{o.name}</AutocompleteItem>}
                     </Autocomplete>
                     )}
-                    {!doubt && !r.line && r.options && <ProductOptions branch={b} options={r.options} ambiguous={r.ambiguous} onPick={(code, name) => add(r, code, name, false)} />}
+                    {!doubt && !r.line && r.options && <ProductOptions text={r.descripcion} branch={b} options={r.options} ambiguous={r.ambiguous} onPick={(code, name) => add(r, code, name, false)} />}
                     {!doubt && !r.line && (
                       <Button size="sm" variant="flat" startContent={<IconPlus size={16} />} onPress={() => setAdding(r)}>
                         {noOrder ? "Elegir producto" : "Agregar al pedido"}

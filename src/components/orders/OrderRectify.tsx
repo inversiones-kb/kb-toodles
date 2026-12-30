@@ -1,5 +1,6 @@
 "use client";
 
+import LineName from "@/components/orders/LineName";
 import AdnNotes from "@/components/orders/AdnNotes";
 import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
 import { costOf } from "@/components/orders/InvoiceDraft";
@@ -17,6 +18,7 @@ import { pendingInAdn } from "@/utils/order-arrivals";
 import { canonicalUnit, cleanName, countedUnits, expectedUnits, piecesPerUnit } from "@/utils/orders.utils";
 import { linePieces, sayQty } from "@/utils/invoice-match";
 import { settleMix } from "@/utils/split-line";
+import { SplitSheet } from "@/components/orders/SplitSheets";
 import { isCounted, STAGE_TITLE, sampleState, stageOf, storesOf, wantsPhoto, type Stage } from "@/utils/order-stage";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
@@ -41,7 +43,9 @@ type Photos = Record<string, Record<string, string>>;
 /** Asked of the store and never counted yet: a product the invoice added after the count. */
 const firstCount = (l: OrderLine, b: BusinessBranch) => !!l.recount?.[b] && l.counted?.[b] === undefined;
 // Nothing is shown as arrived before someone counted it.
-const gotUnits = (l: OrderLine, b: BusinessBranch) => (l.received?.[b] !== undefined ? expectedUnits(l, b, true) : firstCount(l, b) ? null : (countedUnits(l, b) ?? expectedUnits(l, b, false)));
+const gotUnits = (l: OrderLine, b: BusinessBranch) => (l.received?.[b] !== undefined ? expectedUnits(l, b, true) : firstCount(l, b) || uncountedMix(l, b) ? null : (countedUnits(l, b) ?? expectedUnits(l, b, false)));
+/** Surtido and not counted yet. */
+const uncountedMix = (l: OrderLine, b: BusinessBranch) => !!l.split?.mix && l.counted?.[b] === undefined;
 /** The photo she asked to repeat is here and she has not checked the product since. */
 const newPhoto = (l: OrderLine, b: BusinessBranch) => l.rephoto?.[b] !== undefined && !wantsPhoto(l, b) && !l.verified?.[b];
 /** A product that deserves her eyes: the count differs, or a count or photo is on its way. A note or a sample does not move it. */
@@ -122,6 +126,11 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
   const [noteOpen, setNoteOpen] = useState(!!l.receipt_note);
   const [zoom, setZoom] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [splitting, setSplitting] = useState(false);
+  const lines = useOrderStore((s) => s.order?.lines);
+  // One row, several codes: she shares out what the store counted, before or after it had a code.
+  const group = l.split ? lines?.filter((x) => x.split?.id === l.split!.id && x.qty[b]) : undefined;
+  const splittable = (group ?? [l]).every((x) => isCounted(x, b) && !x.verified?.[b] && !x.unbilled?.[b]);
   const ordered = expectedUnits(l, b, false);
   const counted = countedUnits(l, b);
   const waiting = !!l.recount?.[b];
@@ -152,7 +161,7 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
     if (fresh) patch({ rephoto: { ...l.rephoto, [b]: undefined } });
   };
   const check = (
-    <Button isIconOnly radius="full" variant="flat" color={done ? "success" : "default"} isDisabled={!done && firstCount(l, b)} className={`size-12 min-w-12 shrink-0 ${done ? "" : "bg-light/5"}`} aria-label={done ? "Revisado" : "Marcar como revisado"} aria-pressed={done} onPress={tick}>
+    <Button isIconOnly radius="full" variant="flat" color={done ? "success" : "default"} isDisabled={!done && (firstCount(l, b) || (uncountedMix(l, b) && l.received?.[b] === undefined))} className={`size-12 min-w-12 shrink-0 ${done ? "" : "bg-light/5"}`} aria-label={done ? "Revisado" : "Marcar como revisado"} aria-pressed={done} onPress={tick}>
       <IconCheck size={24} stroke={3} className={done ? "" : "text-foreground opacity-25"} />
     </Button>
   );
@@ -208,17 +217,26 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
             <IconChevronUp size={22} className="mr-1 shrink-0 text-success" />
           </button>
         ) : (
-          <p className="min-w-0 flex-1 text-sm leading-snug">{name}</p>
+          <p className="min-w-0 flex-1 text-sm leading-snug">
+            <LineName line={l} text={name} locked={done} />
+          </p>
         )}
         {/* Checked is settled: she unchecks it to ask the store for something. */}
         {!done && <LineMenu line={l} branch={b} onNote={() => setNoteOpen(true)} />}
       </div>
       <LineData line={l} branch={b} />
+      {!done && splittable && (
+        <Button size="sm" variant="light" className="self-start text-soft-light" onPress={() => setSplitting(true)}>
+          {group ? "Cambiar el reparto" : "Son varios códigos (tallas, colores…)"}
+        </Button>
+      )}
+      {splitting && <SplitSheet line={l} group={group} counted={(group ?? [l]).reduce((n, x) => n + (countedUnits(x, b) ?? 0), 0)} branch={b} onClose={() => setSplitting(false)} />}
       <div className="flex items-start gap-3 text-center">
         <div className="flex-1">
           {/* With an invoice, what should arrive is what it says; her own figure stays beside it when they differ. */}
           <p className="text-xs text-soft-light">{(l.ordered?.[b] !== undefined || fromInvoice) && !l.unbilled?.[b] ? "Factura" : "Pedimos"}</p>
-          <p className="flex h-12 items-center justify-center text-xl">{l.unbilled?.[b] ? "—" : (ordered ?? "?")}</p>
+          <p className="flex h-12 items-center justify-center text-xl">{l.unbilled?.[b] || uncountedMix(l, b) ? "—" : (ordered ?? "?")}</p>
+          {l.split?.mix && <p className="text-xs text-soft-light">Surtido: {l.split.total} en total</p>}
           {l.ordered?.[b] !== undefined && <p className="text-xs text-warning">{l.ordered[b] ? `Pedimos ${f ? l.ordered[b]! * f : l.ordered[b]}` : "No lo pedimos"}</p>}
         </div>
         <div className="flex-1">
@@ -610,6 +628,8 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
   // A link per version of each photo: only the one that changed gets a new link, the others do not load again.
   const held = useRef<{ photos: Photos; versions: Record<string, string> }>({ photos: {}, versions: {} });
   const photoKey = order.lines.map((l) => [...Object.values(l.photo ?? {}), ...Object.values(l.photo_at ?? {})].join()).join("|");
+  const saved = useOrderStore((s) => s.save === "saved");
+  const unlinked = saved && order.lines.some((l) => Object.keys(l.photo ?? {}).some((b) => !photos[l.id]?.[b as BusinessBranch]));
   useEffect(() => {
     if (!photoKey.replace(/\|/g, "")) return;
     authFetch(`/api/orders/${order.id}/photos`).then((r) => r.json()).then((d) => {
@@ -627,7 +647,7 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
       held.current = { photos: next, versions };
       setPhotos(next);
     }).catch(() => {});
-  }, [order.id, photoKey]);
+  }, [order.id, photoKey, unlinked]);
 
   // The warehouse works meanwhile (arrivals, counts, photos): picked up as it happens. The slow timer covers a signal
   // that landed while she was saving.

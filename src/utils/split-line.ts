@@ -76,7 +76,8 @@ export function settleMix(lines: OrderLine[], b: BusinessBranch): OrderLine[] {
     // Nothing counted at all is for her to see as it is, not to erase.
     if (counted[0].n === 0) continue;
     for (const c of counted) {
-      const qty = Math.max(0, c.n + missing);
+      // A code that was counted never leaves the order, however much the others came over.
+      const qty = Math.max(c.n > 0 ? 1 : 0, c.n + missing);
       missing -= qty - c.n;
       next.set(c.id, qty);
     }
@@ -86,5 +87,17 @@ export function settleMix(lines: OrderLine[], b: BusinessBranch): OrderLine[] {
     const qty = next.get(l.id);
     if (qty === undefined) return [l];
     return qty > 0 ? [{ ...l, qty: { ...l.qty, [b]: qty } }] : [];
+  });
+}
+
+/**
+ * The same split after the store counted (the review): she says how many of the count are each code, so the new lines
+ * arrive already counted, with the photo of the row they came from. The invoice's total stays as what should arrive.
+ */
+export function splitCounted(made: OrderLine[], b: BusinessBranch, amounts: Record<string, number>, from: OrderLine): OrderLine[] {
+  return made.map((l) => {
+    const code = l.links[b]?.code;
+    if (!code || !l.qty[b]) return l;
+    return { ...l, counted: { [b]: amounts[code] }, ...(from.photo?.[b] ? { photo: { [b]: from.photo[b] }, photo_at: { [b]: from.photo_at?.[b] } } : {}) };
   });
 }

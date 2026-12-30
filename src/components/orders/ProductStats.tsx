@@ -1,15 +1,17 @@
 "use client";
 
+import AdnEdit from "@/components/orders/AdnEdit";
 import { authFetch } from "@/lib/auth-fetch";
 import type { ProductStats as Stats } from "@/app/api/inventory/product/route";
-import { BusinessBranch } from "@/types/businessBranch.types";
-import { numberFormatter } from "@/utils/formatters";
+import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import useSales from "@/hooks/useSales";
 import { salesMinimum, weeklyPace } from "@/utils/stock-minimums";
-import { Modal, ModalBody, ModalContent, ModalHeader, Spinner } from "@heroui/react";
+import { Modal, ModalBody, ModalContent, ModalHeader, Spinner, Tab, Tabs } from "@heroui/react";
 import { useEffect, useState } from "react";
 
-const num = (n: number) => numberFormatter.format(Math.round(n * 10) / 10);
+const oneDecimal = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 });
+/** Something that sells a little never reads as 0. */
+const num = (n: number) => (n > 0 && n < 0.05 ? "<0,1" : oneDecimal.format(n));
 const date = (iso: string) => iso.split("-").reverse().join("/");
 const MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
@@ -25,30 +27,35 @@ export type StatsTarget = { code: string; name: string; stock: number; price: nu
 
 /** One product's sales (by month), pace, how long its stock lasts, and its latest entries. */
 export default function ProductStats({
-  branch, product, twin, season = 1, onClose,
+  branch, product, twin, season = 1, onClose, onChanged, stores,
 }: {
+  /** The product is in both: a switch above the figures. */
+  stores?: { options: BusinessBranch[]; onChange: (b: BusinessBranch) => void };
+  /** With it, name and price can be changed in ADN from here. */
+  onChanged?: (now: { name: string; price: number }, at: BusinessBranch) => void;
   branch: BusinessBranch; product: StatsTarget | null;
   /** The same product in the other store, shown under the name. */
-  twin?: { store: string; code: string; name: string } | null;
+  twin?: { store: string; code: string; name: string; branch?: BusinessBranch; price?: number } | null;
   /** The group's season factor (see seasonIndexes), when the page has it. */
   season?: number; onClose: () => void;
 }) {
   const [state, setState] = useState<{ code: string; stats?: Stats; error?: string } | null>(null);
   const code = product?.code;
+  const id = `${branch}:${code}`;
 
   useEffect(() => {
     if (!code) return;
     let live = true;
     authFetch(`/api/inventory/product?branch=${branch}&code=${code}`)
       .then((r) => r.json())
-      .then((d) => live && setState(d.success ? { code, stats: d.stats } : { code, error: d.message ?? "No se pudo cargar" }))
-      .catch(() => live && setState({ code, error: "Error de red" }));
+      .then((d) => live && setState(d.success ? { code: id, stats: d.stats } : { code: id, error: d.message ?? "No se pudo cargar" }))
+      .catch(() => live && setState({ code: id, error: "Error de red" }));
     return () => {
       live = false;
     };
-  }, [branch, code]);
+  }, [branch, code, id]);
 
-  const mine = state && state.code === code ? state : null;
+  const mine = state && state.code === id ? state : null;
   const stats = mine?.stats;
   const error = mine?.error;
   // The pace and minimum use the same figures as the minimums list (our history, closed weeks left out);
@@ -64,7 +71,7 @@ export default function ProductStats({
   const total12 = months.reduce((a, x) => a + x.units, 0);
 
   return (
-    <Modal isOpen={!!product} onClose={onClose} size="2xl" scrollBehavior="inside" classNames={{ base: "max-sm:m-2" }}>
+    <Modal isOpen={!!product} onClose={onClose} size="2xl" scrollBehavior="inside" classNames={{ base: "h-[min(46rem,90dvh)] max-sm:m-2" }}>
       <ModalContent>
         <ModalHeader className="flex flex-col gap-0.5">
           <span className="text-base">{product?.name}</span>
@@ -76,6 +83,14 @@ export default function ProductStats({
           )}
         </ModalHeader>
         <ModalBody className="gap-4 pb-6">
+          {stores && (
+            <Tabs aria-label="Tienda" fullWidth selectedKey={branch} onSelectionChange={(k) => stores.onChange(k as BusinessBranch)} className="shrink-0">
+              {stores.options.map((b) => (
+                <Tab key={b} title={BUSINESS_BRANCH_MAP[b].title} />
+              ))}
+            </Tabs>
+          )}
+          {onChanged && product && <AdnEdit key={`${branch}-${product.code}`} branch={branch} code={product.code} name={product.name} price={product.price} also={twin?.branch && twin.price !== undefined ? { branch: twin.branch, code: twin.code, name: twin.name, price: twin.price } : null} onDone={(name, price, at) => onChanged({ name, price }, at)} />}
           {!stats && !error && <Spinner label="Consultando la sucursal..." className="py-8" />}
           {error && <p className="text-sm text-danger">{error}</p>}
           {stats && product && (

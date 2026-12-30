@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OrderLine } from "../validations/purchase-order.validations";
 import { settleMix, splitAgain, splitLine } from "./split-line";
+import { splitCounted } from "./split-line";
 
 const row: OrderLine = { id: "r", description: "camisilla", group: "", links: {}, qty: { "la-fria": 71 }, unit: "und", note: "", cost: 5500 };
 let n = 0;
@@ -32,4 +33,13 @@ test("sharing again keeps what she set on a code that stays; one code is an ordi
   assert.deepEqual(again.map((l) => l.cost), [5500, 7000, 5500]);
   const [one] = splitAgain([a, b], "la-fria", picks(null), id);
   assert.deepEqual([one.qty["la-fria"], one.split], [71, undefined]);
+});
+
+test("in the review the codes arrive already counted and no counted code is dropped", () => {
+  const row = { id: "r", description: "MEDIA", group: "", links: {}, qty: { "la-fria": 2 }, unit: "und", note: "", photo: { "la-fria": "p.jpg" } };
+  let n = 0;
+  const made = splitLine(row, "la-fria", [{ code: "1", name: "A", qty: null }, { code: "2", name: "B", qty: null }], () => `n${n++}`);
+  // Six came where the invoice says two: both codes stay, the difference shows.
+  const done = settleMix(splitCounted(made, "la-fria", { "1": 3, "2": 3 }, row), "la-fria");
+  assert.deepEqual(done.map((l) => [l.counted!["la-fria"], l.qty["la-fria"], l.photo!["la-fria"]]), [[3, 1, "p.jpg"], [3, 1, "p.jpg"]]);
 });

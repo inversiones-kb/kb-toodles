@@ -9,28 +9,33 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 import { filterInventory } from "@/utils/inventory.utils";
 import { searchWords } from "@/utils/invoice-match";
 import { setPriceCode } from "@/utils/product-names";
-import { matchWords } from "@/utils/product-match";
-import { joinSplit, splitAgain, splitLine, splitTotal } from "@/utils/split-line";
+import { familyOptions, matchWords } from "@/utils/product-match";
+import { joinSplit, splitAgain, splitLine, splitTotal, settleMix, splitCounted } from "@/utils/split-line";
 import type { OrderLine } from "@/validations/purchase-order.validations";
 import { Button, Input, Modal, ModalContent } from "@heroui/react";
 import { IconCheck } from "@tabler/icons-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 
 /** One invoice row that is several of our codes: she marks them, and says how many of each if the supplier told. */
-export function SplitSheet({ line, group, branch: b, onClose }: { line: OrderLine; /** An earlier split of that row, to change it. */ group?: OrderLine[]; branch: BusinessBranch; onClose: () => void }) {
+export function SplitSheet({ line, group, counted, branch: b, onClose }: { line: OrderLine; /** In the review: what the store counted, which the codes must add up to. */ counted?: number; /** An earlier split of that row, to change it. */ group?: OrderLine[]; branch: BusinessBranch; onClose: () => void }) {
   const [l] = useState(() => (group ? joinSplit(group, b) : line));
   const ids = new Set(group ? group.map((x) => x.id) : [l.id]);
   /** One code is enough to undo a split. */
   const least = group ? 1 : 2;
   const { snapshot } = useInventory(b);
-  const { total, unit } = splitTotal(l, b);
-  const [search, setSearch] = useState(() => matchWords(l.search?.[b] ?? searchWords(l.description)).join(" "));
+  const invoiced = splitTotal(l, b);
+  const total = counted ?? invoiced.total;
+  const unit = counted === undefined ? invoiced.unit : "und";
+  // What she typed; until then, the row's family if it has one, or its words.
+  const [typed, setSearch] = useState<string>();
+  const family = useMemo(() => (snapshot ? familyOptions(l.description, l.options?.[b] ?? [], snapshot.products).search : null), [snapshot, l, b]);
+  const search = typed ?? family ?? matchWords(l.search?.[b] ?? searchWords(l.description)).join(" ");
   // What this supplier's text was last time comes already marked.
   const [picked, setPicked] = useState<{ code: string; name: string }[]>(() => (group ? group.map((x) => x.links[b]!) : l.ambiguous?.[b] ? (l.options?.[b] ?? []) : []));
-  const [amounts, setAmounts] = useState<Record<string, string>>(() => Object.fromEntries(group && !group[0].split!.mix ? group.map((x) => [x.links[b]!.code, String(x.qty[b])]) : []));
+  const [amounts, setAmounts] = useState<Record<string, string>>(() => Object.fromEntries(group && counted === undefined && !group[0].split!.mix ? group.map((x) => [x.links[b]!.code, String(x.qty[b])]) : []));
   const [step, setStep] = useState<"codes" | "amounts">("codes");
 
   const taken = new Set(useOrderStore.getState().order!.lines.flatMap((x) => (!ids.has(x.id) && x.qty[b] && x.links[b] ? [x.links[b]!.code] : [])));
@@ -41,15 +46,18 @@ export function SplitSheet({ line, group, branch: b, onClose }: { line: OrderLin
   const given = picked.map((p) => Number(amounts[p.code] || 0));
   const surtido = given.every((n) => !n);
   const sum = given.reduce((x, y) => x + y, 0);
-  const valid = picked.length === 1 || (surtido ? total >= picked.length : given.every((n) => n > 0) && sum === total);
+  const exact = given.every((n) => n > 0) && sum === total;
+  const valid = picked.length === 1 || (counted === undefined ? (surtido ? total >= picked.length : exact) : exact && picked.length <= invoiced.total);
 
   const save = () => {
     const store = useOrderStore.getState();
-    const picks = picked.map((p, i) => ({ ...p, qty: surtido ? null : given[i] }));
+    const picks = picked.map((p, i) => ({ ...p, qty: surtido || counted !== undefined ? null : given[i] }));
     const made = group ? splitAgain(group, b, picks, () => crypto.randomUUID()) : splitLine(l, b, picks, () => crypto.randomUUID());
     // Where the row was.
     const first = group?.[0].id ?? l.id;
-    store.setLines(store.order!.lines.flatMap((x) => (x.id === first ? made : ids.has(x.id) ? [] : [x])));
+    const ready = counted === undefined ? made : splitCounted(made, b, Object.fromEntries(picked.map((p, i) => [p.code, picked.length === 1 ? counted : given[i]])), group?.[0] ?? line);
+    const lines = store.order!.lines.flatMap((x) => (x.id === first ? ready : ids.has(x.id) ? [] : [x]));
+    store.setLines(counted === undefined ? lines : settleMix(lines, b));
     // The supplier's memory keeps every code of this text.
     const row = l.source?.[b];
     if (row) authFetch(`/api/orders/${store.order!.id}/invoice`, { method: "PUT", body: JSON.stringify({ rows: [{ ...row, link: picked[0], also: picked.slice(1), piezas: null }] }) }).catch(() => {});
@@ -99,7 +107,7 @@ export function SplitSheet({ line, group, branch: b, onClose }: { line: OrderLin
           </>
         ) : (
           <>
-            <p className="shrink-0 text-xs text-soft-light">Si el proveedor dijo cuántas vienen de cada uno, escríbelas. Si vienen surtidas, déjalas vacías: las dirá el conteo.</p>
+            <p className="shrink-0 text-xs text-soft-light">{counted === undefined ? "Si el proveedor dijo cuántas vienen de cada uno, escríbelas. Si vienen surtidas, déjalas vacías: los empleados cuentan cada uno y tú apruebas después." : `Contaron ${money.format(counted)}. Escribe cuántas son de cada código.`}</p>
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
               {picked.map((p) => (
                 <div key={p.code} className="flex shrink-0 items-center gap-2">
@@ -111,13 +119,13 @@ export function SplitSheet({ line, group, branch: b, onClose }: { line: OrderLin
                 </div>
               ))}
             </div>
-            {!surtido && sum !== total && (
+            {(counted !== undefined || !surtido) && sum !== total && (
               <p className="shrink-0 text-center text-sm text-warning">
                 Suman {money.format(sum)} de {money.format(total)}
               </p>
             )}
             <Button className={`h-12 shrink-0 ${MAIN_BUTTON}`} isDisabled={!valid} onPress={save}>
-              {picked.length === 1 ? `Los ${money.format(total)} son de este` : surtido ? `Surtido: ${money.format(total)} en ${picked.length} códigos` : `Repartir en ${picked.length} códigos`}
+              {picked.length === 1 ? `Los ${money.format(total)} son de este` : surtido && counted === undefined ? `Que los empleados cuenten cada uno (${money.format(total)} en total)` : `Repartir en ${picked.length} códigos`}
             </Button>
             <Button variant="light" className="shrink-0" onPress={() => setStep("codes")}>
               Cambiar los códigos
@@ -164,7 +172,7 @@ export function GroupPriceSheet({ lines, branch: b, onClose }: { lines: OrderLin
       for (const p of changing) patchInventory(b, p.code, { name: setPriceCode(p.name, sale).name, price: sale });
       keep();
       toast.success(`Precio cambiado en ${changing.length} productos`, {
-        duration: 10000,
+        duration: 6000,
         action: { label: "Deshacer", onClick: () => send({ action: "undo", proposalId }).then(() => { before.forEach((p) => patchInventory(b, p.code, p)); toast.success("Quedó como antes"); }, (e) => toast.error(e.message)) },
       });
       onClose();

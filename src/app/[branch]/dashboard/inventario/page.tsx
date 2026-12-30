@@ -10,6 +10,11 @@ import ProductStats, { StatsTarget } from "@/components/orders/ProductStats";
 import QtyInput from "@/components/orders/QtyInput";
 import useIsWide from "@/hooks/useIsWide";
 import usePairing from "@/hooks/usePairing";
+import { LinkSheet } from "@/components/orders/LoadedProducts";
+import NewProduct, { linkStores } from "@/components/orders/NewProduct";
+import useProductLinks from "@/hooks/useProductLinks";
+import { linkedTo } from "@/utils/link-index";
+import { toast } from "sonner";
 import AliasSheet from "@/components/inventory/AliasSheet";
 import useInventory from "@/hooks/useInventory";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
@@ -29,7 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@heroui/react";
-import { IconPackages, IconRefresh } from "@tabler/icons-react";
+import { IconPackages, IconPlus, IconRefresh } from "@tabler/icons-react";
 import clsx from "clsx";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -81,7 +86,7 @@ export default function InventoryPage() {
   const [page, setPage] = useState(1);
 
   const wide = useIsWide();
-  const [statsFor, setStatsFor] = useState<{ branch: BusinessBranch; product: StatsTarget } | null>(null);
+  const [statsFor, setStatsFor] = useState<{ branch: BusinessBranch; product: StatsTarget; sides: Partial<Record<BusinessBranch, StatsTarget | null>> } | null>(null);
   const [bulk, setBulk] = useState<BusinessBranch | null>(null);
 
   const products = own.snapshot?.products;
@@ -115,19 +120,26 @@ export default function InventoryPage() {
   // New row objects whenever the data or the pairing changes: the table keeps the cells of an item it already drew.
   const rows = useMemo(
     () =>
-      filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((r) => ({
-        ...r,
-        id: r.here ? r.here.code : `${other}-${r.there!.code}`,
-        // The product, store and pairing that ordering and the list act on.
-        p: (r.here ?? r.there)!,
-        at: r.here ? branch : other,
-        with: r.here ? pairing : otherPairing,
-      })),
-    [filtered, currentPage, branch, other, pairing, otherPairing],
+      filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((r) => {
+        // With one store chosen the row speaks for it: its code, name, price and order.
+        const at = store !== "both" ? store : r.here ? branch : other;
+        return {
+          ...r,
+          id: r.here ? r.here.code : `${other}-${r.there!.code}`,
+          // The product, store and pairing that ordering and the list act on.
+          p: (at === branch ? r.here : r.there)!,
+          at,
+          with: at === branch ? pairing : otherPairing,
+        };
+      }),
+    [filtered, currentPage, store, branch, other, pairing, otherPairing],
   );
   // Bulk actions work on one store's products at a time.
-  const mine = useMemo(() => filtered.flatMap((r) => (r.here ? [r.here] : [])), [filtered]);
-  const onlyThere = useMemo(() => filtered.flatMap((r) => (r.here ? [] : [r.there!])), [filtered]);
+  const mine = useMemo(() => (store === other ? [] : filtered.flatMap((r) => (r.here ? [r.here] : []))), [filtered, store, other]);
+  const onlyThere = useMemo(
+    () => filtered.flatMap((r) => (r.there && (store === other || !r.here) ? [r.there] : [])),
+    [filtered, store, other],
+  );
   const isLoading = own.isLoading || theirs.isLoading;
   const pick = (fn: () => void) => {
     fn();
@@ -140,15 +152,31 @@ export default function InventoryPage() {
     </>
   );
   const [naming, setNaming] = useState<{ branch: BusinessBranch; product: InventoryProduct } | null>(null);
+  const [relating, setRelating] = useState<{ branch: BusinessBranch; product: InventoryProduct } | null>(null);
+  const links = useProductLinks();
+  /** The new-product form: empty, or the same product of one store to make in the other. */
+  const [creating, setCreating] = useState<{ from?: { branch: BusinessBranch; product: InventoryProduct; notSold: boolean } } | null>(null);
+  /** The same product in the other store, chosen by her. */
+  const relate = async (from: BusinessBranch, code: string, to: string) => {
+    const there = from === branch ? other : branch;
+    setRelating(null);
+    try {
+      // Marked before as not sold there: that goes first.
+      await linkStores({ [from]: code, [there]: to }, links && linkedTo(links, from, code, there) === null ? { from, code } : undefined);
+      toast.success("Relación guardada");
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "No se pudo guardar");
+    }
+  };
   const nameButton = (r: (typeof rows)[number]) => (
     <>
-      <button type="button" className="cursor-pointer text-left text-sm break-words hover:underline" onClick={() => setStatsFor({ branch: r.at, product: r.p })}>
+      <button type="button" className="cursor-pointer text-left text-sm break-words hover:underline" onClick={() => setStatsFor({ branch: r.at, product: r.p, sides: { [branch]: r.here, [other]: r.there } })}>
         {r.p.name}
       </button>
       {/* Only once both catalogs are in: before that nothing has a twin yet. */}
       {(!r.here || !r.there) && products && otherProducts && (
-        <Chip size="sm" variant="flat" color="warning" className="ml-2 h-5 align-middle text-[10px]">
-          Solo {BUSINESS_BRANCH_MAP[r.at].title}
+        <Chip as="button" type="button" size="sm" variant="flat" color="warning" className="ml-2 h-5 cursor-pointer align-middle text-[10px]" onClick={() => setRelating({ branch: r.at, product: r.p })}>
+          Solo {BUSINESS_BRANCH_MAP[r.at].title} · Relacionar
         </Chip>
       )}
       <button type="button" className="block cursor-pointer text-left text-xs text-soft-light hover:underline" onClick={() => setNaming({ branch: r.at, product: r.p })}>
@@ -164,6 +192,10 @@ export default function InventoryPage() {
           Icon={IconPackages}
           title="Inventario"
           endContent={
+            <div className="flex gap-2">
+            <Button size="sm" variant="flat" color="success" startContent={<IconPlus size={16} />} onPress={() => setCreating({})}>
+              Nuevo producto
+            </Button>
             <Button
               size="sm"
               variant="flat"
@@ -176,6 +208,7 @@ export default function InventoryPage() {
             >
               Actualizar
             </Button>
+            </div>
           }
         />
 
@@ -248,7 +281,9 @@ export default function InventoryPage() {
                 )}
                 {onlyThere.length > 0 && (
                   <Button size="sm" variant="flat" color="primary" onPress={() => setBulk(other)}>
-                    Pedir {numberFormatter.format(onlyThere.length)} de solo {BUSINESS_BRANCH_MAP[other].title}
+                    {store === other
+                      ? `Pedir estos ${numberFormatter.format(onlyThere.length)} productos`
+                      : `Pedir ${numberFormatter.format(onlyThere.length)} de solo ${BUSINESS_BRANCH_MAP[other].title}`}
                   </Button>
                 )}
               </div>
@@ -266,7 +301,7 @@ export default function InventoryPage() {
                   <div className="flex-1 min-w-0">
                     {nameButton(r)}
                     <p className="text-xs text-soft-light">
-                      {r.p.code} · <span className="text-light">$ <Price here={r.here} there={r.there} /></span>
+                      {r.p.code} · <span className="text-light">$ <Price here={store === "both" ? r.here : r.p} there={store === "both" ? r.there : null} /></span>
                     </p>
                     <p className="text-sm">
                       {BUSINESS_BRANCH_MAP[branch].title}: <Stock product={r.here} loading={!products} /> · {BUSINESS_BRANCH_MAP[other].title}:{" "}
@@ -330,7 +365,7 @@ export default function InventoryPage() {
                       <Stock product={r.there} loading={!otherProducts} />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Price here={r.here} there={r.there} />
+                      <Price here={store === "both" ? r.here : r.p} there={store === "both" ? r.there : null} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {r.p.entry_date ? `${formatDate(r.p.entry_date)} (${numberFormatter.format(r.p.entry_qty!)})` : "--"}
@@ -346,6 +381,33 @@ export default function InventoryPage() {
           )}
         </div>
 
+        {relating && (
+          <LinkSheet
+            name={relating.product.name}
+            detail={`${relating.product.code} · venta $${numberFormatter.format(relating.product.price)}`}
+            price={relating.product.price}
+            branch={relating.branch === branch ? other : branch}
+            products={(relating.branch === branch ? otherProducts : products) ?? []}
+            current={null}
+            onPick={(to) => relate(relating.branch, relating.product.code, to)}
+            onRemove={() => setRelating(null)}
+            onClose={() => setRelating(null)}
+            onCreate={() => {
+              const { branch: at, product } = relating;
+              setCreating({ from: { branch: at, product, notSold: !!links && linkedTo(links, at, product.code, at === branch ? other : branch) === null } });
+              setRelating(null);
+            }}
+          />
+        )}
+
+        {creating && (
+          <NewProduct
+            from={creating.from}
+            name={creating.from ? undefined : search}
+            onClose={() => setCreating(null)}
+          />
+        )}
+
         {naming && (
           <AliasSheet
             branch={naming.branch}
@@ -356,15 +418,17 @@ export default function InventoryPage() {
           />
         )}
         <ProductStats
+          onChanged={(now, at) => {
+            setStatsFor((v) => v && v.sides[at] ? { ...v, product: v.branch === at ? { ...v.product, ...now } : v.product, sides: { ...v.sides, [at]: { ...v.sides[at]!, ...now } } } : v);
+          }}
           branch={statsFor?.branch ?? branch}
           product={statsFor?.product ?? null}
           twin={(() => {
-            if (!statsFor) return null;
-            const mine = statsFor.branch === branch;
-            const p = (mine ? products : otherProducts)?.find((x) => x.code === statsFor.product.code);
-            const t = p && (mine ? pairing : otherPairing).twinFor(p);
-            return t ? { store: BUSINESS_BRANCH_MAP[mine ? other : branch].title, code: t.code, name: t.name } : null;
+            const there = statsFor && (statsFor.branch === branch ? other : branch);
+            const t = there && statsFor!.sides[there];
+            return t ? { store: BUSINESS_BRANCH_MAP[there].title, code: t.code, name: t.name, branch: there, price: t.price } : null;
           })()}
+          stores={statsFor?.sides[branch] && statsFor.sides[other] ? { options: [branch, other], onChange: (b) => setStatsFor((v) => v && { ...v, branch: b, product: v.sides[b]! }) } : undefined}
           onClose={() => setStatsFor(null)}
         />
         <BulkOrder

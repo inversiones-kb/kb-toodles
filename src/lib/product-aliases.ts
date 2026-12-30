@@ -3,9 +3,10 @@ import { familiesOf } from "@/lib/product-families";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 
 /**
- * Other names of a product or of a whole family ("moña" for the hair ties), as suppliers or she call them. Only in our app.
+ * Other names of a product, a family or a whole group of families ("moña" for the hair ties), as suppliers or she call them. Only in our app.
  * One document per store, the map as a JSON string (Firestore caps index entries per document).
- * Keys: the product code, or `f|<department>|<family name>`. ponytail: a renamed family loses its names.
+ * Keys: the product code, `f|<department>|<family name>` or `g|<department>|<group name>`. ponytail: a renamed family or group
+ * loses its names.
  */
 export type Aliases = Record<string, string[]>;
 
@@ -29,15 +30,16 @@ export async function changeAliases(branch: BusinessBranch, change: (all: Aliase
   });
 }
 
-/** Puts on each product its own other names and its family's. A failure leaves the catalog as it was. */
+/** Puts on each product its own other names, its family's and its group's. A failure leaves the catalog as it was. */
 export async function attachAliases<T extends { code: string; aliases?: string[] }>(branch: BusinessBranch, products: T[]): Promise<T[]> {
   try {
     const all = await readAliases(branch);
-    const departments = new Set(Object.keys(all).flatMap((k) => (k.startsWith("f|") ? [k.split("|")[1]] : [])));
-    const families = departments.size ? await familiesOf(branch, products.map((p) => p.code).filter((c) => departments.has(c.slice(0, 2)))) : new Map<string, { family: string }>();
+    const departments = new Set(Object.keys(all).flatMap((k) => (/^[fg]\|/.test(k) ? [k.split("|")[1]] : [])));
+    const families = departments.size ? await familiesOf(branch, products.map((p) => p.code).filter((c) => departments.has(c.slice(0, 2)))) : new Map<string, { family: string; group: string }>();
     for (const p of products) {
-      const family = families.get(p.code)?.family;
-      const names = [...(all[p.code] ?? []), ...(family ? (all[`f|${p.code.slice(0, 2)}|${family}`] ?? []) : [])];
+      const mine = families.get(p.code);
+      const dept = p.code.slice(0, 2);
+      const names = [...(all[p.code] ?? []), ...(mine ? [...(all[`f|${dept}|${mine.family}`] ?? []), ...(all[`g|${dept}|${mine.group}`] ?? [])] : [])];
       if (names.length) p.aliases = [...new Set(names)];
     }
   } catch (error) {

@@ -32,3 +32,6 @@ export function setPriceCode(name: string, price: number): { name: string; how: 
   if (last?.index !== undefined) return { name: name.slice(0, last.index) + " " + code + name.slice(last.index + last[0].length), how: "middle" };
   return { name: `${name.trim()} ${code}`, how: "added" };
 }
+
+/** A name without its price code: she writes this part, the app puts the code at the end. */
+export const bareName = (name: string) => name.toUpperCase().replace(/ P\d+(?:\.\d+)?(?=[\s(]|$)/g, "").replace(/\s+/g, " ").trim();

@@ -93,7 +93,7 @@ export default function BulkOrder({
       const store = useOrderStore.getState();
       const before = await store.setManyQtys(chosen, unit.trim() || DEFAULT_UNIT, num(cost));
       toast.success(`${chosen.length} ${chosen.length === 1 ? "producto agregado" : "productos agregados"} al pedido`, {
-        duration: 12000,
+        duration: 6000,
         action: { label: "Deshacer", onClick: () => useOrderStore.getState().setLines(before) },
       });
       onClose();

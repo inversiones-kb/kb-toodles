@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
 const body = z.object({ branch: z.enum(BUSINESS_BRANCHES), key: z.string().min(1).max(120), names: z.array(z.string().trim().min(2).max(60)).max(12) });
 
-// GET /api/product-aliases?branch=&key= — the other names of one product or family.
+// GET /api/product-aliases?branch=&key= — the other names of one product, family or group.
 export async function GET(request: Request) {
   if (!(await isAdminRequest(request)) || !adminDb) return fail("No autorizado", 401);
   const query = new URL(request.url).searchParams;

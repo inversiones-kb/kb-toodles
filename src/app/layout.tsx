@@ -35,6 +35,8 @@ export default function RootLayout({
           <Toaster
             position="top-center"
             theme="dark"
+            // Short: a notice should not sit over what she is doing. The ones with a button say their own time.
+            duration={2500}
             toastOptions={{
               classNames: {
                 toast: "!font-sans !gap-2.5 !rounded-2xl !border-light/10 !bg-layer-3 !text-light !shadow-xl !shadow-black/40",

@@ -17,14 +17,22 @@ function load() {
   return cached.index;
 }
 
-/** After saving a link: the next screen reads them again. */
-export const forgetLinks = () => (cached = null);
+// The screens showing links now.
+const listening = new Set<() => void>();
+/** After saving a link: every screen reads them again. */
+export const forgetLinks = () => {
+  cached = null;
+  listening.forEach((read) => read());
+};
 
 /** The confirmed links; null while loading. If they can't be read, an empty list: names are used as before. */
 export default function useProductLinks() {
   const [links, setLinks] = useState<LinkIndex | null>(null);
   useEffect(() => {
-    load().then(setLinks, () => setLinks(new Map()));
+    const read = () => void load().then(setLinks, () => setLinks(new Map()));
+    read();
+    listening.add(read);
+    return () => void listening.delete(read);
   }, []);
   return links;
 }

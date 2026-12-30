@@ -7,7 +7,7 @@ import { Button, Chip, Input, Modal, ModalContent, Spinner } from "@heroui/react
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-/** "Otros nombres" of one product or family: seen, removed and added. Every change is saved at once. */
+/** "Otros nombres" of one product, family or group: seen, removed and added. Every change is saved at once. */
 export default function AliasSheet({ branch, aliasKey, title, onClose, onSaved }: { branch: BusinessBranch; aliasKey: string; title: string; onClose: () => void; onSaved?: () => void }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [text, setText] = useState("");

@@ -15,6 +15,7 @@ import { CREATES_IN_ADN } from "@/utils/new-products";
 import { MARKUP, matchWords } from "@/utils/product-match";
 import { canonicalUnit, cleanName, piecesPerUnit } from "@/utils/orders.utils";
 import { setPriceCode } from "@/utils/product-names";
+import { inBackground, markCreating, useCreating } from "@/lib/create-in-background";
 import NameSync from "@/components/orders/NameSync";
 import { OrderLine } from "@/validations/purchase-order.validations";
 import { Autocomplete, AutocompleteItem, Button, Input, type InputProps, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
@@ -32,7 +33,7 @@ export const missingData = (l: OrderLine, b: BusinessBranch): Field[] => [...(l.
 
 
 /** Finds the product in the store's inventory, or creates it (or holds its code) if it is new. Mounted only while open. */
-export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, current, startNew = false, onPick, onClose }: { /** Opens on the new-product form. */ startNew?: boolean; line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** The product it has now, shown first. */ current?: { code: string; name: string }; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
+export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, current, startNew = false, onPick, onClose, onQueued }: { /** The product is being created for this order's row: it gets its code by itself. */ onQueued?: () => void; /** Opens on the new-product form. */ startNew?: boolean; line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** The product it has now, shown first. */ current?: { code: string; name: string }; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
   const { snapshot, error } = useInventory(b);
   const products = snapshot?.products ?? [];
   const found = products.find((p) => p.code === current?.code);
@@ -65,7 +66,32 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
     onPick(code, name, fresh, sold);
     onClose();
   };
+  /** A row of the order gets its product by itself once ADN has it: nothing to wait for here. */
+  const createLater = (orderId: string, name: string, price: number) => {
+    const key = `${l.id}:${b}`;
+    onClose();
+    onQueued?.();
+    markCreating(key, name);
+    inBackground(name, async () => {
+      markCreating(key, name);
+      try {
+        const d = await authFetch(`/api/orders/${orderId}/new-code`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch: b, line_id: l.id, dept, name, price }) }).then((r) => r.json());
+        if (!d.success) throw new Error(d.message);
+        addToInventory(b, { code: d.code, name: d.name, price, stock: 0, entry_date: null, entry_qty: null, supplier: null, supplier_date: null });
+        const store = useOrderStore.getState();
+        const line = store.order?.id === orderId ? store.order.lines.find((x) => x.id === l.id) : undefined;
+        if (!line) return `Creado en ADN: ${d.code}. Vuelve al pedido y elígelo en su fila.`;
+        store.patchLine(line.id, { links: { ...line.links, [b]: { code: d.code, name: d.name } }, is_new: { ...line.is_new, [b]: true }, suggested: { ...line.suggested, [b]: false }, price });
+        learnFromInvoice(orderId, line, b, { code: d.code, name: d.name });
+        return `${d.existed ? "Ya existía en ADN" : "Creado en ADN"}: ${d.code} ${d.name}`;
+      } finally {
+        markCreating(key);
+      }
+    });
+  };
   const reserve = async () => {
+    const order = useOrderStore.getState().order;
+    if (creates && order?.lines.some((x) => x.id === l.id)) return createLater(order.id, newName.trim().toUpperCase(), sale!);
     setBusy(true);
     try {
       const orderId = useOrderStore.getState().order!.id;
@@ -273,13 +299,14 @@ export default function LineData({ line: l, branch: b, noSync }: { line: OrderLi
     }),
   } : undefined;
   const close = () => setOpen(null);
+  const creating = useCreating((s) => s.pending[`${l.id}:${b}`]);
   return (
     <div className="grid grid-cols-3 gap-1.5">
       {adnName && adnName !== cleanName(l.description) && <p className="col-span-3 text-xs text-soft-light">{adnName}</p>}
-      {chip(IconBarcode, "Código", "code", l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
+      {chip(IconBarcode, "Código", "code", creating ? "Creando…" : l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
       {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : `$${money.format(l.cost)}`)}
       {chip(IconTag, "Venta", "price", sale ? `$${money.format(sale)}` : null)}
-      {!noSync && <NameSync line={l} branch={b} />}
+      {!noSync && <NameSync line={l} branch={b} className="col-span-3" />}
       {open === "code" && <CodeSheet line={l} branch={b} current={link} price={sale} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
         useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false }, ...(price ? { price } : {}) });
         learnFromInvoice(useOrderStore.getState().order!.id, l, b, { code, name });

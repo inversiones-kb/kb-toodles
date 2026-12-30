@@ -482,7 +482,7 @@ export const orderFileName = (order: { supplier: string; ref: string; created_at
     .join(" - ") + ".pdf";
 
 /**
- * What the order is about, for when she wrote no reference: the two kinds of product it has most of. Product names start
+ * What the order is about, for when she wrote no reference: the three kinds of product it has most of. Product names start
  * with the kind ("RELOJ …", "TINTE …"); short prefixes ("YJ", "IMP") are skipped. Never stored: it follows the lines.
  */
 export function autoRef(lines: { description: string; links: Partial<Record<string, { name: string }>> }[]): string {
@@ -492,6 +492,6 @@ export function autoRef(lines: { description: string; links: Partial<Record<stri
     const kind = name.toLowerCase().split(/\s+/).find((w) => /^\p{L}{4,}$/u.test(w));
     if (kind) count.set(kind, (count.get(kind) ?? 0) + 1);
   }
-  const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([w]) => w);
-  return top.join(" y ").replace(/^./, (c) => c.toUpperCase());
+  const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) => w);
+  return [top.slice(0, -1).join(", "), top.at(-1)].filter(Boolean).join(" y ").replace(/^./, (c) => c.toUpperCase());
 }

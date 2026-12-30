@@ -1,6 +1,9 @@
 "use client";
 
+import LineName, { Searching, useSearching } from "@/components/orders/LineName";
 import CostClash from "@/components/orders/CostClash";
+import { useCreating } from "@/lib/create-in-background";
+import InvoicePhotos from "@/components/orders/InvoicePhotos";
 import { costOf, shown } from "@/components/orders/InvoiceDraft";
 import { CodeSheet } from "@/components/orders/LineData";
 import NameSync from "@/components/orders/NameSync";
@@ -8,7 +11,6 @@ import ProductOptions from "@/components/orders/ProductOptions";
 import { SplitSheet } from "@/components/orders/SplitSheets";
 import { MAIN_BUTTON } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
-import { authFetch } from "@/lib/auth-fetch";
 import { useOrderStore } from "@/store/orderStore";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { linePieces, sayQty, searchWords, type ScannedPage } from "@/utils/invoice-match";
@@ -17,7 +19,7 @@ import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.vali
 import { Button, Modal, ModalContent, Progress } from "@heroui/react";
 import { IconArrowLeft, IconCheck, IconPhoto, IconX } from "@tabler/icons-react";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 
@@ -30,7 +32,7 @@ export const asks = (l: OrderLine, b: BusinessBranch) => !l.links[b] || !!l.sugg
  * The invoice's rows as a form, one at a time: what the paper says, the choices, and on to the next. The rows memory
  * already knows are only listed at the end. Choices are saved at once, as on the cards (`give` is theirs).
  */
-export default function InvoiceWizard({ order, branch: b, give, onClose }: { order: PurchaseOrder; branch: BusinessBranch; give: (line: OrderLine, code: string, name: string, fresh: boolean) => void; onClose: () => void }) {
+export default function InvoiceWizard({ order, branch: b, give, onClose, pages }: { pages: ScannedPage[] | undefined; order: PurchaseOrder; branch: BusinessBranch; give: (line: OrderLine, code: string, name: string, fresh: boolean) => void; onClose: () => void }) {
   const lines = order.lines.filter((l) => (l.qty[b] ?? 0) > 0);
   const { snapshot } = useInventory(b);
   // Fixed when she opens it, so "back" returns to what she just answered.
@@ -42,14 +44,9 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
   const [picking, setPicking] = useState<{ id: string; fresh: boolean } | null>(null);
   const picked = picking && lines.find((l) => l.id === picking.id);
   const [splitting, setSplitting] = useState(false);
-  const [pages, setPages] = useState<ScannedPage[]>([]);
   const [paper, setPaper] = useState(false);
-  useEffect(() => {
-    authFetch(`/api/orders/${order.id}/invoice?branch=${b}`)
-      .then((r) => r.json())
-      .then((r) => r.success && setPages(r.done.filter((p: ScannedPage) => p.url)))
-      .catch(() => {});
-  }, [order.id, b]);
+  const creating = useCreating((s) => s.pending);
+  const searching = useSearching((s) => s.ids);
 
   const productOf = (l: OrderLine) => snapshot?.products.find((p) => p.code === l.links[b]?.code);
   const choose = (l: OrderLine, code: string, name: string, fresh: boolean) => {
@@ -62,7 +59,7 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
   const doubts = lines.filter((l) => hasDoubt(l, b)).length;
 
   return (
-    <Modal isOpen onClose={onClose} hideCloseButton size="full" classNames={{ base: "m-0 h-dvh max-h-dvh sm:my-3 sm:h-[90dvh] sm:max-w-md sm:rounded-3xl" }}>
+    <Modal isOpen onClose={onClose} hideCloseButton classNames={{ base: "m-0 sm:m-3 sm:my-3 h-dvh max-h-dvh w-full max-w-full rounded-none sm:h-[90dvh] sm:max-w-md sm:rounded-3xl lg:max-w-6xl" }}>
       <ModalContent className="gap-3 overflow-hidden p-4">
         <div className="flex shrink-0 items-center gap-2">
           <Button isIconOnly size="sm" variant="light" aria-label="Fila anterior" isDisabled={at === 0} onPress={() => setAt((n) => Math.min(n, rows.length) - 1)}>
@@ -70,8 +67,8 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
           </Button>
           <Progress size="sm" color="success" aria-label="Filas revisadas" value={Math.min(at, rows.length)} maxValue={Math.max(rows.length, 1)} className="flex-1" />
           <span className="text-xs tabular-nums text-soft-light">{line ? `${at + 1} de ${rows.length}` : "Resumen"}</span>
-          {pages.length > 0 && (
-            <Button isIconOnly size="sm" variant={paper ? "solid" : "light"} aria-label="Ver la factura" onPress={() => setPaper((v) => !v)}>
+          {!!pages?.length && (
+            <Button isIconOnly size="sm" variant={paper ? "solid" : "light"} aria-label="Ver la factura" className="lg:hidden" onPress={() => setPaper((v) => !v)}>
               <IconPhoto size={20} />
             </Button>
           )}
@@ -80,23 +77,19 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
           </Button>
         </div>
 
+        <div className="flex min-h-0 flex-1 gap-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {paper ? (
-          // Pinch or scroll to read it; the button above goes back to the row.
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
-            {pages.map((p, i) =>
-              p.pdf ? (
-                <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="rounded-xl bg-light/10 p-4 text-center text-sm">Abrir el PDF, página {i + 1}</a>
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={p.url} src={p.url} alt={`Factura, página ${i + 1}`} className="w-full rounded-xl" />
-              ),
-            )}
-          </div>
+          // The button above goes back to the row.
+          <InvoicePhotos pages={pages} className="min-h-0 flex-1" />
         ) : line ? (
           <motion.div key={line.id} initial={{ opacity: 0, x: 32 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.18 }} className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="shrink-0 text-center">
               <p className="text-xs text-soft-light">La factura dice</p>
-              <p className="text-2xl font-semibold">{line.description}</p>
+              <p className="text-2xl font-semibold">
+                <LineName key={line.id} line={line} branch={b} />
+              </p>
+              {searching[line.id] && <Searching />}
               <p className="text-sm text-soft-light">
                 {sayQty(line.qty[b]!, line.unit, linePieces(line))}
                 {line.cost ? ` · ${costOf(line, b)}` : ""}
@@ -105,6 +98,8 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
               {hasDoubt(line, b) ? (
                 <CostClash paper={line.cost_doubt![b]!} fromTotal={line.cost! / shown(line, b).n} unit={shown(line, b).unit} onPick={(v) => useOrderStore.getState().patchLine(line.id, { cost: Math.round(v * shown(line, b).n), cost_doubt: { ...line.cost_doubt, [b]: undefined } })} />
+              ) : creating[`${line.id}:${b}`] ? (
+                <p className="animate-pulse text-center text-sm">Creando en ADN: {creating[`${line.id}:${b}`]}</p>
               ) : line.links[b] ? (
                 <>
                   <p className={`text-center text-sm ${line.suggested?.[b] ? "text-warning" : "text-success"}`}>{line.suggested?.[b] ? "¿Es este?" : "Quedó como"}</p>
@@ -117,8 +112,8 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
                   </div>
                   {!line.suggested?.[b] && <NameSync line={line} branch={b} />}
                 </>
-              ) : line.options?.[b] ? (
-                <ProductOptions branch={b} options={line.options[b]!} ambiguous={line.ambiguous?.[b]} onPick={(code, name) => choose(line, code, name, false)} />
+              ) : line.options?.[b] && !searching[line.id] ? (
+                <ProductOptions key={line.options[b]![0]?.code} className="lg:grid-cols-2" text={line.description} branch={b} options={line.options[b]!} ambiguous={line.ambiguous?.[b]} onPick={(code, name) => choose(line, code, name, false)} />
               ) : (
                 <p className="text-center text-sm text-soft-light">No hay sugerencias para esta fila.</p>
               )}
@@ -154,7 +149,7 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
                 return (
                   <button key={l.id} type="button" className={`shrink-0 rounded-xl px-3 py-2 text-left ${asks(l, b) ? "bg-warning/10" : "bg-success/10"}`} onClick={() => setPicking({ id: l.id, fresh: false })}>
                     <span className="block text-xs text-soft-light">{l.description} · {sayQty(l.qty[b]!, l.unit, linePieces(l))}</span>
-                    <span className="block text-sm">{l.links[b] ? `${p?.name ?? l.links[b]!.name} · ${l.links[b]!.code}` : "Sin producto"}</span>
+                    <span className="block text-sm">{l.links[b] ? `${p?.name ?? l.links[b]!.name} · ${l.links[b]!.code}` : creating[`${l.id}:${b}`] ? `Creando en ADN: ${creating[`${l.id}:${b}`]}` : "Sin producto"}</span>
                     {cheap && <span className="block text-xs text-warning">Se vende por menos del costo</span>}
                   </button>
                 );
@@ -173,6 +168,10 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
           </div>
         )}
 
+        </div>
+        {pages?.length !== 0 && <InvoicePhotos pages={pages} className="hidden min-h-0 w-[26rem] shrink-0 lg:flex" />}
+        </div>
+
         {/* Split, the row is gone and the next one takes its place. */}
         {splitting && line && <SplitSheet line={line} branch={b} onClose={() => setSplitting(false)} />}
         {picked && (
@@ -180,6 +179,8 @@ export default function InvoiceWizard({ order, branch: b, give, onClose }: { ord
             line={{ id: picked.id, description: picked.description }}
             branch={b}
             startNew={picking.fresh}
+            // From the summary there is no next row to move to.
+            onQueued={() => picked.id === line?.id && setAt((n) => n + 1)}
             initialSearch={picked.search?.[b] ?? searchWords(picked.description)}
             cost={picked.cost ? `Costo ${costOf(picked, b)}` : undefined}
             single={single(picked)}

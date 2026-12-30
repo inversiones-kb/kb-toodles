@@ -5,8 +5,9 @@ import { patchInventory } from "@/hooks/useInventory";
 import { authFetch } from "@/lib/auth-fetch";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
-import { setPriceCode } from "@/utils/product-names";
-import { Button, Input } from "@heroui/react";
+import { bareName, priceCode } from "@/utils/product-names";
+import { Button, Checkbox, Input } from "@heroui/react";
+import { IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { NumericFormat } from "react-number-format";
 import { toast } from "sonner";
@@ -19,62 +20,112 @@ const post = async (body: unknown) => {
 
 type Values = { name: string; price: number };
 
-/** Changes an existing product in ADN now, with "Deshacer" on the notice. `onDone` gets what ADN holds after it. */
-export async function changeInAdn(b: BusinessBranch, code: string, from: Values, to: Values, onDone: (now: Values) => void) {
-  const done = (now: Values) => {
-    patchInventory(b, code, now);
-    onDone(now);
-  };
-  const proposalId = crypto.randomUUID();
-  try {
-    const d = await post({ action: "edit", proposalId, branch: b, code, from: from.price, fromName: from.name, price: to.price, name: to.name });
-    const got = d.outcome[0] as { price: boolean; name: boolean };
-    if (!got.price || !got.name) toast.warning("ADN solo tomó una parte del cambio. Revísalo allá.");
-    else {
-      toast.success("Cambiado en ADN", {
-        duration: 10000,
-        action: { label: "Deshacer", onClick: () => post({ action: "undo", proposalId }).then(() => { done(from); toast.success("Quedó como antes"); }, (e) => toast.error(e.message)) },
-      });
+type Change = { branch: BusinessBranch; code: string; from: Values; to: Values; onDone: (now: Values) => void };
+
+/**
+ * Changes existing products in ADN now (the same product in both stores, say), with ONE notice and one "Deshacer" for
+ * what got written. Each `onDone` gets what ADN holds after it. False if any of them was not fully taken.
+ */
+export async function changeAllInAdn(changes: Change[]) {
+  const written: { c: Change; proposalId: string }[] = [];
+  let problem = "";
+  let partly = false;
+  // On screen at once, even if she closes the window: the write takes a few seconds. What ADN did not take goes back.
+  for (const c of changes) patchInventory(c.branch, c.code, c.to);
+  for (const c of changes) {
+    const proposalId = crypto.randomUUID();
+    try {
+      const d = await post({ action: "edit", proposalId, branch: c.branch, code: c.code, from: c.from.price, fromName: c.from.name, price: c.to.price, name: c.to.name });
+      const got = d.outcome[0] as { price: boolean; name: boolean };
+      const now = { name: got.name ? c.to.name : c.from.name, price: got.price ? c.to.price : c.from.price };
+      if (got.price && got.name) written.push({ c, proposalId });
+      else partly = true;
+      patchInventory(c.branch, c.code, now);
+      c.onDone(now);
+    } catch (error) {
+      patchInventory(c.branch, c.code, c.from);
+      problem = `${BUSINESS_BRANCH_MAP[c.branch].title}: ${error instanceof Error && error.message ? error.message : "no se pudo cambiar en ADN"}`;
     }
-    done({ name: got.name ? to.name : from.name, price: got.price ? to.price : from.price });
-    return true;
-  } catch (error) {
-    toast.error(error instanceof Error && error.message ? error.message : "No se pudo cambiar en ADN");
-    return false;
   }
+  const undo = async () => {
+    try {
+      for (const { c, proposalId } of written) {
+        await post({ action: "undo", proposalId });
+        patchInventory(c.branch, c.code, c.from);
+        c.onDone(c.from);
+      }
+      toast.success("Quedó como antes");
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+  const action = written.length ? { action: { label: "Deshacer", onClick: undo }, duration: 6000 } : {};
+  const where = written.map(({ c }) => BUSINESS_BRANCH_MAP[c.branch].title).join(" y ");
+  if (problem) toast.error(written.length ? `Cambiado solo en ${where}. ${problem}` : problem, action);
+  else if (partly) toast.warning("ADN solo tomó una parte del cambio. Revísalo allá.", action);
+  else toast.success(written.length > 1 ? `Cambiado en ADN: ${where}` : "Cambiado en ADN", action);
+  return !problem && !partly;
 }
 
+export const changeInAdn = (branch: BusinessBranch, code: string, from: Values, to: Values, onDone: (now: Values) => void) => changeAllInAdn([{ branch, code, from, to, onDone }]);
+
 /** An existing product's name and sale price, changed in ADN right away (the same confirmed, undoable write as the assistant's). */
-export default function AdnEdit({ branch: b, code, name, price, onDone }: { branch: BusinessBranch; code: string; name: string; price: number; onDone: (name: string, price: number) => void }) {
+export default function AdnEdit({ branch: b, code, name, price, onDone, compact, also }: { /** Just a pencil, for a row of a list. */ compact?: boolean; /** The same product in the other store: changed along, unless she unticks it. */ also?: { branch: BusinessBranch; code: string; name: string; price: number } | null; branch: BusinessBranch; code: string; name: string; price: number; onDone: (name: string, price: number, at: BusinessBranch) => void }) {
   const [open, setOpen] = useState(false);
-  const [newName, setName] = useState(name);
+  const [newName, setName] = useState(() => bareName(name));
   const [newPrice, setPrice] = useState<number | undefined>(price);
   const [busy, setBusy] = useState(false);
-  const clean = newName.trim().toUpperCase();
-  const changed = !!newPrice && !!clean && (clean !== name || newPrice !== price);
+  const [along, setAlong] = useState(true);
+  // Her name and the price's code are two things: the code is never typed.
+  const bare = bareName(newName);
+  const full = bare && newPrice ? `${bare} ${priceCode(newPrice)}` : "";
+  const differs = (v: Values) => !!full && (full !== v.name || newPrice !== v.price);
+  const other = along && also ? also : null;
+  const changed = differs({ name, price }) || (!!other && differs(other));
 
   if (!open) {
+    const start = () => { setName(bareName(name)); setPrice(price); setOpen(true); };
+    if (compact) {
+      return (
+        <Button isIconOnly size="sm" variant="light" aria-label={`Cambiar nombre o precio de ${name}`} onPress={start}>
+          <IconPencil size={16} />
+        </Button>
+      );
+    }
     return (
-      <Button size="sm" variant="light" className="self-start" onPress={() => { setName(name); setPrice(price); setOpen(true); }}>
+      <Button variant="flat" className="h-11 w-full shrink-0 basis-auto" startContent={<IconPencil size={18} />} onPress={start}>
         Cambiar nombre o precio
       </Button>
     );
   }
   const save = async () => {
     setBusy(true);
-    if (await changeInAdn(b, code, { name, price }, { name: clean, price: newPrice! }, (now) => onDone(now.name, now.price))) setOpen(false);
+    const to = { name: full, price: newPrice! };
+    const all = await changeAllInAdn([
+      { branch: b, code, from: { name, price }, to, onDone: (now: Values) => onDone(now.name, now.price, b) },
+      ...(other ? [{ branch: other.branch, code: other.code, from: { name: other.name, price: other.price }, to, onDone: (now: Values) => onDone(now.name, now.price, other.branch) }] : []),
+    ].filter((c) => differs(c.from)));
+    if (all) setOpen(false);
     setBusy(false);
   };
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-light/5 p-2">
-      <Input size="sm" label="Nombre en ADN" value={newName} onValueChange={setName} maxLength={80} classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }} />
+    <div className="flex w-full shrink-0 flex-col gap-2 rounded-xl bg-light/5 p-2">
+      <Input size="sm" label="Nombre en ADN" value={newName} onValueChange={(v) => setName(v.toUpperCase())} maxLength={72} endContent={<span className="shrink-0 rounded-md bg-light/10 px-1.5 text-xs">{newPrice ? priceCode(newPrice) : "P"}</span>} classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }} />
       <NumericFormat
         customInput={Input} inputMode="numeric" thousandSeparator="." decimalSeparator="," decimalScale={0} allowNegative={false}
         size="sm" label="Precio de venta" value={newPrice ?? ""} classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
-        // The P in the name follows the price; she can still edit the name.
-        onValueChange={(v, source) => { if (source.source !== "event") return; setPrice(v.floatValue); if (v.floatValue) setName(setPriceCode(name, v.floatValue).name); }}
+        onValueChange={(v, source) => { if (source.source === "event") setPrice(v.floatValue); }}
       />
-      <p className="text-xs text-soft-light">Se cambia en el ADN de {BUSINESS_BRANCH_MAP[b].title} en el momento.</p>
+      {changed && <p className="text-sm">{full}</p>}
+      {also && (
+        <Checkbox size="sm" isSelected={along} onValueChange={setAlong} classNames={{ label: "text-sm" }}>
+          Cambiar también en {BUSINESS_BRANCH_MAP[also.branch].title}
+          <span className="block text-xs text-soft-light">
+            Hoy: {also.name} · ${also.price.toLocaleString("es-CO")} · {also.code}
+          </span>
+        </Checkbox>
+      )}
+      <p className="text-xs text-soft-light">Se cambia en el ADN {other ? "de las dos tiendas" : `de ${BUSINESS_BRANCH_MAP[b].title}`} en el momento.</p>
       <div className="grid grid-cols-2 gap-2">
         <Button size="sm" variant="flat" isDisabled={busy} onPress={() => setOpen(false)}>Cancelar</Button>
         <Button size="sm" color="success" isDisabled={!changed} isLoading={busy} onPress={save}>Cambiar en ADN</Button>

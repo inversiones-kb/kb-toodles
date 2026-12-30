@@ -256,6 +256,7 @@ export default function OrderEditorPage() {
             value={order.ref}
             onCommit={(ref) => store.patchOrder({ ref })}
             startContent={<span className="shrink-0 text-xs text-soft-light">Ref.</span>}
+            className="lg:max-w-xs"
             classNames={{ inputWrapper: FIELD, input: "max-sm:text-base" }}
           />
         )}

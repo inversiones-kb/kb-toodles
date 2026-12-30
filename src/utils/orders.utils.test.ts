@@ -246,6 +246,7 @@ test("two lines of one store given the same product add up", () => {
 
 test("autoRef names an order after what it has most of", () => {
   const line = (name: string, description = "") => ({ description, links: name ? { "la-fria": { name } } : {} });
-  assert.equal(autoRef([line("YJ RELOJ DESPERTADOR P25"), line("RELOJ METAL P20"), line("TINTE KERATON P9"), line("", "moñas")]), "Reloj y tinte");
+  assert.equal(autoRef([line("YJ RELOJ DESPERTADOR P25"), line("RELOJ METAL P20"), line("TINTE KERATON P9"), line("", "moñas")]), "Reloj, tinte y moñas");
+  assert.equal(autoRef([line("TINTE KERATON P9")]), "Tinte");
   assert.equal(autoRef([]), "");
 });
