@@ -14,7 +14,7 @@ import AddFound from "@/components/reception/AddFound";
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import { canCount } from "@/utils/order-stage";
 
-type Line = { id: string; name: string; code: string; group: string; label: string; counted: number | null; recount: boolean; again?: boolean; found?: boolean; extra?: boolean; was?: string; photo: boolean; photo_url?: string; photo_at?: string; rephoto?: boolean; aside?: number; note?: string };
+type Line = { id: string; name: string; code: string; adn?: string; group: string; label: string; counted: number | null; recount: boolean; again?: boolean; found?: boolean; extra?: boolean; was?: string; photo: boolean; photo_url?: string; photo_at?: string; rephoto?: boolean; aside?: number; note?: string };
 type Data = { order: { ref: string; supplier: string; stage: string; reception: { by: string; done: boolean; redo?: string[] } | null }; lines: Line[] };
 
 const post = (body: object): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -276,7 +276,9 @@ export default function ReceptionOrder() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm leading-snug">{l.name}</p>
                   {/* A product that was not on the list: its code is what the label needs. */}
-                  {l.extra && l.code ? <p className="text-sm font-semibold text-success">Código {l.code}</p> : <p className="text-xs text-soft-light">{l.code}</p>}
+                  {l.adn && l.adn !== l.name && <p className="text-xs text-soft-light">{l.adn}</p>}
+                  {/* Big: it is what he writes on the label. */}
+                  {l.code && <p className={`my-1 w-fit rounded-lg px-2 py-0.5 text-xl font-semibold tabular-nums tracking-wide ${l.extra ? "bg-success/15 text-success" : "bg-light/10"}`}>{l.code}</p>}
                   {/* His doubt, answered: which product it was and the code for its label. */}
                   {l.was && <p className="mt-1 rounded-md bg-success/15 px-2 py-1 text-xs text-success">Lo que agregaste como «{l.was}» es este. Etiqueta con <b>{l.code}</b></p>}
                   {l.found && <p className="text-xs text-warning">No estaba en la lista</p>}

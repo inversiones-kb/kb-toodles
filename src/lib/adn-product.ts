@@ -10,7 +10,7 @@ import { setPriceCode } from "@/utils/product-names";
 // first reception note. ADN products are never deleted.
 
 /** A product made by hand in ADN, one per store that has this on. */
-const TEMPLATE: Partial<Record<BusinessBranch, string>> = { "la-fria": "061027" }; // keep in step with CREATES_IN_ADN
+const TEMPLATE: Record<BusinessBranch, string> = { "la-fria": "061027", colon: "060632" }; // a store is offered in the app only when it is in CREATES_IN_ADN
 // Table and its column with the product code, in the order the foreign keys ask for.
 const TABLES: [string, string][] = [["adn_productos", "PDT_CODIGO"], ["adn_undprod", "UPP_PDT_CODIGO"], ["adn_undagru", "UGR_PDT_CODIGO"], ["adn_undmulti", "mul_ugr_pdt_codigo"], ["adn_barras", "BAR_UGR_PDT_CODIGO"], ["adn_ubicaprod", "UBI_PDT_CODIGO"], ["adn_precios", "PRE_UGR_PDT_CODIGO"]];
 
@@ -19,7 +19,7 @@ export class ProductError extends Error {}
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export async function statements(branch: BusinessBranch, code: string, name: string, price: number) {
-  const template = TEMPLATE[branch]!;
+  const template = TEMPLATE[branch];
   const factors = await readFactors(branch);
   const base = round2(price * factors.cop);
   // Columns that differ from the template: a value, or an SQL expression.

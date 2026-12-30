@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { invoiceBucket, INVOICES_COLLECTION } from "@/lib/invoice-imports";
-import { suggestProducts } from "@/lib/invoice-suggest";
+import { suggestProducts, type Suggestion } from "@/lib/invoice-suggest";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { changeAliases } from "@/lib/product-aliases";
 import { cachedLinks } from "@/lib/product-links";
@@ -170,6 +170,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const rate = invoice.moneda === "COP" ? 1 : order.usd_rate || DEFAULT_RATE;
   const examples = new Map<string, string>();
   for (const i of [...past, ...everything]) for (const l of i.lineas) if (l.link && examples.size < 80) examples.set(normalizeName(l.descripcion), `"${l.descripcion}" = ${l.link.name}`);
+  // What this supplier sold before, in this store: from its earlier invoices and orders.
+  const earlier = (await adminDb!.collection(ORDERS_COLLECTION).get()).docs.filter((d) => d.id !== order.id && !d.data().is_deleted && d.data().supplier && suppliers.has(supplierGroup(d.data().supplier)));
+  const bought = [
+    ...past.filter((i) => i.order_id !== order.id && i.branch === branch).flatMap((i) => i.lineas.flatMap((l) => (l.link ? [l.link.code] : []))),
+    ...earlier.flatMap((d) => (d.data() as PurchaseOrder).lines.flatMap((l) => (l.links[branch] ? [l.links[branch]!.code] : []))),
+  ];
   const suggested = await suggestProducts(
     branch,
     unknown.map((r) => {
@@ -177,11 +183,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return { id: r.id, text: r.descripcion, cost: r.total !== null ? (r.total * rate) / (r.cantidad * per) : null };
     }),
     [...examples.values()],
+    { supplier: invoice.proveedor, texts: lineas.map((l) => l.descripcion), note: /\p{L}/u.test(order.ref ?? "") ? order.ref : undefined, bought },
   ).catch((error) => {
     console.error("Invoice suggestions failed", error);
-    return new Map<string, { code: string; name: string }[]>();
+    return new Map<string, Suggestion>();
   });
-  for (const r of unknown) if (suggested.has(r.id)) r.options = suggested.get(r.id);
+  for (const r of unknown) {
+    const found = suggested.get(r.id);
+    if (!found) continue;
+    if (found.options.length) r.options = found.options;
+    if (found.search) r.search = found.search;
+  }
   // `pending` is the reading she has not confirmed yet: closing the screen, or the whole app, never loses it.
   await doc.set({ ...invoice, pending: rows, created_at: new Date().toISOString() });
   return NextResponse.json({ success: true, currency: invoice.moneda, rows });

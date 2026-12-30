@@ -1,6 +1,6 @@
 # Crear productos en ADN desde la app: viabilidad
 
-Investigado y probado el 2026-12-29 en La Fría. La función está construida en el código; falta instalar el agente nuevo en La Fría. **Conclusión: viable**, con un cambio en el agente.
+Investigado y probado el 2026-12-29 en La Fría. La función está construida para las dos tiendas. **Conclusión: viable**, con un cambio en el agente.
 
 ## Qué crea ADN al dar de alta un producto
 
@@ -23,13 +23,12 @@ Los triggers de ADN escriben solos el historial de precio y la auditoría. El co
 - Agente: `POST /write/batch` (`agent/write.go`), varias `INSERT`/`UPDATE` en una transacción; si una no toca exactamente sus filas, no queda nada. La auditoría (`AUDITOR.*`, MyISAM) sí deja rastro de lo revertido.
 - App: `src/lib/adn-product.ts`, llamado por `/api/orders/[id]/new-code` cuando la sucursal está en `CREATES_IN_ADN`. Botón "Crear en ADN" en la búsqueda de código de un pedido, con nombre, departamento y precio.
 - Si ADN ya tiene un producto con ese nombre exacto, devuelve ese código y no crea otro.
-- Falta: instalar el agente en La Fría, una prueba real desde la app, y el chat (todavía solo reserva código).
-- Colón: confirmar tablas, elegir su producto de muestra, probar, y añadirlo a `CREATES_IN_ADN` y `TEMPLATE`.
+- La Fría probado desde la app (900002). Colón activado el mismo día: agente nuevo, tablas iguales y ensayo sin escribir (muestra 060632); el dueño decidió no crear producto de prueba allá, así que el primero real conviene revisarlo.
+- Falta: que el chat cree en ADN (todavía solo reserva código).
 
 ## Sin confirmar
 
 - Si el programa de ADN hace algo fuera de la base (foto, caché, sincronización) al crear.
-- Colón: confirmar que las tablas, el producto de muestra y los valores por defecto son iguales.
 
 Hay copias viejas en el mismo servidor (`adn_resp`, `test`, del 31-may-2026). No se sabe para qué las usa ADN: no tocarlas sin saberlo.
 

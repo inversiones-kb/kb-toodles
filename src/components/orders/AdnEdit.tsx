@@ -17,6 +17,33 @@ const post = async (body: unknown) => {
   return d;
 };
 
+type Values = { name: string; price: number };
+
+/** Changes an existing product in ADN now, with "Deshacer" on the notice. `onDone` gets what ADN holds after it. */
+export async function changeInAdn(b: BusinessBranch, code: string, from: Values, to: Values, onDone: (now: Values) => void) {
+  const done = (now: Values) => {
+    patchInventory(b, code, now);
+    onDone(now);
+  };
+  const proposalId = crypto.randomUUID();
+  try {
+    const d = await post({ action: "edit", proposalId, branch: b, code, from: from.price, fromName: from.name, price: to.price, name: to.name });
+    const got = d.outcome[0] as { price: boolean; name: boolean };
+    if (!got.price || !got.name) toast.warning("ADN solo tomó una parte del cambio. Revísalo allá.");
+    else {
+      toast.success("Cambiado en ADN", {
+        duration: 10000,
+        action: { label: "Deshacer", onClick: () => post({ action: "undo", proposalId }).then(() => { done(from); toast.success("Quedó como antes"); }, (e) => toast.error(e.message)) },
+      });
+    }
+    done({ name: got.name ? to.name : from.name, price: got.price ? to.price : from.price });
+    return true;
+  } catch (error) {
+    toast.error(error instanceof Error && error.message ? error.message : "No se pudo cambiar en ADN");
+    return false;
+  }
+}
+
 /** An existing product's name and sale price, changed in ADN right away (the same confirmed, undoable write as the assistant's). */
 export default function AdnEdit({ branch: b, code, name, price, onDone }: { branch: BusinessBranch; code: string; name: string; price: number; onDone: (name: string, price: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -25,11 +52,6 @@ export default function AdnEdit({ branch: b, code, name, price, onDone }: { bran
   const [busy, setBusy] = useState(false);
   const clean = newName.trim().toUpperCase();
   const changed = !!newPrice && !!clean && (clean !== name || newPrice !== price);
-
-  const done = (name: string, price: number) => {
-    patchInventory(b, code, { name, price });
-    onDone(name, price);
-  };
 
   if (!open) {
     return (
@@ -40,24 +62,8 @@ export default function AdnEdit({ branch: b, code, name, price, onDone }: { bran
   }
   const save = async () => {
     setBusy(true);
-    const proposalId = crypto.randomUUID();
-    try {
-      const d = await post({ action: "edit", proposalId, branch: b, code, from: price, fromName: name, price: newPrice, name: clean });
-      const got = d.outcome[0] as { price: boolean; name: boolean };
-      if (!got.price || !got.name) toast.warning("ADN solo tomó una parte del cambio. Revísalo allá.");
-      else {
-        toast.success("Cambiado en ADN", {
-          duration: 10000,
-          action: { label: "Deshacer", onClick: () => post({ action: "undo", proposalId }).then(() => { done(name, price); toast.success("Quedó como antes"); }, (e) => toast.error(e.message)) },
-        });
-      }
-      done(got.name ? clean : name, got.price ? newPrice! : price);
-      setOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error && error.message ? error.message : "No se pudo cambiar en ADN");
-    } finally {
-      setBusy(false);
-    }
+    if (await changeInAdn(b, code, { name, price }, { name: clean, price: newPrice! }, (now) => onDone(now.name, now.price))) setOpen(false);
+    setBusy(false);
   };
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-light/5 p-2">

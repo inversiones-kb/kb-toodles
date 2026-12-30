@@ -32,6 +32,8 @@ export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
         id: l.id,
         name: cleanName(l.description || l.links[branch]?.name || "Sin descripción"),
         code: l.links[branch]?.code ?? "",
+        /** ADN's name of that code: what he recognizes it by. */
+        adn: l.links[branch]?.name ?? "",
         group: l.group,
         /** What the store counts in: single pieces when the unit says how many, else the order unit. The quantity ordered is never sent: the count is blind. */
         label: factor ? "unidades" : l.unit || "unidades",

@@ -4,7 +4,7 @@ import type { BusinessBranch } from "../types/businessBranch.types";
 // its own number), so when ADN loads it with that code the order line already matches.
 
 /** Stores where a new product is created in ADN at once (the others only hold its code). */
-export const CREATES_IN_ADN: BusinessBranch[] = ["la-fria"];
+export const CREATES_IN_ADN: BusinessBranch[] = ["la-fria", "colon"];
 
 /** Next free code: one above the highest code of the department, counting the ones already reserved (a count + 1 could hit an existing code). */
 export function nextCode(prefix: string, existing: string[], reserved: string[]): string | null {

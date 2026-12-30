@@ -1,5 +1,6 @@
 "use client";
 
+import { changeInAdn } from "@/components/orders/AdnEdit";
 import { FIELD } from "@/components/orders/fieldStyle";
 import { SHEET } from "@/components/reception/sheet";
 import useInventory, { addToInventory } from "@/hooks/useInventory";
@@ -11,6 +12,7 @@ import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.type
 import { categoryName, filterInventory } from "@/utils/inventory.utils";
 import { DEFAULT_RATE } from "@/utils/invoice-import";
 import { CREATES_IN_ADN } from "@/utils/new-products";
+import { MARKUP, matchWords } from "@/utils/product-match";
 import { canonicalUnit, cleanName, piecesPerUnit } from "@/utils/orders.utils";
 import { setPriceCode } from "@/utils/product-names";
 import { OrderLine } from "@/validations/purchase-order.validations";
@@ -25,18 +27,23 @@ const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 type Field = "code" | "cost" | "price";
 
 /** What ADN needs from a line and it does not have yet. */
-export const missingData = (l: OrderLine, b: BusinessBranch): Field[] => [...(l.links[b] ? [] : ["code" as const]), ...(l.cost == null ? ["cost" as const] : []), ...(l.price ? [] : ["price" as const])];
+export const missingData = (l: OrderLine, b: BusinessBranch): Field[] => [...(l.links[b] ? [] : ["code" as const]), ...(l.cost == null ? ["cost" as const] : []), ...(l.price || (l.links[b] && !l.is_new?.[b]) ? [] : ["price" as const])];
 
 
 /** Finds the product in the store's inventory, or creates it (or holds its code) if it is new. Mounted only while open. */
-export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, onPick, onClose }: { line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
+export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, current, onPick, onClose }: { line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** The product it has now, shown first. */ current?: { code: string; name: string }; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
   const { snapshot, error } = useInventory(b);
   const products = snapshot?.products ?? [];
-  const [search, setSearch] = useState(initialSearch);
+  const found = products.find((p) => p.code === current?.code);
+  // Singular words, as the inventory writes them: the invoice's "relojes" would find nothing.
+  const [search, setSearch] = useState(() => (/^\d+$/.test(initialSearch) ? initialSearch : matchWords(initialSearch).join(" ")));
   const [isNew, setIsNew] = useState(false);
   const [dept, setDept] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const results = search.trim() ? filterInventory(products, { search, category: "", maxStock: null }).slice(0, 6) : [];
+  // Priced as this cost would sell goes first.
+  const off = (price: number) => (single && price > 0 ? Math.abs(Math.log(price / (single * MARKUP))) : single ? 99 : 0);
+  // ponytail: 60 rows at most on a phone; typing one more word narrows it.
+  const results = search.trim() ? filterInventory(products, { search, category: "", maxStock: null }).sort((x, y) => off(x.price) - off(y.price)).slice(0, 60) : [];
   const departments = [...new Set(products.map((p) => p.code.slice(0, 2)))].sort().map((key) => ({ key, name: `${key} ${categoryName(b, key)}` }));
   /** A new product's name as it will be in ADN: hers to correct before the code is held. */
   const [newName, setNewName] = useState(() => cleanName(l.description).toUpperCase());
@@ -76,13 +83,23 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
     }
   };
   return (
-    <Modal isOpen onClose={onClose} {...SHEET}>
-      <ModalContent className="gap-3 p-4">
+    // A fixed height: the list changes with every letter and the sheet must not move.
+    <Modal isOpen onClose={onClose} {...SHEET} classNames={{ ...SHEET.classNames, base: `${SHEET.classNames.base} h-[90dvh] sm:h-[80dvh]` }}>
+      <ModalContent className="gap-3 overflow-y-auto p-4">
         <div className="pr-8">
           <p className="text-base">{cleanName(l.description) || "Agregar producto"}</p>
           <p className="text-xs text-soft-light">Código en {BUSINESS_BRANCH_MAP[b].title}</p>
           {cost && <p className="mt-1 inline-block rounded-md bg-light/10 px-2 py-0.5 text-sm font-medium">{cost}</p>}
         </div>
+        {current && !isNew && (
+          <div className="rounded-xl border border-success/40 bg-success/10 px-3 py-2 text-sm">
+            <span className="block">{found?.name ?? current.name}</span>
+            <span className="text-xs text-soft-light">
+              {current.code}
+              {found && ` · venta $${money.format(found.price)} · existencia ${found.stock}`}
+            </span>
+          </div>
+        )}
         {isNew ? (
           <>
             <Input label="Nombre del producto" value={newName} onValueChange={setNewName} description={creates && !!sale && !!newName.trim() ? setPriceCode(newName.trim().toUpperCase(), sale).name : undefined} classNames={{ inputWrapper: AMOUNT_FIELD, input: "text-base uppercase" }} />
@@ -106,9 +123,9 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
           <>
             <Input placeholder="Buscar por nombre o código" value={search} onValueChange={setSearch} isClearable classNames={{ inputWrapper: FIELD, input: "text-base" }} />
             {!snapshot && <p className="text-xs text-soft-light">{error ?? "Cargando productos…"}</p>}
-            <div className="flex max-h-[35dvh] flex-col gap-1 overflow-y-auto">
+            <div className="flex min-h-40 flex-1 flex-col gap-1 overflow-y-auto">
               {results.map((p) => (
-                <button key={p.code} type="button" className="rounded-xl bg-light/5 px-3 py-2 text-left text-sm" onClick={() => link(p.code, p.name, false)}>
+                <button key={p.code} type="button" className="shrink-0 rounded-xl bg-light/5 px-3 py-2 text-left text-sm" onClick={() => link(p.code, p.name, false)}>
                   <span className="block">{p.name}</span>
                   <span className="text-xs text-soft-light">
                     {p.code} · venta ${money.format(p.price)} · existencia {p.stock}
@@ -118,7 +135,7 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
               ))}
               {!!search.trim() && !!snapshot && !results.length && <p className="text-xs text-soft-light">Sin resultados</p>}
             </div>
-            <Button variant="flat" className="h-12" onPress={() => setIsNew(true)}>
+            <Button variant="flat" className="h-12 shrink-0" onPress={() => setIsNew(true)}>
               Es un producto nuevo
             </Button>
           </>
@@ -139,7 +156,7 @@ const Amount = (props: NumericFormatProps<InputProps>) => (
 const AMOUNT_FIELD = `${FIELD} group-data-[focus-visible=true]:ring-0 group-data-[focus-visible=true]:ring-offset-0`;
 
 /** Asks an amount in pesos; with `dollars` she may type it in dollars and it is converted with the rate shown. */
-function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onClose }: { title: string; unit: string; name: string; dollars?: boolean; rows: (pesos: number | undefined) => [string, number | string | undefined][]; value: number | null | undefined; onSave: (n: number) => void; onClose: () => void }) {
+function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onAdn, onClose }: { title: string; unit: string; name: string; dollars?: boolean; rows: (pesos: number | undefined) => [string, number | string | undefined][]; value: number | null | undefined; onSave: (n: number) => void; /** An existing product: its price in ADN today, and how to change it there now. */ onAdn?: { price: number; change: (n: number) => Promise<boolean> }; onClose: () => void }) {
   const [currency, setCurrency] = useState<"COP" | "USD">("COP");
   const [typed, setTyped] = useState(value ?? undefined);
   // This order's rate; on an order without one, the last used on this phone.
@@ -153,6 +170,12 @@ function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onClose 
     }
     onSave(n);
     onClose();
+  };
+  const [busy, setBusy] = useState(false);
+  const toAdn = async () => {
+    setBusy(true);
+    if (await onAdn!.change(n!)) onClose();
+    setBusy(false);
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && save();
   const result = rows(n);
@@ -183,9 +206,21 @@ function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onClose 
             </div>
           ))}
         </dl>
-        <Button color="success" className="h-12" isDisabled={n === undefined} onPress={save}>
-          Guardar
-        </Button>
+        {onAdn ? (
+          <>
+            <Button color="success" className="h-12 shrink-0" isDisabled={!n || n === onAdn.price} isLoading={busy} onPress={toAdn}>
+              Cambiar en ADN ya
+            </Button>
+            <p className="text-center text-xs text-soft-light">Cambia el precio y la P ahora, también para lo que ya hay en la tienda.</p>
+            <Button variant="flat" className="h-12 shrink-0" isDisabled={n === undefined || busy} onPress={save}>
+              Guardar en el pedido
+            </Button>
+          </>
+        ) : (
+          <Button color="success" className="h-12" isDisabled={n === undefined} onPress={save}>
+            Guardar
+          </Button>
+        )}
       </ModalContent>
     </Modal>
   );
@@ -214,23 +249,41 @@ export default function LineData({ line: l, branch: b }: { line: OrderLine; bran
     const profit = price - unitCost;
     return `${profit < 0 ? "−" : ""}$${money.format(Math.abs(profit))} · ${Math.round((profit / price) * 100)}%`;
   };
+  const patch = (change: Partial<OrderLine>) => useOrderStore.getState().patchLine(l.id, change);
+  // What ADN says of its code: the name to recognize it by, and the price when the line has none of its own.
+  const { snapshot } = useInventory(b);
+  const link = l.links[b];
+  const inAdn = link && snapshot?.products.find((p) => p.code === link.code);
+  // What she just changed in ADN, over the inventory loaded before.
+  const [edited, setEdited] = useState<{ code: string; name: string; price: number }>();
+  const now = edited && edited.code === link?.code ? edited : inAdn;
+  const adnName = link && (now?.name ?? link.name);
+  const sale = l.price || now?.price;
   const priceRows = (price: number | undefined): [string, number | string | undefined][] => [
     l.cost == null ? ["Costo por und", "Sin costo"] : per ? ["Costo por und", l.cost / per] : [`Costo por ${unit}`, l.cost],
     ["Ganancia", gain(price)],
+    ...(now ? [["En ADN hoy", now.price] as [string, number]] : []),
   ];
+  const onAdn = link && now ? {
+    price: now.price,
+    change: (price: number) => changeInAdn(b, link.code, { name: now.name, price: now.price }, { name: setPriceCode(now.name, price).name, price }, (got) => {
+      setEdited({ code: link.code, ...got });
+      patch({ price: got.price, links: { ...l.links, [b]: { code: link.code, name: got.name } } });
+    }),
+  } : undefined;
   const close = () => setOpen(null);
-  const patch = (change: Partial<OrderLine>) => useOrderStore.getState().patchLine(l.id, change);
   return (
     <div className="grid grid-cols-3 gap-1.5">
+      {adnName && adnName !== cleanName(l.description) && <p className="col-span-3 text-xs text-soft-light">{adnName}</p>}
       {chip(IconBarcode, "Código", "code", l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
       {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : `$${money.format(l.cost)}`)}
-      {chip(IconTag, "Venta", "price", l.price ? `$${money.format(l.price)}` : null)}
-      {open === "code" && <CodeSheet line={l} branch={b} price={l.price} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
+      {chip(IconTag, "Venta", "price", sale ? `$${money.format(sale)}` : null)}
+      {open === "code" && <CodeSheet line={l} branch={b} current={link} price={sale} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
         useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false }, ...(price ? { price } : {}) });
         learnFromInvoice(useOrderStore.getState().order!.id, l, b, { code, name });
       }} />}
       {open === "cost" && <AmountSheet title="Costo por" unit={unit} dollars name={cleanName(l.description)} rows={costRows} value={l.cost} onSave={(cost) => patch({ cost })} onClose={close} />}
-      {open === "price" && <AmountSheet title="Precio de venta por" unit="und" rows={priceRows} name={cleanName(l.description)} value={l.price} onSave={(price) => patch({ price })} onClose={close} />}
+      {open === "price" && <AmountSheet title="Precio de venta por" unit="und" rows={priceRows} name={cleanName(l.description)} value={sale} onAdn={onAdn} onSave={(price) => patch({ price })} onClose={close} />}
     </div>
   );
 }

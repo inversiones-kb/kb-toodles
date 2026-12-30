@@ -206,7 +206,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         </Button>
       </div>
 
-      {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} price={picking.price} onPick={(code, name, fresh, price) => { give(picking, code, name, fresh); if (price) useOrderStore.getState().patchLine(picking.id, { price }); }} onClose={() => setPicking(null)} />}
+      {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={picking.search?.[b] ?? searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} current={picking.links[b]} price={picking.price} onPick={(code, name, fresh, price) => { give(picking, code, name, fresh); if (price) useOrderStore.getState().patchLine(picking.id, { price }); }} onClose={() => setPicking(null)} />}
     </div>
   );
 }

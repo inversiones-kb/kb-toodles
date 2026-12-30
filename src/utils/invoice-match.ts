@@ -23,6 +23,8 @@ export type InvoiceRow = {
   join?: string;
   /** Products it can be, for her to tap one; `ambiguous`: that text was several products before. */
   options?: { code: string; name: string }[];
+  /** The row in the inventory's words, to search by. */
+  search?: string;
   ambiguous?: boolean;
   /** "known": linked before with this supplier. "suggested": the model's guess, for her to confirm. */
   how: "known" | "suggested" | null;

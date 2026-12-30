@@ -44,7 +44,9 @@ export const orderLineSchema = z.object({
   /** The paper's unit price (pesos) when it does not give the row's total: she has to say the real cost. */
   cost_doubt: perBranch(z.number().nonnegative()).optional(),
   /** Invoice rows without a product yet: what it can be, and whether memory knows that text as several. */
-  options: perBranch(z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(4)).optional(),
+  options: perBranch(z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(6)).optional(),
+  /** The invoice row in the inventory's words: what the product search starts with. */
+  search: perBranch(z.string().max(80)).optional(),
   ambiguous: perBranch(z.boolean()).optional(),
   /** Its product was offered by the search and nobody has said yes. */
   suggested: perBranch(z.boolean()).optional(),

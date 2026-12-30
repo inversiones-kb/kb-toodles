@@ -15,7 +15,7 @@ export const matchWords = (s: string) => [
 ];
 
 /** What the store sells at is about 1.7 times what it paid (measured on 410 products: 80% between 1.5 and 2.1). */
-const MARKUP = 1.71;
+export const MARKUP = 1.71;
 const near = (price: number, cost: number | null) => (cost && price > 0 ? Math.exp(-(Math.log(price / cost / MARKUP) ** 2) / (2 * 0.22 ** 2)) : 0);
 
 type Item = { name: string; price: number; aliases?: string[] };
