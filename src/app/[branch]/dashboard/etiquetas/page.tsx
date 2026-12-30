@@ -14,7 +14,7 @@ const LABEL_W = 32;
 const LABEL_H = 25;
 const STORE_TITLE: Record<BusinessBranch, string> = { "la-fria": "El Smilazo de la Fría", colon: "El Smilazo de Colón" };
 /** Paper measures in mm, adjusted by printing a test and remembered on this computer. */
-const FIT = { gap: 3, left: 1, top: 0 };
+const FIT = { gap: 2, left: 2, top: 0 };
 const FIT_LABELS: Record<keyof typeof FIT, string> = { gap: "Espacio entre etiquetas", left: "Margen izquierdo", top: "Bajar contenido" };
 
 function Barcode({ code }: { code: string }) {
@@ -41,7 +41,7 @@ function Strip({ rows, title, fit }: { rows: LabelRow[]; title: string; fit: typ
         <div
           key={i}
           className="flex overflow-hidden bg-white text-black [print-color-adjust:exact]"
-          style={{ width: `${width}mm`, height: `${LABEL_H}mm`, paddingLeft: `${fit.left}mm`, paddingTop: `${fit.top}mm`, gap: `${fit.gap}mm`, breakAfter: "page", fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
+          style={{ width: `${width}mm`, height: `${LABEL_H - 0.5}mm`, paddingLeft: `${fit.left}mm`, paddingTop: `${fit.top}mm`, gap: `${fit.gap}mm`, breakAfter: "page", fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
         >
           {"separator" in row
             ? [row.separator.code, row.separator.name, `${row.separator.qty} und`].map((text, k) => (
@@ -106,7 +106,6 @@ export default function EtiquetasPage() {
     setFit(next);
     localStorage.setItem("label_fit", JSON.stringify(next));
   };
-  const width = fit.left * 2 + LABEL_W * LABELS_PER_ROW + fit.gap * (LABELS_PER_ROW - 1);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-3xl bg-layer-2 p-5">
@@ -139,7 +138,8 @@ export default function EtiquetasPage() {
       {ready &&
         createPortal(
           <div data-labels className="hidden print:block">
-            <style>{`@media print { @page { size: ${width}mm ${LABEL_H}mm; margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } body > *:not([data-labels]) { display: none !important; } }`}</style>
+            {/* No page size on purpose: a page wider than tall is sent as "landscape" and the printer turns the paper. */}
+            <style>{`@media print { @page { margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } body > *:not([data-labels]) { display: none !important; } }`}</style>
             <Strip rows={rows} title={STORE_TITLE[branch]} fit={fit} />
           </div>,
           document.body,
