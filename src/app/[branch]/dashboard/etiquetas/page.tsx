@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "next/navigation";
 import { Button, Input } from "@heroui/react";
@@ -32,16 +32,16 @@ function Barcode({ code }: { code: string }) {
   return <svg ref={ref} shapeRendering="crispEdges" />;
 }
 
-function Strip({ rows, title, fit }: { rows: LabelRow[]; title: string; fit: typeof FIT }) {
+function Strip({ rows, title, fit, turned }: { rows: LabelRow[]; title: string; fit: typeof FIT; turned?: boolean }) {
   const width = fit.left * 2 + LABEL_W * LABELS_PER_ROW + fit.gap * (LABELS_PER_ROW - 1);
   const cell = { width: `${LABEL_W}mm`, height: `${LABEL_H - 1}mm` };
   return (
     <>
-      {rows.map((row, i) => (
+      {rows.map((row, i) => {
+        const strip = (
         <div
-          key={i}
           className="flex overflow-hidden bg-white text-black [print-color-adjust:exact]"
-          style={{ width: `${width}mm`, height: `${LABEL_H - 0.5}mm`, paddingLeft: `${fit.left}mm`, paddingTop: `${fit.top}mm`, gap: `${fit.gap}mm`, breakAfter: "page", fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
+          style={{ width: `${width}mm`, height: `${LABEL_H - 0.5}mm`, paddingLeft: `${fit.left}mm`, paddingTop: `${fit.top}mm`, gap: `${fit.gap}mm`, fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
         >
           {"separator" in row
             ? [row.separator.code, row.separator.name, `${row.separator.qty} und`].map((text, k) => (
@@ -68,7 +68,17 @@ function Strip({ rows, title, fit }: { rows: LabelRow[]; title: string; fit: typ
                 </div>
               ))}
         </div>
-      ))}
+        );
+        if (!turned) return <Fragment key={i}>{strip}</Fragment>;
+        // The label driver turns every page a quarter: the row goes out already turned the other way, on a standing page.
+        return (
+          <div key={i} className="relative overflow-hidden" style={{ width: `${LABEL_H - 0.5}mm`, height: `${width - 0.5}mm`, breakAfter: "page" }}>
+            <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translateX(${LABEL_H - 0.5}mm) rotate(90deg)` }}>
+              {strip}
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -140,7 +150,7 @@ export default function EtiquetasPage() {
           <div data-labels className="hidden print:block">
             {/* No page size on purpose: a page wider than tall is sent as "landscape" and the printer turns the paper. */}
             <style>{`@media print { @page { margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } body > *:not([data-labels]) { display: none !important; } }`}</style>
-            <Strip rows={rows} title={STORE_TITLE[branch]} fit={fit} />
+            <Strip rows={rows} title={STORE_TITLE[branch]} fit={fit} turned />
           </div>,
           document.body,
         )}
