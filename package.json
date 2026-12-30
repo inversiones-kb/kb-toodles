@@ -24,6 +24,7 @@
     "firebase-admin": "^14.1.0",
     "framer-motion": "^12.23.25",
     "jose": "^6.2.4",
+    "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "jwks-rsa": "^4.1.0",
