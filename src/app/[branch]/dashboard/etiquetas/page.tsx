@@ -69,9 +69,9 @@ function Strip({ rows, fit }: { rows: LabelRow[]; fit: typeof FIT }) {
                     <>
                       {/* A wide label: the logo beside the name, so the logo can be bigger and the bars keep the full width. */}
                       <div className="flex items-center" style={{ width: "29.5mm", height: "11.5mm", gap: "1mm" }}>
-                        {/* One ink: the printer has a single ribbon, so the colours of the logo go solid black. */}
+                        {/* The logo in solid black with thicker lines: its own hairlines print as dots at the printer's 203 dpi. */}
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/logo.svg" alt="" style={{ height: "10.5mm", filter: "brightness(0)" }} />
+                        <img src="/logo-label.svg" alt="" style={{ height: "10.5mm" }} />
                         <p className="line-clamp-3 flex-1 text-left font-bold" style={{ fontSize: "7pt" }}>
                           {label.name}
                         </p>
