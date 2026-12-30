@@ -4,8 +4,7 @@ import type { OrderLine } from "../validations/purchase-order.validations";
 import {
   autoPair, buildDraftIndex, buildNameIndex, draftLabel, productKeys, clearProductQty, cleanName, costPerPiece, groupLines, normalizeName,
   orderToText, orderTotal, parseQty, setProductQty, setProductQtys,
-  ago, applyMemoryDefaults, applyMemoryLinks, costSuggestion, supplierKey,
-} from "./orders.utils";
+  ago, applyMemoryDefaults, applyMemoryLinks, costSuggestion, supplierKey, autoRef } from "./orders.utils";
 
 const id = () => "id";
 const lf = { branch: "la-fria" as const, code: "010531", name: "FOAMI ESCAR CARTA AMARILLO P1", group: "Papelería" };
@@ -243,4 +242,10 @@ test("two lines of one store given the same product add up", () => {
   const base = { description: "CUBO", group: "", unit: "und", note: "", links: { "la-fria": { code: "1", name: "CUBO" } } };
   const [line] = autoPair([{ ...base, id: "a", qty: { "la-fria": 4 } }, { ...base, id: "b", qty: { "la-fria": 3 } }], { "la-fria": new Map(), colon: new Map() })!;
   assert.deepEqual(line.qty, { "la-fria": 7 });
+});
+
+test("autoRef names an order after what it has most of", () => {
+  const line = (name: string, description = "") => ({ description, links: name ? { "la-fria": { name } } : {} });
+  assert.equal(autoRef([line("YJ RELOJ DESPERTADOR P25"), line("RELOJ METAL P20"), line("TINTE KERATON P9"), line("", "moñas")]), "Reloj y tinte");
+  assert.equal(autoRef([]), "");
 });

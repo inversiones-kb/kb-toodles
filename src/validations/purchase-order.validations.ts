@@ -44,7 +44,7 @@ export const orderLineSchema = z.object({
   /** The paper's unit price (pesos) when it does not give the row's total: she has to say the real cost. */
   cost_doubt: perBranch(z.number().nonnegative()).optional(),
   /** Invoice rows without a product yet: what it can be, and whether memory knows that text as several. */
-  options: perBranch(z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(6)).optional(),
+  options: perBranch(z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(40)).optional(),
   /** The invoice row in the inventory's words: what the product search starts with. */
   search: perBranch(z.string().max(80)).optional(),
   ambiguous: perBranch(z.boolean()).optional(),
@@ -52,6 +52,8 @@ export const orderLineSchema = z.object({
   suggested: perBranch(z.boolean()).optional(),
   /** What she ordered, kept when the supplier's invoice changed `qty` (which is then what the invoice says should arrive). */
   ordered: perBranch(z.number().nonnegative().max(1_000_000)).optional(),
+  /** One invoice row shared among several codes (utils/split-line.ts). `mix`: the invoice only says the total. */
+  split: z.object({ id: z.string().max(60), total: z.number().positive().max(1_000_000), mix: z.boolean(), /** What the invoice row said. */ text: z.string().max(200).optional() }).optional(),
   unit: z.string().max(20),
   /** Pieces in one order unit (a "doc" is 12 without saying so). */
   pieces_per_unit: z.number().positive().max(1_000_000).nullable().optional(),
@@ -129,6 +131,8 @@ export interface PurchaseOrder extends OrderBody {
 export interface PurchaseOrderSummary {
   id: string;
   ref: string;
+  /** What it is about, shown when she wrote no reference. */
+  auto_ref?: string;
   supplier: string;
   status: OrderStatus;
   branches: (typeof BUSINESS_BRANCHES)[number][];

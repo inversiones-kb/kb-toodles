@@ -2,6 +2,7 @@
 
 import { FIELD } from "@/components/orders/fieldStyle";
 import LineData from "@/components/orders/LineData";
+import NameSync from "@/components/orders/NameSync";
 import { SHEET } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
 import useProductLinks, { forgetLinks } from "@/hooks/useProductLinks";
@@ -54,8 +55,10 @@ function LinkSheet({ name, detail, price, branch, products, current, onPick, onR
 export default function LoadedProducts({ lines, branch: b, gotUnits, locked, pendingData }: { lines: OrderLine[]; branch: BusinessBranch; /** Units that arrived of a line. */ gotUnits: (l: OrderLine, b: BusinessBranch) => number | null; locked: boolean; pendingData: number }) {
   const other = BUSINESS_BRANCHES.find((x) => x !== b)!;
   const title = BUSINESS_BRANCH_MAP[other].title;
-  const mine = useInventory(b).snapshot?.products;
-  const theirs = useInventory(other).snapshot?.products;
+  const own = useInventory(b);
+  const their = useInventory(other);
+  const mine = own.snapshot?.products;
+  const theirs = their.snapshot?.products;
   const links = useProductLinks();
   const [search, setSearch] = useState("");
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -134,9 +137,12 @@ export default function LoadedProducts({ lines, branch: b, gotUnits, locked, pen
     );
     if (code !== undefined) {
       return (
+        <div className="flex flex-col gap-1">
         <div className={`flex items-center gap-2 rounded-xl px-3 py-1.5 ${code ? "bg-success/10" : "bg-light/5"}`}>
           <div className="min-w-0 flex-1">{code ? card(names.byCode.get(code), code) : `No se vende en ${title}`}</div>
           <button type="button" className="shrink-0 select-none text-xs text-soft-light underline" onClick={() => setOpen(l)}>Cambiar</button>
+        </div>
+        {code && <NameSync line={l} branch={b} twin={code} onChanged={() => { void own.refresh(); void their.refresh(); }} />}
         </div>
       );
     }
@@ -207,7 +213,7 @@ export default function LoadedProducts({ lines, branch: b, gotUnits, locked, pen
                   <span><span className="text-xs text-soft-light lg:hidden">Venta </span>{priceOf(l) ? `$${money.format(priceOf(l)!)}` : "—"}</span>
                 </div>
               ) : (
-                <LineData line={l} branch={b} />
+                <LineData line={l} branch={b} noSync />
               )}
               <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 text-xs text-soft-light lg:hidden">{title}:</span>

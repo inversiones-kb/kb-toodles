@@ -1,0 +1,118 @@
+"use client";
+
+import { changeInAdn } from "@/components/orders/AdnEdit";
+import { AMOUNT_FIELD } from "@/components/orders/LineData";
+import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
+import useInventory from "@/hooks/useInventory";
+import useProductLinks from "@/hooks/useProductLinks";
+import { useOrderStore } from "@/store/orderStore";
+import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
+import { linkedTo } from "@/utils/link-index";
+import { priceCode } from "@/utils/product-names";
+import type { OrderLine } from "@/validations/purchase-order.validations";
+import { Button, Input, Modal, ModalContent } from "@heroui/react";
+import { useState } from "react";
+
+const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
+/** A name without its price code: that one always goes at the end, written by the app. */
+const bare = (name: string) => name.toUpperCase().replace(/ P\d+(?:\.\d+)?(?=[\s(]|$)/g, "").replace(/\s+/g, " ").trim();
+
+type Now = { branch: BusinessBranch; code: string; name: string; price: number };
+
+/** The same product under different names or prices in the two stores: shown only then, to even them out in ADN. */
+export default function NameSync({ line: l, branch: b, twin, onChanged }: { line: OrderLine; branch: BusinessBranch; /** The other store's code, when the screen already knows it. */ twin?: string; onChanged?: () => void }) {
+  const links = useProductLinks();
+  const inventories = { "la-fria": useInventory("la-fria").snapshot, colon: useInventory("colon").snapshot };
+  // What was just changed, over the inventory loaded before.
+  const [changed, setChanged] = useState<Partial<Record<BusinessBranch, { name: string; price: number }>>>({});
+  const [open, setOpen] = useState(false);
+  const own = l.links[b]?.code;
+  const both: Now[] = BUSINESS_BRANCHES.flatMap((x) => {
+    const code = (x !== b ? twin : undefined) ?? l.links[x]?.code ?? (own && links ? linkedTo(links, b, own, x) : null);
+    const p = code ? inventories[x]?.products.find((y) => y.code === code) : null;
+    return p ? [{ branch: x, code: p.code, name: p.name, price: p.price, ...changed[x] }] : [];
+  });
+  if (both.length < 2 || (bare(both[0].name) === bare(both[1].name) && both[0].price === both[1].price)) return null;
+
+  return (
+    <>
+      <Button size="sm" variant="light" className="col-span-3 self-start justify-self-start text-warning" onPress={() => setOpen(true)}>
+        {bare(both[0].name) === bare(both[1].name) ? "Precio distinto en las tiendas" : "Nombre distinto en las tiendas"}
+      </Button>
+      {open && (
+        <Sheet
+          both={both}
+          onClose={() => setOpen(false)}
+          onDone={(x, now) => {
+            setChanged((all) => ({ ...all, [x]: now }));
+            onChanged?.();
+            const store = useOrderStore.getState();
+            const line = store.order?.lines.find((y) => y.id === l.id);
+            const link = line?.links[x];
+            if (line && link) store.patchLine(line.id, { links: { ...line.links, [x]: { ...link, name: now.name } } });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Sheet({ both, onDone, onClose }: { both: Now[]; onDone: (b: BusinessBranch, now: { name: string; price: number }) => void; onClose: () => void }) {
+  // Both start from La Fría: her rule for a product sold in the two stores.
+  const [name, setName] = useState(bare(both[0].name));
+  const [price, setPrice] = useState(String(both[0].price));
+  const [busy, setBusy] = useState(false);
+  const sale = Number(price);
+  const full = sale > 0 && name.trim() ? `${bare(name)} ${priceCode(sale)}` : "";
+  const todo = full ? both.filter((p) => p.name !== full || p.price !== sale) : [];
+  // Nothing in common: the code may have been reused for another product.
+  const unrelated = !bare(both[0].name).split(" ").some((w) => w.length > 2 && bare(both[1].name).split(" ").includes(w));
+
+  const save = async () => {
+    setBusy(true);
+    let all = true;
+    for (const p of todo) all = (await changeInAdn(p.branch, p.code, { name: p.name, price: p.price }, { name: full, price: sale }, (now) => onDone(p.branch, now))) && all;
+    setBusy(false);
+    if (all) onClose();
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} {...SHEET}>
+      <ModalContent className="max-h-[90dvh] gap-3 overflow-y-auto p-4">
+        <p className="pr-8 text-base">Igualar en las dos tiendas</p>
+        {unrelated && <p className="rounded-xl bg-warning/10 px-3 py-2 text-sm text-warning">Los nombres no se parecen. Revisa que sea el mismo producto antes de cambiarlo.</p>}
+        <div className="grid grid-cols-2 gap-2">
+          {both.map((p) => (
+            <Button key={p.branch} variant="flat" className="h-auto whitespace-normal py-2 text-xs" onPress={() => setName(bare(p.name))}>
+              Usar el de {BUSINESS_BRANCH_MAP[p.branch].title}
+            </Button>
+          ))}
+        </div>
+        <Input
+          label="Nombre"
+          value={name}
+          onValueChange={(v) => setName(v.toUpperCase())}
+          maxLength={72}
+          endContent={<span className="shrink-0 rounded-lg bg-light/10 px-2 text-sm">{sale > 0 ? priceCode(sale) : "P"}</span>}
+          description="La P va siempre al final y sale del precio."
+          classNames={{ inputWrapper: AMOUNT_FIELD, input: "max-sm:text-base" }}
+        />
+        <Input type="number" inputMode="numeric" label="Precio de venta en las dos" value={price} onValueChange={setPrice} classNames={{ inputWrapper: AMOUNT_FIELD }} />
+        {both.map((p) => (
+          <div key={p.branch} className="rounded-xl bg-light/5 px-3 py-2">
+            <p className="text-xs text-soft-light">
+              {BUSINESS_BRANCH_MAP[p.branch].title} · {p.code}
+            </p>
+            {todo.includes(p) && <p className="text-xs text-soft-light line-through">{p.name} · ${money.format(p.price)}</p>}
+            <p className="text-sm">
+              {full || p.name} · ${money.format(sale > 0 ? sale : p.price)}
+            </p>
+          </div>
+        ))}
+        <Button className={`h-12 shrink-0 ${MAIN_BUTTON}`} isDisabled={!todo.length} isLoading={busy} onPress={save}>
+          {!todo.length ? "Ya quedan iguales" : todo.length === 2 ? "Cambiar en ADN en las dos tiendas" : `Cambiar en ADN en ${BUSINESS_BRANCH_MAP[todo[0].branch].title}`}
+        </Button>
+      </ModalContent>
+    </Modal>
+  );
+}

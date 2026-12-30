@@ -4,6 +4,7 @@ import { FIELD } from "@/components/orders/fieldStyle";
 import BranchLink from "@/components/general/BranchLink";
 import LineEditor from "@/components/orders/LineEditor";
 import InvoiceDraft, { DraftProgress } from "@/components/orders/InvoiceDraft";
+import TwinLines from "@/components/orders/TwinLines";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import OrderRectify from "@/components/orders/OrderRectify";
 import SupplierInput from "@/components/orders/SupplierInput";
@@ -17,7 +18,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import { MAIN_BUTTON } from "@/components/reception/sheet";
 import { useOrderStore } from "@/store/orderStore";
 import { useMemoryStore } from "@/store/memoryStore";
-import { applyMemoryLinks, autoPair, buildNameIndex, costSuggestion, groupLines, orderFileName, orderTotal } from "@/utils/orders.utils";
+import { applyMemoryLinks, autoPair, autoRef, buildNameIndex, costSuggestion, groupLines, orderFileName, orderTotal } from "@/utils/orders.utils";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, BusinessBranch } from "@/types/businessBranch.types";
 import { ORDER_STATUS_MAP } from "@/validations/purchase-order.validations";
 import {
@@ -249,7 +250,7 @@ export default function OrderEditorPage() {
           <HeaderInput
             key={`ref-${order.id}-${order.ref}`}
             aria-label="Referencia"
-            placeholder="Referencia (ej. 7)"
+            placeholder={autoRef(order.lines) || "Referencia (ej. 7)"}
             size="sm"
             variant="flat"
             value={order.ref}
@@ -264,6 +265,8 @@ export default function OrderEditorPage() {
             Ya está anotado en ADN ({Object.entries(order.adn_loaded).map(([b, v]) => `${BUSINESS_BRANCH_MAP[b as BusinessBranch].title}: nota ${v.note}`).join(" · ")}), pero la mercancía todavía no llega.
           </p>
         )}
+
+        <TwinLines order={order} />
 
         {!isDraft && !fixing && <OrderRectify order={order} />}
 

@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { OrderLine } from "../validations/purchase-order.validations";
+import { settleMix, splitAgain, splitLine } from "./split-line";
+
+const row: OrderLine = { id: "r", description: "camisilla", group: "", links: {}, qty: { "la-fria": 71 }, unit: "und", note: "", cost: 5500 };
+let n = 0;
+const id = () => `n${++n}`;
+const picks = (...qty: (number | null)[]) => qty.map((q, i) => ({ code: `00000${i}`, name: `T${i}`, qty: q }));
+const qtys = (lines: OrderLine[]) => lines.map((l) => l.qty["la-fria"]);
+
+test("surtido shares the total evenly; given quantities are kept", () => {
+  assert.deepEqual(qtys(splitLine(row, "la-fria", picks(null, null, null, null), id)), [18, 18, 18, 17]);
+  assert.deepEqual(qtys(splitLine(row, "la-fria", picks(40, 31), id)), [40, 31]);
+  const [a] = splitLine({ ...row, qty: { "la-fria": 2 }, unit: "doc", cost: 24000 }, "la-fria", picks(null, null), id);
+  assert.deepEqual([a.qty["la-fria"], a.unit, a.cost], [12, "und", 2000]);
+});
+
+test("the count settles surtido lines: only the total's difference stays", () => {
+  const lines = splitLine(row, "la-fria", picks(null, null, null), id);
+  const counted = (...c: number[]) => lines.map((l, i) => ({ ...l, counted: { "la-fria": c[i] } }));
+  assert.deepEqual(qtys(settleMix(counted(41, 30, 0), "la-fria")), [41, 30]);
+  // One short: the biggest one carries it.
+  assert.deepEqual(qtys(settleMix(counted(40, 30, 0), "la-fria")), [41, 30]);
+  assert.equal(settleMix(lines, "la-fria"), lines);
+});
+
+test("sharing again keeps what she set on a code that stays; one code is an ordinary line", () => {
+  const [a, b] = splitLine(row, "la-fria", picks(40, 31), id);
+  const again = splitAgain([a, { ...b, cost: 7000 }], "la-fria", picks(30, 30, 11), id);
+  assert.deepEqual(qtys(again), [30, 30, 11]);
+  assert.deepEqual(again.map((l) => l.cost), [5500, 7000, 5500]);
+  const [one] = splitAgain([a, b], "la-fria", picks(null), id);
+  assert.deepEqual([one.qty["la-fria"], one.split], [71, undefined]);
+});

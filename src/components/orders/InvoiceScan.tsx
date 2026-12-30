@@ -51,13 +51,19 @@ const running = new Map<string, Promise<void>>();
 /** What the wait is spent on (a reading takes some seconds); shown in turn so the screen is visibly working. */
 const STEPS = ["Subiendo la foto…", "Leyendo las filas…", "Buscando cada producto en el pedido…", "Ya casi…"];
 
-function Reading({ pages }: { pages: { url: string }[] }) {
+/** Pages already read of each reading under way. */
+const progress = new Map<string, { done: number; total: number }>();
+
+function Reading({ pages, id }: { pages: { url: string }[]; id: string }) {
   const still = useReducedMotion();
-  const [step, setStep] = useState(0);
+  const [ticks, setTicks] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setStep((n) => Math.min(n + 1, STEPS.length - 1)), 3500);
+    const t = setInterval(() => setTicks((n) => n + 1), 500);
     return () => clearInterval(t);
   }, []);
+  const step = Math.min(Math.floor(ticks / 7), STEPS.length - 1);
+  const at = progress.get(id);
+  const counted = at && at.total > 1 ? (at.done < at.total ? `${at.done} de ${at.total} páginas leídas` : "Buscando cada producto…") : null;
   return (
     <div className="flex flex-col items-center gap-3 py-2" role="status">
       <div className="relative h-40 w-28 overflow-hidden rounded-2xl bg-light/10">
@@ -68,7 +74,7 @@ function Reading({ pages }: { pages: { url: string }[] }) {
         )}
         {!still && <motion.span className="absolute inset-x-0 h-1 bg-success shadow-[0_0_16px_4px] shadow-success/60" animate={{ top: ["0%", "97%", "0%"] }} transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }} />}
       </div>
-      <p className="text-base">{STEPS[step]}</p>
+      <p className="text-base">{counted ?? STEPS[step]}</p>
       <Progress isIndeterminate size="sm" color="success" aria-label="Leyendo la factura" className="max-w-56" />
       <p className="text-center text-xs text-soft-light">Puedes cerrar: la lectura no se pierde.</p>
     </div>
@@ -294,16 +300,29 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
   const read = async (files: File[]) => {
     setPages(files.map((f) => ({ url: f.type === "application/pdf" ? "" : URL.createObjectURL(f) })));
     setReading(true);
+    const at = Date.now();
+    const count = { done: 0, total: files.length };
+    progress.set(key, count);
+    const url = `/api/orders/${order.id}/invoice`;
     const job = (async () => {
-      for (const file of files) {
-        try {
-          const r = await authFetch(`/api/orders/${order.id}/invoice`, { method: "POST", body: JSON.stringify({ branch: b, file: await asData(file) }) }).then((x) => x.json());
-          if (!r.success) throw new Error(r.message);
-        } catch (error) {
-          toast.error(error instanceof Error ? error.message : "No se pudo leer la factura");
-        }
-      }
-    })().finally(() => running.delete(key));
+      // All pages at once.
+      await Promise.all(
+        files.map(async (file, i) => {
+          try {
+            const r = await authFetch(url, { method: "POST", body: JSON.stringify({ branch: b, file: await asData(file), at: at + i }) }).then((x) => x.json());
+            if (!r.success) throw new Error(r.message);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "No se pudo leer la factura");
+          }
+          count.done++;
+        }),
+      );
+      // Asking for what was read is what looks for the suggestions, over every page together.
+      await authFetch(`${url}?branch=${b}`).catch(() => {});
+    })().finally(() => {
+      running.delete(key);
+      progress.delete(key);
+    });
     running.set(key, job);
     await job;
     const got = await fetchPending();
@@ -513,7 +532,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
         <Modal isOpen onClose={() => setOpen(false)} {...SHEET}>
           <ModalContent className="gap-3 p-4">
             {reading ? (
-              <Reading pages={pages} />
+              <Reading pages={pages} id={key} />
             ) : (
               <PickPages onRead={read} />
             )}

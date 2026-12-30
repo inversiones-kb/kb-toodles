@@ -3,6 +3,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { newDraft, ORDERS_COLLECTION as COLLECTION } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { autoRef } from "@/utils/orders.utils";
 import { PurchaseOrderSummary } from "@/validations/purchase-order.validations";
 
 export const dynamic = "force-dynamic";
@@ -15,11 +16,14 @@ export async function GET(request: Request) {
   const snapshot = await adminDb
     .collection(COLLECTION)
     .where("is_deleted", "==", false)
-    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at")
+    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at", "lines")
     .get();
   // ponytail: sorted here to avoid a composite index; paginate if orders pile up.
   const orders = snapshot.docs
-    .map((d) => ({ id: d.id, ...d.data(), product_keys: d.data().product_keys ?? [] }) as PurchaseOrderSummary)
+    .map((d) => {
+      const { lines = [], ...data } = d.data();
+      return { id: d.id, ...data, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
+    })
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return NextResponse.json({ success: true, orders });
 }

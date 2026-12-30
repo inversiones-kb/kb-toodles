@@ -9,7 +9,8 @@ export const SHEET = {
       exit: { y: 80, opacity: 0, transition: { duration: 0.12, ease: "easeIn" } },
     },
   },
-  classNames: { base: "m-3 rounded-[2rem]", closeButton: "end-4 top-4 text-xl" },
+  // On a computer the default margin is 4rem a side: with a 90dvh sheet the whole window would scroll.
+  classNames: { base: "m-3 sm:my-3 rounded-[2rem]", closeButton: "end-4 top-4 text-xl" },
 } as const;
 
 /** Main action on these screens. Neutral, never the app's pink: warehouse employees read it as an error. */

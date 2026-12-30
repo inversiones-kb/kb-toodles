@@ -38,6 +38,9 @@ const inTab = (o: PurchaseOrderSummary, key: TabKey) => {
   return statuses.includes(o.status) || (o.status !== "DRAFT" && Object.values(o.stages ?? {}).some((stage) => statuses.includes(STAGE_STATUS[stage])));
 };
 
+/** A reference that is just an invoice number ("7", "FV01-206143"), not words she wrote. */
+const isNumber = (ref: string) => /^\S*\d\S*$/.test(ref);
+
 export default function OrdersPage() {
   const router = useBranchRouter();
   const [orders, setOrders] = useState<PurchaseOrderSummary[] | null>(null);
@@ -100,10 +103,12 @@ export default function OrdersPage() {
             >
               <div className="flex-1 min-w-0">
                 <p className="truncate text-sm">
-                  {o.ref ? `#${o.ref}` : "Sin referencia"}
+                  {/* What was bought and from whom; an invoice number identifies nothing by itself. */}
+                  {(isNumber(o.ref) ? o.auto_ref : o.ref) || (o.ref ? `#${o.ref}` : o.auto_ref || "Sin referencia")}
                   {o.supplier && <span className="text-soft-light"> · {o.supplier}</span>}
                 </p>
                 <p className="text-xs text-soft-light">
+                  {isNumber(o.ref) && o.auto_ref ? `#${o.ref} · ` : ""}
                   {o.line_count} {o.line_count === 1 ? "línea" : "líneas"} · {formatDate(o.updated_at)}
                 </p>
               </div>

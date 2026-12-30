@@ -15,6 +15,7 @@ import { CREATES_IN_ADN } from "@/utils/new-products";
 import { MARKUP, matchWords } from "@/utils/product-match";
 import { canonicalUnit, cleanName, piecesPerUnit } from "@/utils/orders.utils";
 import { setPriceCode } from "@/utils/product-names";
+import NameSync from "@/components/orders/NameSync";
 import { OrderLine } from "@/validations/purchase-order.validations";
 import { Autocomplete, AutocompleteItem, Button, Input, type InputProps, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
 import { IconBarcode, IconPlus, IconReceipt, IconTag } from "@tabler/icons-react";
@@ -31,13 +32,13 @@ export const missingData = (l: OrderLine, b: BusinessBranch): Field[] => [...(l.
 
 
 /** Finds the product in the store's inventory, or creates it (or holds its code) if it is new. Mounted only while open. */
-export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, current, onPick, onClose }: { line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** The product it has now, shown first. */ current?: { code: string; name: string }; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
+export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, current, startNew = false, onPick, onClose }: { /** Opens on the new-product form. */ startNew?: boolean; line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** The product it has now, shown first. */ current?: { code: string; name: string }; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
   const { snapshot, error } = useInventory(b);
   const products = snapshot?.products ?? [];
   const found = products.find((p) => p.code === current?.code);
   // Singular words, as the inventory writes them: the invoice's "relojes" would find nothing.
   const [search, setSearch] = useState(() => (/^\d+$/.test(initialSearch) ? initialSearch : matchWords(initialSearch).join(" ")));
-  const [isNew, setIsNew] = useState(false);
+  const [isNew, setIsNew] = useState(startNew);
   const [dept, setDept] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Priced as this cost would sell goes first.
@@ -153,7 +154,7 @@ const Amount = (props: NumericFormatProps<InputProps>) => (
 );
 
 // One focus mark only: the field's own border, without HeroUI's second ring.
-const AMOUNT_FIELD = `${FIELD} group-data-[focus-visible=true]:ring-0 group-data-[focus-visible=true]:ring-offset-0`;
+export const AMOUNT_FIELD = `${FIELD} group-data-[focus-visible=true]:ring-0 group-data-[focus-visible=true]:ring-offset-0`;
 
 /** Asks an amount in pesos; with `dollars` she may type it in dollars and it is converted with the rate shown. */
 function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onAdn, onClose }: { title: string; unit: string; name: string; dollars?: boolean; rows: (pesos: number | undefined) => [string, number | string | undefined][]; value: number | null | undefined; onSave: (n: number) => void; /** An existing product: its price in ADN today, and how to change it there now. */ onAdn?: { price: number; change: (n: number) => Promise<boolean> }; onClose: () => void }) {
@@ -227,7 +228,7 @@ function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onAdn, o
 }
 
 /** Code, cost and sale price of a line: tap one to fix it; what is missing stands out. */
-export default function LineData({ line: l, branch: b }: { line: OrderLine; branch: BusinessBranch }) {
+export default function LineData({ line: l, branch: b, noSync }: { line: OrderLine; branch: BusinessBranch; /** The screen already offers to even out the two stores. */ noSync?: boolean }) {
   const [open, setOpen] = useState<Field | null>(null);
   // Three boxes of the same size in one low row: an icon says which is which; a missing one asks to be added.
   const chip = (Icon: typeof IconTag, label: string, field: Field, text: string | null) => (
@@ -278,6 +279,7 @@ export default function LineData({ line: l, branch: b }: { line: OrderLine; bran
       {chip(IconBarcode, "Código", "code", l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
       {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : `$${money.format(l.cost)}`)}
       {chip(IconTag, "Venta", "price", sale ? `$${money.format(sale)}` : null)}
+      {!noSync && <NameSync line={l} branch={b} />}
       {open === "code" && <CodeSheet line={l} branch={b} current={link} price={sale} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
         useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false }, ...(price ? { price } : {}) });
         learnFromInvoice(useOrderStore.getState().order!.id, l, b, { code, name });

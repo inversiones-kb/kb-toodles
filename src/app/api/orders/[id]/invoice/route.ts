@@ -1,5 +1,6 @@
 import { anthropic } from "@ai-sdk/anthropic";
 import { generateText } from "ai";
+import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
@@ -9,7 +10,7 @@ import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { changeAliases } from "@/lib/product-aliases";
 import { cachedLinks } from "@/lib/product-links";
 import { adminUidOf } from "@/lib/require-admin";
-import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
+import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { DEFAULT_RATE, type InvoiceImport, type InvoiceLine, lineUnit, supplierGroup, unitPrice } from "@/utils/invoice-import";
 import { linkedTo } from "@/utils/link-index";
 import { currencyFor, statedClash, type InvoiceRow, type ScannedPage } from "@/utils/invoice-match";
@@ -45,7 +46,58 @@ async function orderOf(request: Request, params: Promise<{ id: string }>) {
   return data && !data.is_deleted ? ({ ...data, id } as PurchaseOrder) : null;
 }
 
-const scanBody = z.object({ branch: z.enum(BUSINESS_BRANCHES), file: z.string().max(6_000_000).regex(/^data:(image\/jpeg|application\/pdf);base64,/) });
+const pastInvoices = async (order: PurchaseOrder, suppliers: Set<string>) => {
+  const everything = (await adminDb!.collection(INVOICES_COLLECTION).get()).docs.map((d) => d.data() as InvoiceImport);
+  return { everything, past: everything.filter((i) => i.branch && (i.order_id === order.id || suppliers.has(supplierGroup(i.proveedor)))) };
+};
+
+// What memory and the order do not answer, the model suggests (amber, never applied by itself). Once for all the pages
+// waiting, so a row is read along with those of the other pages. Each page is marked so it is asked only once.
+async function suggestWaiting(order: PurchaseOrder, branch: BusinessBranch, waiting: QueryDocumentSnapshot[]) {
+  if (!waiting.some((d) => d.data().unsuggested)) return;
+  const pages = waiting.map((d) => ({ ref: d.ref, invoice: d.data() as InvoiceImport, rows: d.data().pending as InvoiceRow[], todo: !!d.data().unsuggested }));
+  const supplier = order.supplier || pages[0].invoice.proveedor;
+  const suppliers = new Set([order.supplier, ...pages.map((p) => p.invoice.proveedor)].filter(Boolean).map(supplierGroup));
+  const { everything, past } = await pastInvoices(order, suppliers);
+  const lines = order.lines;
+  const unknown = pages.filter((p) => p.todo).flatMap((p) => p.rows.filter((r) => !r.product && !r.options && !lines.find((l) => l.id === r.line)?.links[branch]).map((r) => ({ row: r, rate: p.invoice.moneda === "COP" ? 1 : order.usd_rate || DEFAULT_RATE })));
+  const examples = new Map<string, string>();
+  for (const i of [...past, ...everything]) for (const l of i.lineas) if (l.link && examples.size < 80) examples.set(normalizeName(l.descripcion), `"${l.descripcion}" = ${l.link.name}`);
+  // What this supplier sold before, in this store: from its earlier invoices and orders.
+  const earlier = (await adminDb!.collection(ORDERS_COLLECTION).get()).docs.filter((d) => d.id !== order.id && !d.data().is_deleted && d.data().supplier && suppliers.has(supplierGroup(d.data().supplier)));
+  const bought = [
+    ...past.filter((i) => i.order_id !== order.id && i.branch === branch).flatMap((i) => i.lineas.flatMap((l) => (l.link ? [l.link.code] : []))),
+    ...earlier.flatMap((d) => (d.data() as PurchaseOrder).lines.flatMap((l) => (l.links[branch] ? [l.links[branch]!.code] : []))),
+  ];
+  const suggested = await suggestProducts(
+    branch,
+    unknown.map(({ row: r, rate }) => {
+      const per = r.unidad === "doc" ? 12 : r.unidad !== "und" && (r.piezas ?? 0) > 1 ? r.piezas! : 1;
+      return { id: r.id, text: r.descripcion, cost: r.total !== null ? (r.total * rate) / (r.cantidad * per) : null };
+    }),
+    [...examples.values()],
+    { supplier, texts: pages.flatMap((p) => p.invoice.lineas.map((l) => l.descripcion)), note: /\p{L}/u.test(order.ref ?? "") ? order.ref : undefined, bought },
+  ).catch((error) => {
+    console.error("Invoice suggestions failed", error);
+    return new Map<string, Suggestion>();
+  });
+  for (const { row } of unknown) {
+    const found = suggested.get(row.id);
+    if (!found) continue;
+    if (found.options.length) row.options = found.options;
+    if (found.search) row.search = found.search;
+  }
+  await Promise.all(
+    pages.filter((p) => p.todo).map((p) =>
+      // Not if she threw the reading away meanwhile.
+      adminDb!.runTransaction(async (t) => {
+        if ((await t.get(p.ref)).data()?.pending) t.update(p.ref, { pending: p.rows, unsuggested: false });
+      }),
+    ),
+  );
+}
+
+const scanBody = z.object({ branch: z.enum(BUSINESS_BRANCHES), file: z.string().max(6_000_000).regex(/^data:(image\/jpeg|application\/pdf);base64,/), at: z.number().int().positive().max(4_000_000_000_000).optional() });
 
 // POST /api/orders/:id/invoice {branch, file} — reads ONE page (photo or PDF) of the supplier's invoice, keeps it with the order
 // (collection invoice_imports, like the earlier imports) and says which order line each row is: what was linked before with this
@@ -55,7 +107,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!order) return fail("Pedido no encontrado", 404);
   const parsed = scanBody.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("Archivo no válido o muy grande", 400);
-  const { branch, file } = parsed.data;
+  const { branch, file, at } = parsed.data;
   const [head, base64] = file.split(",");
   const pdf = head.includes("pdf");
   const data = Buffer.from(base64, "base64");
@@ -90,8 +142,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   // Memory: how this supplier wrote a product on earlier invoices, and which code it was.
   const suppliers = new Set([order.supplier, ...read.facturas.map((f) => f.proveedor)].filter(Boolean).map(supplierGroup));
-  const everything = (await adminDb!.collection(INVOICES_COLLECTION).get()).docs.map((d) => d.data() as InvoiceImport);
-  const past = everything.filter((i) => i.branch && (i.order_id === order.id || suppliers.has(supplierGroup(i.proveedor))));
+  const { past } = await pastInvoices(order, suppliers);
   past.sort((a, b) => Number(b.branch === branch) - Number(a.branch === branch));
   const links = await cachedLinks();
   type Known = { line: string | null; product: { code: string; name: string } | null; piezas: number | null };
@@ -103,13 +154,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       for (const old of inv.lineas) {
         if (!old.link || normalizeName(old.descripcion) !== key) continue;
         const from = inv.branch!;
-        // The other store's code for it: the confirmed product link.
-        const twin = from === branch ? null : linkedTo(links, from, old.link.code, branch);
-        const product = from === branch ? old.link : twin ? { code: twin, name: old.link.name } : null;
-        const mine = lines.find((l) => l.links[from]?.code === old.link!.code || (product && l.links[branch]?.code === product.code));
-        const found = mine?.links[branch] ?? product;
-        const id = found?.code ?? mine?.id;
-        if (id && !out.has(id)) out.set(id, { line: mine?.id ?? null, product: found, piezas: old.piezas ?? null });
+        for (const link of [old.link, ...(old.also ?? [])]) {
+          // The other store's code for it: the confirmed product link.
+          const twin = from === branch ? null : linkedTo(links, from, link.code, branch);
+          const product = from === branch ? link : twin ? { code: twin, name: link.name } : null;
+          const mine = lines.find((l) => l.links[from]?.code === link.code || (product && l.links[branch]?.code === product.code));
+          const found = mine?.links[branch] ?? product;
+          const id = found?.code ?? mine?.id;
+          if (id && !out.has(id)) out.set(id, { line: mine?.id ?? null, product: found, piezas: old.piezas ?? null });
+        }
       }
     }
     return [...out.values()];
@@ -148,7 +201,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const rows: InvoiceRow[] = lineas.map((l, i) => {
     const matches = memory(l.descripcion);
     const known = matches.length === 1 ? matches[0] : null;
-    const several = matches.length > 1 ? matches.flatMap((m) => (m.product ? [m.product] : [])).slice(0, 4) : [];
+    const several = matches.length > 1 ? matches.flatMap((m) => (m.product ? [m.product] : [])).slice(0, 40) : [];
     const guess = found[i].fila ? (lines[found[i].fila! - 1]?.id ?? null) : null;
     return {
       invoice: doc.id,
@@ -165,37 +218,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       stated: statedClash(l.cantidad, l.precio_unitario, l.total_linea, lineUnit(l) === "doc" ? 12 : (l.piezas ?? null)),
     };
   });
-  // What memory and the order do not answer, the model suggests (amber, never applied by itself).
-  const unknown = rows.filter((r) => !r.product && !r.options && !lines.find((l) => l.id === r.line)?.links[branch]);
-  const rate = invoice.moneda === "COP" ? 1 : order.usd_rate || DEFAULT_RATE;
-  const examples = new Map<string, string>();
-  for (const i of [...past, ...everything]) for (const l of i.lineas) if (l.link && examples.size < 80) examples.set(normalizeName(l.descripcion), `"${l.descripcion}" = ${l.link.name}`);
-  // What this supplier sold before, in this store: from its earlier invoices and orders.
-  const earlier = (await adminDb!.collection(ORDERS_COLLECTION).get()).docs.filter((d) => d.id !== order.id && !d.data().is_deleted && d.data().supplier && suppliers.has(supplierGroup(d.data().supplier)));
-  const bought = [
-    ...past.filter((i) => i.order_id !== order.id && i.branch === branch).flatMap((i) => i.lineas.flatMap((l) => (l.link ? [l.link.code] : []))),
-    ...earlier.flatMap((d) => (d.data() as PurchaseOrder).lines.flatMap((l) => (l.links[branch] ? [l.links[branch]!.code] : []))),
-  ];
-  const suggested = await suggestProducts(
-    branch,
-    unknown.map((r) => {
-      const per = r.unidad === "doc" ? 12 : r.unidad !== "und" && (r.piezas ?? 0) > 1 ? r.piezas! : 1;
-      return { id: r.id, text: r.descripcion, cost: r.total !== null ? (r.total * rate) / (r.cantidad * per) : null };
-    }),
-    [...examples.values()],
-    { supplier: invoice.proveedor, texts: lineas.map((l) => l.descripcion), note: /\p{L}/u.test(order.ref ?? "") ? order.ref : undefined, bought },
-  ).catch((error) => {
-    console.error("Invoice suggestions failed", error);
-    return new Map<string, Suggestion>();
-  });
-  for (const r of unknown) {
-    const found = suggested.get(r.id);
-    if (!found) continue;
-    if (found.options.length) r.options = found.options;
-    if (found.search) r.search = found.search;
-  }
   // `pending` is the reading she has not confirmed yet: closing the screen, or the whole app, never loses it.
-  await doc.set({ ...invoice, pending: rows, created_at: new Date().toISOString() });
+  // Pages are read at the same time: `at`, when each was chosen, keeps them in order.
+  await doc.set({ ...invoice, pending: rows, unsuggested: true, created_at: new Date(at ?? Date.now()).toISOString() });
   return NextResponse.json({ success: true, currency: invoice.moneda, rows });
 }
 
@@ -208,8 +233,14 @@ const readingsOf = async (order: PurchaseOrder, branch: string | null) => (await
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const order = await orderOf(request, params);
   if (!order) return fail("Pedido no encontrado", 404);
-  const docs = await docsOf(order, new URL(request.url).searchParams.get("branch"));
-  docs.sort((a, b) => String(a.data().created_at).localeCompare(String(b.data().created_at)));
+  const branch = z.enum(BUSINESS_BRANCHES).safeParse(new URL(request.url).searchParams.get("branch"));
+  if (!branch.success) return fail("Datos inválidos", 400);
+  const find = async () => (await docsOf(order, branch.data)).sort((a, b) => String(a.data().created_at).localeCompare(String(b.data().created_at)));
+  let docs = await find();
+  if (docs.some((d) => d.data().pending && d.data().unsuggested)) {
+    await suggestWaiting(order, branch.data, docs.filter((d) => d.data().pending));
+    docs = await find();
+  }
   const waiting = docs.filter((d) => d.data().pending);
   // A thrown away reading has no linked row: it is not shown again.
   const confirmed = docs.map((d) => d.data() as InvoiceImport).filter((i) => i.lineas.some((l) => l.link) || !!(i as { used?: boolean }).used);
@@ -234,7 +265,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   return NextResponse.json({ success: true });
 }
 
-const linkBody = z.object({ currency: z.enum(["COP", "USD"]).optional(), rows: z.array(z.object({ invoice: z.string().max(60), id: z.string().max(80), link: z.object({ code: z.string().max(20), name: z.string().max(200) }), piezas: z.number().positive().max(1_000_000).nullable() })).max(600) });
+const linkBody = z.object({ currency: z.enum(["COP", "USD"]).optional(), rows: z.array(z.object({ invoice: z.string().max(60), id: z.string().max(80), link: z.object({ code: z.string().max(20), name: z.string().max(200) }), also: z.array(z.object({ code: z.string().max(20), name: z.string().max(200) })).max(40).optional(), piezas: z.number().positive().max(1_000_000).nullable() })).max(600) });
 
 // PUT /api/orders/:id/invoice {rows} — what she confirmed: each invoice row keeps the product she gave it, which is what the
 // next invoice of this supplier is matched with.
@@ -250,14 +281,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     if (!inv || inv.order_id !== order.id || !inv.branch) continue;
     const lineas = inv.lineas.map((l) => {
       const mine = parsed.data.rows.find((r) => r.invoice === id && r.id === l.id);
-      return mine ? { ...l, link: mine.link, piezas: mine.piezas ?? l.piezas ?? null, revisada: true } : l;
+      return mine ? { ...l, link: mine.link, also: mine.also ?? [], piezas: mine.piezas ?? l.piezas ?? null, revisada: true } : l;
     });
     await ref.update({ lineas, pending: null, ...(parsed.data.currency ? { moneda: parsed.data.currency } : {}) });
     await changeAliases(inv.branch, (all) => {
       for (const r of parsed.data.rows.filter((x) => x.invoice === id)) {
         const said = inv.lineas.find((l) => l.id === r.id);
         const name = said && learnedName(said.descripcion, r.link.name);
-        if (name) all[r.link.code] = [...(all[r.link.code] ?? []), name];
+        if (name) for (const p of [r.link, ...(r.also ?? [])]) all[p.code] = [...(all[p.code] ?? []), name];
       }
     }).catch((error) => console.error("Other names failed to save", error));
   }

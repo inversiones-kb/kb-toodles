@@ -1,5 +1,6 @@
 "use client";
 
+import AdnNotes from "@/components/orders/AdnNotes";
 import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
 import { costOf } from "@/components/orders/InvoiceDraft";
 import InvoiceScan from "@/components/orders/InvoiceScan";
@@ -15,6 +16,7 @@ import type { LineArrival } from "@/lib/order-receipts";
 import { pendingInAdn } from "@/utils/order-arrivals";
 import { canonicalUnit, cleanName, countedUnits, expectedUnits, piecesPerUnit } from "@/utils/orders.utils";
 import { linePieces, sayQty } from "@/utils/invoice-match";
+import { settleMix } from "@/utils/split-line";
 import { isCounted, STAGE_TITLE, sampleState, stageOf, storesOf, wantsPhoto, type Stage } from "@/utils/order-stage";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
@@ -391,7 +393,21 @@ function AdnCheck({ order, branch: b, onCopy }: { order: PurchaseOrder; branch: 
 function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; branch: BusinessBranch; photos: Photos }) {
   const store = useOrderStore.getState();
   // What the store found and she has not identified is apart (FoundProducts) until she does.
+  // Surtido rows: once the store counted them all, each code takes what came.
+  const finished = !!order.reception?.[b]?.done && !order.reviewed?.[b];
+  useEffect(() => {
+    if (!finished) return;
+    const next = settleMix(order.lines, b);
+    if (next !== order.lines) useOrderStore.getState().setLines(next);
+  }, [finished, order.lines, b]);
   const mine = order.lines.filter((l) => hasQty(l, b) && !l.found?.[b]);
+  // A line without a code cannot be matched with ADN: she is told, not left to notice.
+  const codeless = mine.filter((l) => !l.links[b]).length;
+  const codelessNote = codeless > 0 && (
+    <p className="rounded-xl bg-warning/10 px-3 py-2 text-warning">
+      {codeless} {codeless === 1 ? "producto sin código" : "productos sin código"} en {BUSINESS_BRANCH_MAP[b].title}
+    </p>
+  );
   const unknown = order.lines.filter((l) => hasQty(l, b) && l.found?.[b]).length;
   const counted = mine.filter((l) => isCounted(l, b)).length;
   const rec = order.reception?.[b];
@@ -549,7 +565,11 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
             {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
           </div>
           {stage === "REVIEWED" ? (
-            <AdnCheck order={order} branch={b} onCopy={copy} />
+            <>
+              {codelessNote}
+              <AdnCheck order={order} branch={b} onCopy={copy} />
+              <AdnNotes orderId={order.id} branch={b} of={mine.length} />
+            </>
           ) : (
             <div className="flex flex-col gap-2 rounded-2xl bg-success/10 p-3 text-sm">
               <p className="text-base font-medium text-success">Ya está en ADN</p>
@@ -558,6 +578,8 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
                 {order.adn_done?.[b] && order.adn_done[b]!.by !== "ADN" ? " (marcado a mano)" : ""}
                 {order.adn_loaded?.[b] ? ` (nota ${order.adn_loaded[b]!.note})` : ""}
               </p>
+              {codelessNote}
+              <AdnNotes orderId={order.id} branch={b} of={mine.length} />
               <Button variant="flat" onPress={undo}>Volver a «Rectificado»</Button>
               <Button size="sm" variant="light" className="self-end" onPress={copy}>Copiar lista</Button>
             </div>

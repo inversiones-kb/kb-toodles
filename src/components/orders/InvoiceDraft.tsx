@@ -2,8 +2,11 @@
 
 import AdnEdit from "@/components/orders/AdnEdit";
 import CostClash from "@/components/orders/CostClash";
+import InvoiceWizard, { asks } from "@/components/orders/InvoiceWizard";
+import NameSync from "@/components/orders/NameSync";
 import { CodeSheet } from "@/components/orders/LineData";
 import ProductOptions from "@/components/orders/ProductOptions";
+import { GroupPriceSheet, SplitSheet } from "@/components/orders/SplitSheets";
 import { MAIN_BUTTON } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
 import { learnFromInvoice } from "@/lib/learn-invoice";
@@ -12,16 +15,17 @@ import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/t
 import { filterInventory } from "@/utils/inventory.utils";
 import { linePieces, sayQty, searchWords } from "@/utils/invoice-match";
 import { cleanName } from "@/utils/orders.utils";
+import { splitTotal } from "@/utils/split-line";
 import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Input, Progress } from "@heroui/react";
-import { IconCheck, IconPlus, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChevronRight, IconPlus, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 
 /** Half a dozen is shown as 6 und: its cost too is then per single one. `n` = how many of those shown make one order unit. */
-function shown(l: OrderLine, b: BusinessBranch) {
+export function shown(l: OrderLine, b: BusinessBranch) {
   const per = linePieces(l);
   const n = per && !Number.isInteger(l.qty[b]!) ? per : 1;
   return { n, unit: n === 1 ? l.unit : "und" };
@@ -78,6 +82,10 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
   const lines = order.lines.filter((l) => (l.qty[b] ?? 0) > 0);
   const { snapshot } = useInventory(b);
   const [picking, setPicking] = useState<OrderLine | null>(null);
+  const [oneByOne, setOneByOne] = useState(false);
+  const [splitting, setSplitting] = useState<{ line: OrderLine; group?: OrderLine[] } | null>(null);
+  const [pricing, setPricing] = useState<string | null>(null);
+  const pending = lines.filter((l) => asks(l, b)).length;
   const [rate, setRate] = useState(String(order.usd_rate ?? ""));
   // What she just changed in ADN, over the inventory loaded before.
   const [edited, setEdited] = useState<Record<string, { name: string; price: number }>>({});
@@ -130,6 +138,12 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
   return (
     <div className="flex flex-col gap-2">
       {!!order.usd_rate && <Input type="number" inputMode="numeric" size="sm" label="Factura en dólares: tasa (pesos por dólar)" className="shrink-0" value={rate} onValueChange={setRate} onBlur={applyRate} />}
+      {/* A quiet way in: the screen already has its one main button. */}
+      {pending > 0 && (
+        <Button size="sm" variant="light" className="shrink-0 self-end text-soft-light" endContent={<IconChevronRight size={16} />} onPress={() => setOneByOne(true)}>
+          Ver una por una
+        </Button>
+      )}
       {lines.map((l) => {
         const link = l.links[b];
         const guess = !!link && !!l.suggested?.[b];
@@ -147,6 +161,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                   {shown(l, b).unit !== "und" && (linePieces(l) ?? 0) > 1 ? ` · ${money.format(l.qty[b]! * linePieces(l)!)} und` : ""}
                 </p>
                 {!!l.cost && <Cost line={l} branch={b} />}
+                {l.split?.mix && <p className="text-xs text-warning">Surtido: {money.format(l.split.total)} en total, la cantidad de cada uno la dirá el conteo</p>}
               </div>
               <Button isIconOnly size="sm" variant="light" aria-label={`Quitar ${l.description}`} onPress={() => useOrderStore.getState().removeLine(l.id)}>
                 <IconX size={16} />
@@ -170,6 +185,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                     useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code: link.code, name } }, price: newPrice });
                   }} />
                 )}
+                {!guess && <NameSync line={l} branch={b} />}
                 {guess && (
                   <div className="grid grid-cols-2 gap-2">
                     <Button size="sm" variant="flat" onPress={() => setPicking(l)}>Es otro</Button>
@@ -186,6 +202,21 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                   {l.options?.[b] ? "Es otro" : "Elegir producto"}
                 </Button>
               </>
+            )}
+            {!doubt && !l.split && splitTotal(l, b).total > 1 && (
+              <Button size="sm" variant="light" className="text-soft-light" onPress={() => setSplitting({ line: l })}>
+                Son varios códigos (tallas, colores…)
+              </Button>
+            )}
+            {l.split && lines.find((x) => x.split?.id === l.split!.id)?.id === l.id && (
+              <div className="grid grid-cols-2 gap-2">
+                <Button size="sm" variant="light" className="text-soft-light" onPress={() => setSplitting({ line: l, group: lines.filter((x) => x.split?.id === l.split!.id) })}>
+                  Cambiar el reparto
+                </Button>
+                <Button size="sm" variant="light" className="text-soft-light" onPress={() => setPricing(l.split!.id)}>
+                  Costo y precio en lote
+                </Button>
+              </div>
             )}
           </div>
         );
@@ -206,6 +237,9 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         </Button>
       </div>
 
+      {splitting && <SplitSheet {...splitting} branch={b} onClose={() => setSplitting(null)} />}
+      {pricing && <GroupPriceSheet lines={lines.filter((l) => l.split?.id === pricing)} branch={b} onClose={() => setPricing(null)} />}
+      {oneByOne && <InvoiceWizard order={order} branch={b} give={give} onClose={() => setOneByOne(false)} />}
       {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={picking.search?.[b] ?? searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} current={picking.links[b]} price={picking.price} onPick={(code, name, fresh, price) => { give(picking, code, name, fresh); if (price) useOrderStore.getState().patchLine(picking.id, { price }); }} onClose={() => setPicking(null)} />}
     </div>
   );

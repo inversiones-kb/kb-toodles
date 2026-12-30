@@ -22,6 +22,8 @@ export type InvoiceLine = {
   grupo?: string | null;
   /** The product of the invoice's store, or null while nobody linked it. */
   link?: { code: string; name: string } | null;
+  /** The other codes, when the row was several of ours. */
+  also?: { code: string; name: string }[];
   /** Not in ADN yet. Its code is NOT chosen here: it is the next free one of its department at the moment it is created in ADN (see `nextCode`). */
   nuevo?: boolean;
   /** Name of a new product as it will be written in ADN (uppercase, at most 80 characters, ending with its price code). */

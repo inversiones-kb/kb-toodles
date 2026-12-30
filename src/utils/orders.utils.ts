@@ -480,3 +480,18 @@ export const orderFileName = (order: { supplier: string; ref: string; created_at
     .map((part) => part.replace(/[\\/:*?"<>|]+/g, "-").trim())
     .filter(Boolean)
     .join(" - ") + ".pdf";
+
+/**
+ * What the order is about, for when she wrote no reference: the two kinds of product it has most of. Product names start
+ * with the kind ("RELOJ …", "TINTE …"); short prefixes ("YJ", "IMP") are skipped. Never stored: it follows the lines.
+ */
+export function autoRef(lines: { description: string; links: Partial<Record<string, { name: string }>> }[]): string {
+  const count = new Map<string, number>();
+  for (const l of lines) {
+    const name = Object.values(l.links)[0]?.name || l.description;
+    const kind = name.toLowerCase().split(/\s+/).find((w) => /^\p{L}{4,}$/u.test(w));
+    if (kind) count.set(kind, (count.get(kind) ?? 0) + 1);
+  }
+  const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([w]) => w);
+  return top.join(" y ").replace(/^./, (c) => c.toUpperCase());
+}

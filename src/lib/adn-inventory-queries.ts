@@ -120,6 +120,19 @@ WHERE m.MPR_UPP_PDT_CODIGO IN (${Array(count).fill("?").join(",")}) AND m.MPR_AC
   AND d.DPV_ACTIVO = 1 AND d.DPV_TIPTRA = 'D' AND d.DPV_FECHA >= ?
 GROUP BY code, date`;
 
+// The reception notes that carry some of those products from a date on (params: the codes, then 'YYYY-MM-DD'), to tell
+// them apart: DPV_DESCRIPCION is the comment typed on the note.
+export const receptionNotesSql = (count: number) => `
+SELECT d.DPV_NUMERO AS number, DATE_FORMAT(d.DPV_FECHA, '%Y-%m-%d') AS date, d.DPV_DESCRIPCION AS note,
+  CAST(d.DPV_NETOUSD AS DOUBLE) AS usd, COUNT(DISTINCT m.MPR_UPP_PDT_CODIGO) AS products
+FROM ADN_MOVPRO m
+INNER JOIN ADN_DOCPRO d ON d.DPV_NUMERO = m.MPR_DPV_NUMERO AND d.DPV_TDT_CODIGO = m.MPR_DPV_TDT_CODIGO
+  AND d.DPV_SCS_CODIGO = m.MPR_DPV_SCS_CODIGO AND d.DPV_PVD_CODIGO = m.MPR_DPV_PVD_CODIGO
+WHERE m.MPR_UPP_PDT_CODIGO IN (${Array(count).fill("?").join(",")}) AND m.MPR_ACTIVO = 1 AND m.MPR_CONTABLE > 0
+  AND d.DPV_ACTIVO = 1 AND d.DPV_TDT_CODIGO = 'NRC' AND d.DPV_FECHA >= ?
+GROUP BY d.DPV_NUMERO, d.DPV_SCS_CODIGO, date, note, usd
+ORDER BY products DESC, date DESC LIMIT 8`;
+
 // Units per product and month between two dates, both included (params: the codes, from, to).
 export const salesRangeSql = (count: number) => `
 SELECT MCL_UPP_PDT_CODIGO AS code, DATE_FORMAT(MCL_FECHAHORA, '%Y-%m') AS month, CAST(SUM(MCL_CANTIDAD) AS DOUBLE) AS units

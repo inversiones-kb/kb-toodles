@@ -1,0 +1,201 @@
+"use client";
+
+import CostClash from "@/components/orders/CostClash";
+import { costOf, shown } from "@/components/orders/InvoiceDraft";
+import { CodeSheet } from "@/components/orders/LineData";
+import NameSync from "@/components/orders/NameSync";
+import ProductOptions from "@/components/orders/ProductOptions";
+import { SplitSheet } from "@/components/orders/SplitSheets";
+import { MAIN_BUTTON } from "@/components/reception/sheet";
+import useInventory from "@/hooks/useInventory";
+import { authFetch } from "@/lib/auth-fetch";
+import { useOrderStore } from "@/store/orderStore";
+import type { BusinessBranch } from "@/types/businessBranch.types";
+import { linePieces, sayQty, searchWords, type ScannedPage } from "@/utils/invoice-match";
+import { splitTotal } from "@/utils/split-line";
+import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
+import { Button, Modal, ModalContent, Progress } from "@heroui/react";
+import { IconArrowLeft, IconCheck, IconPhoto, IconX } from "@tabler/icons-react";
+import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+
+const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
+
+const single = (l: OrderLine) => (l.cost && linePieces(l) ? l.cost / linePieces(l)! : null);
+const hasDoubt = (l: OrderLine, b: BusinessBranch) => l.cost_doubt?.[b] !== undefined && !!l.cost;
+/** A row that still needs her: no product, only a guess, or a cost the paper contradicts. */
+export const asks = (l: OrderLine, b: BusinessBranch) => !l.links[b] || !!l.suggested?.[b] || hasDoubt(l, b);
+
+/**
+ * The invoice's rows as a form, one at a time: what the paper says, the choices, and on to the next. The rows memory
+ * already knows are only listed at the end. Choices are saved at once, as on the cards (`give` is theirs).
+ */
+export default function InvoiceWizard({ order, branch: b, give, onClose }: { order: PurchaseOrder; branch: BusinessBranch; give: (line: OrderLine, code: string, name: string, fresh: boolean) => void; onClose: () => void }) {
+  const lines = order.lines.filter((l) => (l.qty[b] ?? 0) > 0);
+  const { snapshot } = useInventory(b);
+  // Fixed when she opens it, so "back" returns to what she just answered.
+  const [queue] = useState(() => lines.filter((l) => asks(l, b)).map((l) => l.id));
+  const [at, setAt] = useState(0);
+  // A row joined to another one (same product) is gone: the next one takes its place.
+  const rows = queue.flatMap((id) => lines.find((l) => l.id === id) ?? []);
+  const line: OrderLine | undefined = rows[at];
+  const [picking, setPicking] = useState<{ id: string; fresh: boolean } | null>(null);
+  const picked = picking && lines.find((l) => l.id === picking.id);
+  const [splitting, setSplitting] = useState(false);
+  const [pages, setPages] = useState<ScannedPage[]>([]);
+  const [paper, setPaper] = useState(false);
+  useEffect(() => {
+    authFetch(`/api/orders/${order.id}/invoice?branch=${b}`)
+      .then((r) => r.json())
+      .then((r) => r.success && setPages(r.done.filter((p: ScannedPage) => p.url)))
+      .catch(() => {});
+  }, [order.id, b]);
+
+  const productOf = (l: OrderLine) => snapshot?.products.find((p) => p.code === l.links[b]?.code);
+  const choose = (l: OrderLine, code: string, name: string, fresh: boolean) => {
+    give(l, code, name, fresh);
+    // Still there (not joined to another row): on to the next.
+    if (useOrderStore.getState().order!.lines.some((x) => x.id === l.id)) setAt((n) => n + 1);
+  };
+
+  const unlinked = lines.filter((l) => !l.links[b]).length;
+  const doubts = lines.filter((l) => hasDoubt(l, b)).length;
+
+  return (
+    <Modal isOpen onClose={onClose} hideCloseButton size="full" classNames={{ base: "m-0 h-dvh max-h-dvh sm:my-3 sm:h-[90dvh] sm:max-w-md sm:rounded-3xl" }}>
+      <ModalContent className="gap-3 overflow-hidden p-4">
+        <div className="flex shrink-0 items-center gap-2">
+          <Button isIconOnly size="sm" variant="light" aria-label="Fila anterior" isDisabled={at === 0} onPress={() => setAt((n) => Math.min(n, rows.length) - 1)}>
+            <IconArrowLeft size={20} />
+          </Button>
+          <Progress size="sm" color="success" aria-label="Filas revisadas" value={Math.min(at, rows.length)} maxValue={Math.max(rows.length, 1)} className="flex-1" />
+          <span className="text-xs tabular-nums text-soft-light">{line ? `${at + 1} de ${rows.length}` : "Resumen"}</span>
+          {pages.length > 0 && (
+            <Button isIconOnly size="sm" variant={paper ? "solid" : "light"} aria-label="Ver la factura" onPress={() => setPaper((v) => !v)}>
+              <IconPhoto size={20} />
+            </Button>
+          )}
+          <Button isIconOnly size="sm" variant="light" aria-label="Cerrar" onPress={onClose}>
+            <IconX size={20} />
+          </Button>
+        </div>
+
+        {paper ? (
+          // Pinch or scroll to read it; the button above goes back to the row.
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+            {pages.map((p, i) =>
+              p.pdf ? (
+                <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="rounded-xl bg-light/10 p-4 text-center text-sm">Abrir el PDF, página {i + 1}</a>
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p.url} src={p.url} alt={`Factura, página ${i + 1}`} className="w-full rounded-xl" />
+              ),
+            )}
+          </div>
+        ) : line ? (
+          <motion.div key={line.id} initial={{ opacity: 0, x: 32 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.18 }} className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="shrink-0 text-center">
+              <p className="text-xs text-soft-light">La factura dice</p>
+              <p className="text-2xl font-semibold">{line.description}</p>
+              <p className="text-sm text-soft-light">
+                {sayQty(line.qty[b]!, line.unit, linePieces(line))}
+                {line.cost ? ` · ${costOf(line, b)}` : ""}
+              </p>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+              {hasDoubt(line, b) ? (
+                <CostClash paper={line.cost_doubt![b]!} fromTotal={line.cost! / shown(line, b).n} unit={shown(line, b).unit} onPick={(v) => useOrderStore.getState().patchLine(line.id, { cost: Math.round(v * shown(line, b).n), cost_doubt: { ...line.cost_doubt, [b]: undefined } })} />
+              ) : line.links[b] ? (
+                <>
+                  <p className={`text-center text-sm ${line.suggested?.[b] ? "text-warning" : "text-success"}`}>{line.suggested?.[b] ? "¿Es este?" : "Quedó como"}</p>
+                  <div className={`rounded-2xl p-4 ${line.suggested?.[b] ? "bg-warning/10" : "bg-success/10"}`}>
+                    <p className="text-base">{productOf(line)?.name ?? line.links[b]!.name}</p>
+                    <p className="text-sm text-soft-light">
+                      {line.links[b]!.code}
+                      {productOf(line) ? ` · venta $${money.format(productOf(line)!.price)} · existencia ${money.format(productOf(line)!.stock)}` : ""}
+                    </p>
+                  </div>
+                  {!line.suggested?.[b] && <NameSync line={line} branch={b} />}
+                </>
+              ) : line.options?.[b] ? (
+                <ProductOptions branch={b} options={line.options[b]!} ambiguous={line.ambiguous?.[b]} onPick={(code, name) => choose(line, code, name, false)} />
+              ) : (
+                <p className="text-center text-sm text-soft-light">No hay sugerencias para esta fila.</p>
+              )}
+            </div>
+            {!hasDoubt(line, b) && (
+              <div className="flex shrink-0 flex-col gap-2">
+                {line.links[b] && (
+                  <Button color="success" className="h-14 text-base font-semibold" startContent={<IconCheck size={20} />} onPress={() => (line.suggested?.[b] ? choose(line, line.links[b]!.code, line.links[b]!.name, !!line.is_new?.[b]) : setAt((n) => n + 1))}>
+                    {line.suggested?.[b] ? "Sí, es este" : "Siguiente"}
+                  </Button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="flat" className="h-12" onPress={() => setPicking({ id: line.id, fresh: false })}>Es otro</Button>
+                  <Button variant="flat" className="h-12" onPress={() => setPicking({ id: line.id, fresh: true })}>Es nuevo</Button>
+                </div>
+                {!line.split && splitTotal(line, b).total > 1 && (
+                  <Button variant="light" size="sm" onPress={() => setSplitting(true)}>Son varios códigos (tallas, colores…)</Button>
+                )}
+                {asks(line, b) && (
+                  <Button variant="light" size="sm" onPress={() => setAt((n) => n + 1)}>Dejar para después</Button>
+                )}
+              </div>
+            )}
+          </motion.div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
+            <p className="shrink-0 text-center text-lg font-semibold">{unlinked || lines.some((l) => asks(l, b)) ? "Revisa lo que falta" : "Todo tiene su producto"}</p>
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+              {/* What still needs her goes first. Any row can be tapped to change its product. */}
+              {[...lines].sort((x, y) => Number(asks(y, b)) - Number(asks(x, b))).map((l) => {
+                const p = productOf(l);
+                const cheap = !!p && !!single(l) && p.price < single(l)!;
+                return (
+                  <button key={l.id} type="button" className={`shrink-0 rounded-xl px-3 py-2 text-left ${asks(l, b) ? "bg-warning/10" : "bg-success/10"}`} onClick={() => setPicking({ id: l.id, fresh: false })}>
+                    <span className="block text-xs text-soft-light">{l.description} · {sayQty(l.qty[b]!, l.unit, linePieces(l))}</span>
+                    <span className="block text-sm">{l.links[b] ? `${p?.name ?? l.links[b]!.name} · ${l.links[b]!.code}` : "Sin producto"}</span>
+                    {cheap && <span className="block text-xs text-warning">Se vende por menos del costo</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              className={`h-14 shrink-0 text-base font-semibold ${MAIN_BUTTON}`}
+              isDisabled={doubts > 0}
+              onPress={() => {
+                useOrderStore.getState().setStatus("SENT");
+                onClose();
+              }}
+            >
+              {doubts > 0 ? `Falta revisar ${doubts} ${doubts === 1 ? "costo" : "costos"}` : "Crear pedido"}
+            </Button>
+          </div>
+        )}
+
+        {/* Split, the row is gone and the next one takes its place. */}
+        {splitting && line && <SplitSheet line={line} branch={b} onClose={() => setSplitting(false)} />}
+        {picked && (
+          <CodeSheet
+            line={{ id: picked.id, description: picked.description }}
+            branch={b}
+            startNew={picking.fresh}
+            initialSearch={picked.search?.[b] ?? searchWords(picked.description)}
+            cost={picked.cost ? `Costo ${costOf(picked, b)}` : undefined}
+            single={single(picked)}
+            current={picked.links[b]}
+            price={picked.price}
+            onPick={(code, name, fresh, price) => {
+              if (price) useOrderStore.getState().patchLine(picked.id, { price });
+              const now = useOrderStore.getState().order!.lines.find((l) => l.id === picked.id)!;
+              // From the summary there is no next row to move to.
+              if (picked.id === line?.id) choose(now, code, name, fresh);
+              else give(now, code, name, fresh);
+            }}
+            onClose={() => setPicking(null)}
+          />
+        )}
+      </ModalContent>
+    </Modal>
+  );
+}
