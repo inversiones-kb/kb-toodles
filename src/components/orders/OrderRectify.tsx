@@ -3,7 +3,7 @@
 import LineName from "@/components/orders/LineName";
 import AdnNotes from "@/components/orders/AdnNotes";
 import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
-import { costOf } from "@/components/orders/InvoiceDraft";
+import InvoiceDraft, { costOf } from "@/components/orders/InvoiceDraft";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import LineData, { missingData } from "@/components/orders/LineData";
 import LoadedProducts from "@/components/orders/LoadedProducts";
@@ -504,8 +504,11 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
         </div>
       )}
 
-      {/* What is coming or being counted, to look at: she changes nothing here until the store finishes. */}
-      {(stage === "SENT" || stage === "ARRIVED") && mine.length > 0 && (
+      {/* An invoice's rows can still be given their product while the goods travel or are counted, as in the draft. */}
+      {(stage === "SENT" || stage === "ARRIVED") && mine.length > 0 && !!order.from_invoice?.[b] && <InvoiceDraft order={order} branch={b} sent locked={stage === "ARRIVED"} />}
+
+      {/* Any other order, to look at: she changes nothing here until the store finishes. */}
+      {(stage === "SENT" || stage === "ARRIVED") && mine.length > 0 && !order.from_invoice?.[b] && (
         <div className="flex flex-col gap-1">
           <p className="px-1 text-sm text-soft-light">Productos ({mine.length})</p>
           {mine.map((l) => (

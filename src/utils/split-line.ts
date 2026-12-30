@@ -41,6 +41,17 @@ export function splitLine(l: OrderLine, b: BusinessBranch, picks: Pick[], newId:
   return Object.values(rest.qty).some(Boolean) ? [rest, ...children] : children;
 }
 
+/**
+ * A quantity she corrects on a split row. With `id`, that code's share, and the row adds up to the new sum; without,
+ * the row's total of a "surtido", handed out evenly again.
+ */
+export function fixQty(group: OrderLine[], b: BusinessBranch, qty: number, id?: string): OrderLine[] {
+  const share = Math.floor(qty / group.length);
+  const lines = group.map((l, i) => ({ ...l, qty: { ...l.qty, [b]: id ? (l.id === id ? qty : l.qty[b]!) : share + (i < qty - share * group.length ? 1 : 0) } }));
+  const total = id ? lines.reduce((sum, l) => sum + l.qty[b]!, 0) : qty;
+  return lines.map((l) => ({ ...l, split: { ...l.split!, total } }));
+}
+
 /** The split row as one line again, to share it out another way. */
 export function joinSplit(group: OrderLine[], b: BusinessBranch): OrderLine {
   const [first] = group;

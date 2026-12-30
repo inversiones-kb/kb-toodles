@@ -40,7 +40,7 @@ export const orderLineSchema = z.object({
   /** Neither ordered nor on an invoice (found, or added by hand): its quantity is only what there is. */
   unbilled: perBranch(z.boolean()).optional(),
   /** The invoice row the line came from: giving it a product teaches the supplier's memory. */
-  source: perBranch(z.object({ invoice: z.string().max(60), id: z.string().max(80) })).optional(),
+  source: perBranch(z.object({ invoice: z.string().max(60), id: z.string().max(80), row: z.number().int().positive().optional(), ref: z.string().max(40).optional() })).optional(),
   /** The paper's unit price (pesos) when it does not give the row's total: she has to say the real cost. */
   cost_doubt: perBranch(z.number().nonnegative()).optional(),
   /** Invoice rows without a product yet: what it can be, and whether memory knows that text as several. */

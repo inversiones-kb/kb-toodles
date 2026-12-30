@@ -7,6 +7,7 @@ import { useCreating } from "@/lib/create-in-background";
 import InvoicePhotos, { useInvoicePages } from "@/components/orders/InvoicePhotos";
 import InvoiceWizard, { asks } from "@/components/orders/InvoiceWizard";
 import NameSync from "@/components/orders/NameSync";
+import QtyFix from "@/components/orders/QtyFix";
 import { CodeSheet } from "@/components/orders/LineData";
 import ProductOptions from "@/components/orders/ProductOptions";
 import SplitCard from "@/components/orders/SplitCard";
@@ -82,8 +83,9 @@ export function DraftProgress({ order }: { order: PurchaseOrder }) {
  * An order born from an invoice, before it goes to the store: one card per invoice row, each given its product here.
  * They are ordinary order lines, so every choice is saved at once.
  */
-export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrder; branch: BusinessBranch }) {
-  const lines = order.lines.filter((l) => (l.qty[b] ?? 0) > 0);
+export default function InvoiceDraft({ order, branch: b, sent = false, locked = false }: { order: PurchaseOrder; branch: BusinessBranch; /** The order already went to the store: no «Crear pedido». */ sent?: boolean; /** The goods are there: she only says which product each row is, so no count is lost. */ locked?: boolean }) {
+  // What the store added by itself has its own box, once the order went out.
+  const lines = order.lines.filter((l) => (l.qty[b] ?? 0) > 0 && !(sent && l.found?.[b]));
   const { snapshot } = useInventory(b);
   const creating = useCreating((s) => s.pending);
   const searching = useSearching((s) => s.ids);
@@ -106,7 +108,9 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
     const store = useOrderStore.getState();
     const all = store.order!.lines;
     const same = all.find((l) => l.id !== line.id && l.links[b]?.code === code && (l.qty[b] ?? 0) > 0);
-    if (same) {
+    // Joining two rows would throw away what the store already counted on one of them.
+    const counted = (l: OrderLine) => l.counted?.[b] !== undefined || !!l.photo?.[b];
+    if (same && !counted(same) && !counted(line)) {
       // A suggestion never joins two rows by itself.
       if (suggested) return;
       // Two rows of the invoice for one product: one line, adding up.
@@ -147,7 +151,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       {!!order.usd_rate && <Input type="number" inputMode="numeric" size="sm" label="Factura en dólares: tasa (pesos por dólar)" className="shrink-0" value={rate} onValueChange={setRate} onBlur={applyRate} />}
       {/* A quiet way in: the screen already has its one main button. */}
-      {pending > 0 && (
+      {pending > 0 && !locked && (
         <Button size="sm" variant="light" className="shrink-0 self-end text-soft-light" endContent={<IconChevronRight size={16} />} onPress={() => setOneByOne(true)}>
           Ver una por una
         </Button>
@@ -173,6 +177,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                 onPick={setPicking}
                 onShare={() => setSplitting({ line: l, group })}
                 onPrice={() => setPricing(l.split!.id)}
+                locked={locked}
                 onEdited={(code, now) => setEdited((v) => ({ ...v, [code]: now }))}
               />
             );
@@ -185,15 +190,17 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                 <p className="text-sm">
                   <LineName line={l} branch={b} />
                 </p>
-                <p className="text-xs text-soft-light">
-                  {sayQty(l.qty[b]!, l.unit, linePieces(l))}
+                <div className="text-xs text-soft-light">
+                  {locked ? sayQty(l.qty[b]!, l.unit, linePieces(l)) : <QtyFix value={l.qty[b]! * shown(l, b).n} text={sayQty(l.qty[b]!, l.unit, linePieces(l))} onSave={(v) => useOrderStore.getState().patchLine(l.id, { qty: { ...l.qty, [b]: v / shown(l, b).n } })} />}
                   {shown(l, b).unit !== "und" && (linePieces(l) ?? 0) > 1 ? ` · ${money.format(l.qty[b]! * linePieces(l)!)} und` : ""}
-                </p>
+                </div>
                 {!!l.cost && <Cost line={l} branch={b} />}
               </div>
-              <Button isIconOnly size="sm" variant="light" aria-label={`Quitar ${l.description}`} onPress={() => useOrderStore.getState().removeLine(l.id)}>
-                <IconX size={16} />
-              </Button>
+              {!locked && (
+                <Button isIconOnly size="sm" variant="light" aria-label={`Quitar ${l.description}`} onPress={() => useOrderStore.getState().removeLine(l.id)}>
+                  <IconX size={16} />
+                </Button>
+              )}
             </div>
             {doubt && (
               <CostClash paper={l.cost_doubt![b]!} fromTotal={l.cost! / shown(l, b).n} unit={shown(l, b).unit} onPick={(v) => useOrderStore.getState().patchLine(l.id, { cost: Math.round(v * shown(l, b).n), cost_doubt: { ...l.cost_doubt, [b]: undefined } })} />
@@ -237,7 +244,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
                 </Button>
               </>
             )}
-            {!doubt && !l.split && splitTotal(l, b).total > 1 && (
+            {!locked && !doubt && !l.split && splitTotal(l, b).total > 1 && (
               <Button size="sm" variant="light" className="text-soft-light" onPress={() => setSplitting({ line: l })}>
                 Son varios códigos (tallas, colores…)
               </Button>
@@ -246,7 +253,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         );
       })}
       {/* Where the thumb is. */}
-      <div className="sticky bottom-0 z-30 flex shrink-0 flex-col gap-1 lg:items-end bg-layer-2 pt-3 max-sm:-bottom-3 max-sm:-mx-3 max-sm:-mb-3 max-sm:p-3">
+      {!sent && <div className="sticky bottom-0 z-30 flex shrink-0 flex-col gap-1 lg:items-end bg-layer-2 pt-3 max-sm:-bottom-3 max-sm:-mx-3 max-sm:-mb-3 max-sm:p-3">
         <p className="text-center text-xs text-soft-light">
           {BUSINESS_BRANCH_MAP[b].title} lo contará cuando llegue.{unlinked > 0 && " Los productos que faltan puedes ponerlos después."}
         </p>
@@ -259,7 +266,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         >
           {doubts > 0 ? `Falta revisar ${doubts} ${doubts === 1 ? "costo" : "costos"}` : "Crear pedido"}
         </Button>
-      </div>
+      </div>}
 
       {splitting && <SplitSheet {...splitting} branch={b} onClose={() => setSplitting(null)} />}
       {pricing && <GroupPriceSheet lines={lines.filter((l) => l.split?.id === pricing)} branch={b} onClose={() => setPricing(null)} />}

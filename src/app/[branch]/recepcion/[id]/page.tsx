@@ -14,7 +14,7 @@ import AddFound from "@/components/reception/AddFound";
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import { canCount } from "@/utils/order-stage";
 
-type Line = { id: string; name: string; code: string; adn?: string; group: string; label: string; counted: number | null; recount: boolean; again?: boolean; found?: boolean; extra?: boolean; was?: string; photo: boolean; photo_url?: string; photo_at?: string; rephoto?: boolean; aside?: number; note?: string };
+type Line = { id: string; place?: string; name: string; code: string; adn?: string; group: string; label: string; counted: number | null; recount: boolean; again?: boolean; found?: boolean; extra?: boolean; was?: string; photo: boolean; photo_url?: string; photo_at?: string; rephoto?: boolean; aside?: number; note?: string };
 type Data = { order: { ref: string; supplier: string; stage: string; reception: { by: string; done: boolean; redo?: string[] } | null }; lines: Line[] };
 
 const post = (body: object): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -274,7 +274,10 @@ export default function ReceptionOrder() {
                   {retake && !failed && !sending && <IconCamera size={28} className="absolute text-warning" />}
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm leading-snug">{l.name}</p>
+                  <p className="text-sm leading-snug">
+                    {l.place && <span className="mr-1.5 rounded-md bg-primary/15 px-1.5 py-0.5 text-xs font-semibold text-primary">{l.place}</span>}
+                    {l.name}
+                  </p>
                   {/* A product that was not on the list: its code is what the label needs. */}
                   {l.adn && l.adn !== l.name && <p className="text-xs text-soft-light">{l.adn}</p>}
                   {/* Big: it is what he writes on the label. */}

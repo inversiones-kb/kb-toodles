@@ -34,7 +34,7 @@ const readSchema = z.object({
       moneda: text,
       total_factura: num,
       comentarios: text,
-      lineas: z.array(z.object({ cantidad: num, unidad: text, descripcion: text, precio_unitario: num, total_linea: num, piezas: num, fila: num, dudoso: z.boolean().catch(false), nota: text })),
+      lineas: z.array(z.object({ cantidad: num, unidad: text, descripcion: text, referencia: text, precio_unitario: num, total_linea: num, piezas: num, fila: num, dudoso: z.boolean().catch(false), nota: text })),
     }),
   ),
 });
@@ -137,7 +137,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     console.error("Invoice read failed", error);
     return fail("No se pudo leer la factura. Toma la foto de nuevo, con buena luz.", 502);
   }
-  const found = read.facturas.flatMap((f) => f.lineas).filter((l) => l.descripcion && (l.cantidad ?? 0) > 0);
+  // `row` is the place on the paper, counted before unreadable rows are dropped.
+  const found = read.facturas.flatMap((f) => f.lineas).map((l, i) => ({ ...l, row: i + 1 })).filter((l) => l.descripcion && (l.cantidad ?? 0) > 0);
   if (!found.length) return fail("No se ven productos en la foto.", 422);
 
   // Memory: how this supplier wrote a product on earlier invoices, and which code it was.
@@ -206,6 +207,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return {
       invoice: doc.id,
       id: l.id,
+      row: found[i].row,
+      ...(found[i].referencia ? { ref: found[i].referencia!.slice(0, 40) } : {}),
       descripcion: l.descripcion,
       cantidad: l.cantidad!,
       unidad: lineUnit(l),

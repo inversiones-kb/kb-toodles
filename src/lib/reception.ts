@@ -1,3 +1,4 @@
+import { invoicePlace } from "@/utils/invoice-place";
 import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
@@ -23,6 +24,8 @@ export async function receptionEmployee(branch: unknown, docNumber: unknown) {
 export const factorOf = (l: OrderLine) => piecesPerUnit(l) ?? (canonicalUnit(l.unit) === "und" ? 1 : null);
 
 export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
+  // More than one page: the row alone does not say where to look.
+  const pages = [...new Set(order.lines.flatMap((l) => l.source?.[branch]?.invoice ?? []))];
   return order.lines
     .filter((l) => (l.qty[branch] ?? 0) > 0)
     .map((l) => {
@@ -30,6 +33,8 @@ export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
       const got = l.recount?.[branch] || l.counted?.[branch] === undefined ? undefined : l.counted[branch]! + (l.merged?.[branch] ?? 0);
       return {
         id: l.id,
+        /** Where it is on the paper: the supplier's reference, or else the row number. */
+        place: invoicePlace(l.source?.[branch], pages),
         name: cleanName(l.description || l.links[branch]?.name || "Sin descripción"),
         code: l.links[branch]?.code ?? "",
         /** ADN's name of that code: what he recognizes it by. */

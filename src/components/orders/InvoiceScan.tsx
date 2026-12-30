@@ -241,7 +241,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
       added.add(lines.length);
       lines.push({
         id: crypto.randomUUID(), description: r.descripcion, group: "", links: r.product ? { [b]: r.product } : {}, qty: { [b]: r.cantidad },
-        unit: canonicalUnit(r.unidad) || "und", pieces_per_unit: r.piezas, note: "", cost, ...(r.options && !r.product ? { options: { [b]: r.options }, ambiguous: { [b]: !!r.ambiguous } } : {}), ...(r.search && !r.product ? { search: { [b]: r.search } } : {}), ...(r.stated ? { cost_doubt: { [b]: Math.round(r.stated * perDollar) } } : {}), source: { [b]: { invoice: r.invoice, id: r.id } },
+        unit: canonicalUnit(r.unidad) || "und", pieces_per_unit: r.piezas, note: "", cost, ...(r.options && !r.product ? { options: { [b]: r.options }, ambiguous: { [b]: !!r.ambiguous } } : {}), ...(r.search && !r.product ? { search: { [b]: r.search } } : {}), ...(r.stated ? { cost_doubt: { [b]: Math.round(r.stated * perDollar) } } : {}), source: { [b]: { invoice: r.invoice, id: r.id, ...(r.row ? { row: r.row } : {}), ...(r.ref ? { ref: r.ref } : {}) } },
       });
     }
     if (usd) store.patchOrder({ usd_rate: perDollar });

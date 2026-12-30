@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OrderLine } from "../validations/purchase-order.validations";
 import { settleMix, splitAgain, splitLine } from "./split-line";
-import { splitCounted } from "./split-line";
+import { fixQty, splitCounted } from "./split-line";
 
 const row: OrderLine = { id: "r", description: "camisilla", group: "", links: {}, qty: { "la-fria": 71 }, unit: "und", note: "", cost: 5500 };
 let n = 0;
@@ -42,4 +42,14 @@ test("in the review the codes arrive already counted and no counted code is drop
   // Six came where the invoice says two: both codes stay, the difference shows.
   const done = settleMix(splitCounted(made, "la-fria", { "1": 3, "2": 3 }, row), "la-fria");
   assert.deepEqual(done.map((l) => [l.counted!["la-fria"], l.qty["la-fria"], l.photo!["la-fria"]]), [[3, 1, "p.jpg"], [3, 1, "p.jpg"]]);
+});
+
+test("a misread quantity is corrected on a split row", () => {
+  const mix = fixQty(splitLine(row, "la-fria", picks(null, null), id), "la-fria", 61);
+  assert.deepEqual(qtys(mix), [31, 30]);
+  assert.equal(mix[0].split!.total, 61);
+  const told = splitLine(row, "la-fria", picks(40, 31), id);
+  const fixed = fixQty(told, "la-fria", 30, told[1].id);
+  assert.deepEqual(qtys(fixed), [40, 30]);
+  assert.equal(fixed[0].split!.total, 70);
 });

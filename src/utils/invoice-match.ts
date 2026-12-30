@@ -7,6 +7,9 @@ export type InvoiceRow = {
   invoice: string;
   id: string;
   descripcion: string;
+  /** Its place on the paper and the supplier's own code, so the store can find it. */
+  row?: number;
+  ref?: string;
   cantidad: number;
   unidad: string;
   /** Pieces in one unit of the row, when the invoice (or an earlier one) says so. */
