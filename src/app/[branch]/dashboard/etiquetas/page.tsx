@@ -17,8 +17,8 @@ const ROWS_PER_PAGE = 4;
 const pageHeight = (rowGap: number) => ROWS_PER_PAGE * LABEL_H + (ROWS_PER_PAGE - 1) * rowGap;
 const STORE_TITLE: Record<BusinessBranch, string> = { "la-fria": "El Smilazo de la Fría", colon: "El Smilazo de Colón" };
 /** Paper measures in mm, adjusted by printing a test and remembered on this computer. */
-const FIT = { gap: 2, left: 2, top: 0, rowGap: 3 };
-const FIT_LABELS: Record<keyof typeof FIT, string> = { gap: "Espacio entre etiquetas", left: "Margen izquierdo", top: "Bajar contenido", rowGap: "Espacio entre filas" };
+const FIT = { gap: 2, left: 2, top: -1, rowGap: 3 };
+const FIT_LABELS: Record<keyof typeof FIT, string> = { gap: "Espacio entre etiquetas", left: "Margen izquierdo", top: "Bajar (negativo sube)", rowGap: "Espacio entre filas" };
 
 function Barcode({ code }: { code: string }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -42,7 +42,7 @@ function Strip({ rows, title, fit, paged }: { rows: LabelRow[]; title: string; f
         <div
           key={i}
           className="flex overflow-hidden bg-white text-black [print-color-adjust:exact]"
-          style={{ width: `${width}mm`, height: `${LABEL_H}mm`, flexShrink: 0, paddingLeft: `${fit.left}mm`, paddingTop: `${fit.top}mm`, gap: `${fit.gap}mm`, fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
+          style={{ width: `${width}mm`, height: `${LABEL_H}mm`, flexShrink: 0, paddingLeft: `${fit.left}mm`, position: "relative", top: `${fit.top}mm`, gap: `${fit.gap}mm`, fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
         >
           {"separator" in row
             ? [row.separator.code, row.separator.name, `${row.separator.qty} und`].map((text, k) => (
