@@ -57,6 +57,8 @@ One run = one order + one store. Answer the owner in simple Spanish. Run every c
 
 ## Remote keyboard
 
+Products marked new may already exist in ADN (La Fría: the app creates them, 2026-12-29): look the code up by SELECT first and create only what is missing.
+
 Spanish layout, Shift / Ctrl / CapsLock are not forwarded. `Ñ` = type `:`; `/` = key NumpadDivide; `-` = key NumpadSubtract; `+` = key NumpadAdd. Names with `"` cannot be typed: create without it and set the name with `adn-names.ts`.
 
 Screen coordinates differ between servers and window sizes: take a screenshot and click what you see.

@@ -1,5 +1,6 @@
 "use client";
 
+import AdnEdit from "@/components/orders/AdnEdit";
 import CostClash from "@/components/orders/CostClash";
 import { CodeSheet } from "@/components/orders/LineData";
 import ProductOptions from "@/components/orders/ProductOptions";
@@ -78,6 +79,8 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
   const { snapshot } = useInventory(b);
   const [picking, setPicking] = useState<OrderLine | null>(null);
   const [rate, setRate] = useState(String(order.usd_rate ?? ""));
+  // What she just changed in ADN, over the inventory loaded before.
+  const [edited, setEdited] = useState<Record<string, { name: string; price: number }>>({});
   const unlinked = lines.filter((l) => !l.links[b]).length;
   // A cost the paper contradicts changes the invoice's total: it is answered before the order is made.
   const doubts = lines.filter((l) => l.cost_doubt?.[b] !== undefined && !!l.cost).length;
@@ -132,7 +135,8 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         const guess = !!link && !!l.suggested?.[b];
         // The cost is asked first, alone.
         const doubt = l.cost_doubt?.[b] !== undefined && !!l.cost;
-        const price = link && snapshot?.products.find((p) => p.code === link.code)?.price;
+        const inAdn = link && (edited[link.code] ?? snapshot?.products.find((p) => p.code === link.code));
+        const price = inAdn?.price;
         return (
           <div key={l.id} className={`flex shrink-0 flex-col gap-2 rounded-2xl p-3 ${doubt ? "bg-orange-500/10" : !link ? (l.options?.[b] ? "bg-warning/10" : "bg-light/5") : guess ? "bg-warning/10" : "bg-success/10"}`}>
             <div className="flex items-start gap-2">
@@ -154,12 +158,18 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
             {doubt ? null : link ? (
               <>
                 <button type="button" className="w-full rounded-xl bg-light/10 px-3 py-2 text-left text-sm" onClick={() => setPicking(l)}>
-                  {link.name}
+                  {inAdn?.name ?? link.name}
                   <span className="block text-xs text-soft-light">
                     {link.code}
                     {price ? ` · venta $${money.format(price)}` : ""}
                   </span>
                 </button>
+                {!guess && inAdn && (
+                  <AdnEdit key={link.code} branch={b} code={link.code} name={inAdn.name} price={inAdn.price} onDone={(name, newPrice) => {
+                    setEdited((v) => ({ ...v, [link.code]: { name, price: newPrice } }));
+                    useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code: link.code, name } }, price: newPrice });
+                  }} />
+                )}
                 {guess && (
                   <div className="grid grid-cols-2 gap-2">
                     <Button size="sm" variant="flat" onPress={() => setPicking(l)}>Es otro</Button>
@@ -181,7 +191,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         );
       })}
       {/* Where the thumb is. */}
-      <div className="sticky -bottom-3 z-30 -mx-3 -mb-3 flex shrink-0 flex-col gap-1 bg-layer-2 p-3">
+      <div className="sticky bottom-0 z-30 flex shrink-0 flex-col gap-1 bg-layer-2 pt-3 max-sm:-bottom-3 max-sm:-mx-3 max-sm:-mb-3 max-sm:p-3">
         <p className="text-center text-xs text-soft-light">
           {BUSINESS_BRANCH_MAP[b].title} lo contará cuando llegue.{unlinked > 0 && " Los productos que faltan puedes ponerlos después."}
         </p>
@@ -196,7 +206,7 @@ export default function InvoiceDraft({ order, branch: b }: { order: PurchaseOrde
         </Button>
       </div>
 
-      {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} onPick={(code, name, fresh) => give(picking, code, name, fresh)} onClose={() => setPicking(null)} />}
+      {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} price={picking.price} onPick={(code, name, fresh, price) => { give(picking, code, name, fresh); if (price) useOrderStore.getState().patchLine(picking.id, { price }); }} onClose={() => setPicking(null)} />}
     </div>
   );
 }

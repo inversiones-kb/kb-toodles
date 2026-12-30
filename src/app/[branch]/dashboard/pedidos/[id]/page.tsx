@@ -187,8 +187,8 @@ export default function OrderEditorPage() {
 
   return (
     <main className="flex gap-5 h-full">
-      <section className="w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-3 min-h-0 max-sm:overflow-y-auto max-sm:overflow-x-hidden print:h-auto print:bg-transparent print:p-0">
-        <div className="sticky top-0 z-30 flex flex-col gap-3 max-sm:-top-3 max-sm:-mx-3 max-sm:-mt-3 max-sm:bg-layer-2 max-sm:p-3 print:hidden">
+      <section className={`w-full h-full bg-layer-2 rounded-3xl p-3 flex flex-col gap-3 min-h-0 max-sm:overflow-y-auto max-sm:overflow-x-hidden print:h-auto print:bg-transparent print:p-0 ${!isDraft && !fixing ? "overflow-y-auto" : ""}`}>
+        <div className="sticky -top-3 z-30 -mx-3 -mt-3 flex shrink-0 flex-col gap-3 bg-layer-2 p-3 sm:rounded-t-3xl print:hidden">
           {/* Discreet identification: who, which invoice, where it stands. Fields only while the draft is open. */}
           <div className="flex items-center gap-2">
             <Button as={BranchLink} href="/dashboard/pedidos" isIconOnly size="sm" variant="flat" aria-label="Volver a los pedidos" className="shrink-0">

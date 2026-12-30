@@ -4,6 +4,7 @@ import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
 import { costOf } from "@/components/orders/InvoiceDraft";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import LineData, { missingData } from "@/components/orders/LineData";
+import LoadedProducts from "@/components/orders/LoadedProducts";
 import useReceptionSignal from "@/hooks/useReceptionSignal";
 import Photo from "@/components/reception/Photo";
 import { authFetch } from "@/lib/auth-fetch";
@@ -476,7 +477,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
             <div key={l.id} className="flex items-center gap-3 rounded-2xl bg-light/5 p-3 text-sm">
               <div className="min-w-0 flex-1">
                 <p>{cleanName(l.description)}</p>
-                <p className="text-xs text-soft-light">{[l.links[b]?.code, l.cost ? `costo ${costOf(l, b)}` : ""].filter(Boolean).join(" · ")}</p>
+                <p className="text-xs text-soft-light">{[l.links[b] ? `${l.links[b]!.code} ${l.links[b]!.name}` : "", l.cost ? `costo ${costOf(l, b)}` : ""].filter(Boolean).join(" · ")}</p>
               </div>
               <span className="shrink-0 text-soft-light">{sayQty(l.qty[b]!, l.unit, linePieces(l))}</span>
             </div>
@@ -544,7 +545,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
       {(stage === "REVIEWED" || stage === "LOADED") && (
         <>
           <div className="-mt-2 flex items-center justify-between gap-2">
-            <p className="text-xs text-soft-light">Revisado el {day(order.reviewed?.[b]?.at)}</p>
+            <p className="text-xs text-soft-light">{order.reviewed?.[b]?.at ? `Revisado el ${day(order.reviewed[b]!.at)}` : ""}</p>
             {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
           </div>
           {stage === "REVIEWED" ? (
@@ -561,29 +562,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
               <Button size="sm" variant="light" className="self-end" onPress={copy}>Copiar lista</Button>
             </div>
           )}
-          <div className="mt-1 flex items-baseline justify-between gap-2 px-1">
-            <p className="text-xs text-soft-light">Productos ({mine.length})</p>
-            {stage === "REVIEWED" && pendingData > 0 && <p className="text-xs text-warning">{pendingData === 1 ? "Falta 1 dato" : `Faltan ${pendingData} datos`}</p>}
-          </div>
-          {/* Once in ADN the data is history: shown, not edited. */}
-          <div inert={stage === "LOADED"} className="flex flex-col divide-y divide-light/10 rounded-xl bg-layer-3 px-3">
-            {mine.map((l) => {
-              const got = gotUnits(l, b);
-              const ordered = expectedUnits(l, b, false);
-              return (
-                <div key={l.id} className="flex flex-col gap-1.5 py-2 text-sm">
-                  <p className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate">{cleanName(l.description)}</span>
-                    {/* Only what did not arrive as ordered says so. */}
-                    {got !== ordered && <span className="shrink-0 text-xs text-soft-light">Pedimos {ordered ?? "?"}</span>}
-                    <b className={got !== ordered ? "text-warning" : ""}>{got}</b>
-                  </p>
-                  {l.receipt_note && <p className="text-xs text-warning">{l.receipt_note}</p>}
-                  <LineData line={l} branch={b} />
-                </div>
-              );
-            })}
-          </div>
+          <LoadedProducts lines={mine} branch={b} gotUnits={gotUnits} locked={stage === "LOADED"} pendingData={stage === "REVIEWED" ? pendingData : 0} />
         </>
       )}
 
@@ -637,7 +616,7 @@ export default function OrderRectify({ order }: { order: PurchaseOrder }) {
   }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto max-sm:flex-none max-sm:overflow-visible">
+    <div className="flex shrink-0 flex-col gap-3">
       {stores.length > 0 && (
         <Tabs fullWidth selectedKey={tab} onSelectionChange={(k) => setTab(k as BusinessBranch)} aria-label="Tienda" classNames={{ base: "shrink-0", tab: "h-auto py-1.5" }}>
           {BUSINESS_BRANCHES.map((b) => (

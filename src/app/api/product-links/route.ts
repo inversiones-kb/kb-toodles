@@ -42,15 +42,17 @@ export async function POST(request: Request) {
   }
 }
 
-// DELETE /api/product-links {colon: code} — undoes the decision about that Colón product.
+// DELETE /api/product-links {colon: code} or {"la-fria": code} — undoes the decision about that product.
 export async function DELETE(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) {
     return NextResponse.json({ success: false, message: "No autorizado" }, { status: 401 });
   }
   const body = await request.json().catch(() => null);
-  if (typeof body?.colon !== "string" || !body.colon) {
+  const branch = body?.colon ? "colon" : "la-fria";
+  const code: unknown = body?.[branch];
+  if (typeof code !== "string" || !code) {
     return NextResponse.json({ success: false, message: "Datos inválidos" }, { status: 400 });
   }
-  const removed = await removeLink("colon", body.colon);
+  const removed = await removeLink(branch, code);
   return NextResponse.json({ success: removed, message: removed ? undefined : "Ese enlace ya no existe" }, { status: removed ? 200 : 404 });
 }

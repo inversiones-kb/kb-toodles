@@ -1,6 +1,6 @@
-/** Bottom sheet of the warehouse screens: HeroUI's Modal with these props. */
+/** A bottom sheet on a phone, a centered modal on a computer: HeroUI's Modal with these props. */
 export const SHEET = {
-  placement: "bottom",
+  placement: "bottom-center",
   backdrop: "blur",
   // The default spring of the modal feels slow on a phone.
   motionProps: {

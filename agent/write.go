@@ -5,6 +5,7 @@ package main
 //	POST /write/arm  {minutes, ts, sig}               opens (or with 0 closes) the write window
 //	POST /write      {sql, params, mode, max_rows,    runs ONE UPDATE/INSERT, signed by the app
 //	                  ts, sig}
+//	POST /write/batch {statements, ts, sig}           several of them, all or nothing
 //
 // Barriers: writes are closed unless a signed /write/arm opened a window (max 60
 // min, memory only: a restart closes it); same api_key + HMAC as /query, over a
@@ -78,7 +79,12 @@ func checkWrite(r writeRequest, secret string, now time.Time) error {
 	if r.MaxRows < 1 || r.MaxRows > hardMaxRows {
 		return fmt.Errorf("max_rows must be 1 to %d", hardMaxRows)
 	}
-	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.SQL), ";"))
+	return checkStatement(r.SQL)
+}
+
+// checkStatement: one UPDATE or INSERT, nothing destructive.
+func checkStatement(sqlText string) error {
+	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sqlText), ";"))
 	l := strings.ToLower(s)
 	if strings.Contains(s, ";") {
 		return errors.New("multiple statements not allowed")
@@ -193,6 +199,99 @@ func handleWrite(db *sql.DB, apiKey, secret, logPath string) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"success": true, "mode": req.Mode, "affected": affected, "last_insert_id": lastID})
+	}
+}
+
+// POST /write/batch {statements:[{sql,params,rows}], ts, sig}: several UPDATE/INSERT in ONE transaction,
+// for things ADN keeps in more than one table (a new product is seven). Same barriers as /write; each
+// statement must affect exactly `rows` rows or nothing is kept.
+const maxBatch = 20
+
+type batchRequest struct {
+	Statements json.RawMessage `json:"statements"` // raw: the signature covers these exact bytes
+	TS         int64           `json:"ts"`
+	Sig        string          `json:"sig"`
+}
+
+type statement struct {
+	SQL    string `json:"sql"`
+	Params []any  `json:"params"`
+	Rows   int64  `json:"rows"`
+}
+
+func checkBatch(r batchRequest, secret string, now time.Time) ([]statement, error) {
+	if err := verifySig(secret, r.TS, "batch", r.Statements, r.Sig, now); err != nil {
+		return nil, err
+	}
+	var list []statement
+	if err := json.Unmarshal(r.Statements, &list); err != nil {
+		return nil, errors.New("statements must be a JSON array")
+	}
+	if len(list) < 1 || len(list) > maxBatch {
+		return nil, fmt.Errorf("1 to %d statements", maxBatch)
+	}
+	for _, s := range list {
+		if err := checkStatement(s.SQL); err != nil {
+			return nil, err
+		}
+		if s.Rows < 1 || s.Rows > hardMaxRows {
+			return nil, fmt.Errorf("rows must be 1 to %d", hardMaxRows)
+		}
+	}
+	return list, nil
+}
+
+func handleBatch(db *sql.DB, apiKey, secret, logPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !authed(w, r, apiKey) {
+			return
+		}
+		var req batchRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		list, err := checkBatch(req, secret, time.Now())
+		if err != nil {
+			writeJSONError(w, http.StatusForbidden, err.Error())
+			return
+		}
+
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if !time.Now().Before(armedUntil) {
+			writeJSONError(w, http.StatusLocked, "writes are closed: arm them first")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer tx.Rollback()
+		for i, s := range list {
+			res, err := tx.ExecContext(ctx, s.SQL, s.Params...)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("statement %d: %v (rolled back)", i+1, err))
+				return
+			}
+			if n, _ := res.RowsAffected(); n != s.Rows {
+				writeJSONError(w, http.StatusConflict, fmt.Sprintf("statement %d affects %d rows, expected %d: rolled back", i+1, n, s.Rows))
+				return
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, s := range list {
+			params, _ := json.Marshal(s.Params)
+			appendLog(logPath, writeRequest{SQL: s.SQL, Params: params}, s.Rows)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"success": true})
 	}
 }
 

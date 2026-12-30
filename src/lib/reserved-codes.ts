@@ -5,8 +5,9 @@ import type { BusinessBranch } from "@/types/businessBranch.types";
 // catalog's highest code already covers it, and until then no other new product of the department gets it.
 const COLLECTION = "reserved_codes";
 
-export async function reservedCodes(branch: BusinessBranch, prefix: string) {
-  const snap = await adminDb!.collection(COLLECTION).where("branch", "==", branch).where("dept", "==", prefix).get();
+export async function reservedCodes(branch: BusinessBranch, prefix?: string) {
+  const all = adminDb!.collection(COLLECTION).where("branch", "==", branch);
+  const snap = await (prefix ? all.where("dept", "==", prefix) : all).get();
   return snap.docs.map((d) => d.data().code as string);
 }
 

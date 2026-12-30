@@ -169,11 +169,11 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
     const made = { ...base, links: { ...base.links, [b]: product }, is_new: { ...base.is_new, [b]: fresh }, qty: { ...base.qty, [b]: 1 } };
     return { id: made.id, made };
   };
-  const add = (row: InvoiceRow, code: string, name: string, fresh: boolean) => {
+  const add = (row: InvoiceRow, code: string, name: string, fresh: boolean, price?: number) => {
     // `join`: memory knows which line it is, but not this store's code yet.
     const join = order.lines.find((l) => l.id === row.join && !l.links[b]);
     const { id, made } = lineFor(row, { code, name }, fresh, lines, join);
-    if (made) setExtras((all) => [...all, made]);
+    if (made) setExtras((all) => [...all, price ? { ...made, price } : made]);
     change(row, { line: id, how: null });
   };
   /** The rows that are none of the lines join the order without a product: she gives it to each one later. */
@@ -620,7 +620,7 @@ export default function InvoiceScan({ order, branch: b, label = "Escanear factur
         </Modal>
       )}
 
-      {adding && <CodeSheet line={{ id: adding.id, description: adding.descripcion }} branch={b} initialSearch={searchWords(adding.descripcion)} single={adding.total !== null && (rowPieces(adding) ?? (adding.unidad === "und" ? 1 : null)) ? (adding.total * pesos) / (adding.cantidad * (rowPieces(adding) ?? 1)) : null} cost={adding.total !== null ? `Costo $${money.format((adding.total * pesos) / (adding.cantidad * (rowPieces(adding) ?? 1)))} /${rowPieces(adding) ? "und" : adding.unidad}` : undefined} onPick={(code, name, fresh) => add(adding, code, name, fresh)} onClose={() => setAdding(null)} />}
+      {adding && <CodeSheet line={{ id: adding.id, description: adding.descripcion }} branch={b} initialSearch={searchWords(adding.descripcion)} single={adding.total !== null && (rowPieces(adding) ?? (adding.unidad === "und" ? 1 : null)) ? (adding.total * pesos) / (adding.cantidad * (rowPieces(adding) ?? 1)) : null} cost={adding.total !== null ? `Costo $${money.format((adding.total * pesos) / (adding.cantidad * (rowPieces(adding) ?? 1)))} /${rowPieces(adding) ? "und" : adding.unidad}` : undefined} onPick={(code, name, fresh, price) => add(adding, code, name, fresh, price)} onClose={() => setAdding(null)} />}
 
       {conflicts && (
         // Closing it keeps the invoice's figures (and whatever she already changed).

@@ -23,6 +23,14 @@
   outline: 1px solid #f00;
 } */
 
+/* The dashboard is exactly one screen tall and scrolls inside its panels: the page itself never does (the hidden
+   helpers that modals leave at the end of the body would otherwise give it a second scrollbar). */
+@media screen and (min-width: 640px) {
+  html:has([data-app-shell]) {
+    overflow: hidden;
+  }
+}
+
 .scrollbar-gutter {
   scrollbar-gutter: stable both-edges;
 }

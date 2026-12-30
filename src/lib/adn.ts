@@ -82,6 +82,12 @@ async function signedPost(branch: BusinessBranch, path: string, scope: string, p
 export const adnArmWrites = (branch: BusinessBranch, minutes: number) =>
   signedPost(branch, "/write/arm", `arm|${minutes}`, "[]", `"minutes":${minutes}`) as Promise<{ armed: boolean; armed_until: string }>;
 
+/** Several UPDATE/INSERT in one transaction (agent POST /write/batch): each must affect exactly `rows`, or nothing is kept. */
+export const adnWriteBatch = (branch: BusinessBranch, statements: { sql: string; params: (string | number | null)[]; rows: number }[]) => {
+  const json = JSON.stringify(statements);
+  return signedPost(branch, "/write/batch", "batch", json, `"statements":${json}`);
+};
+
 export const adnWrite = (
   branch: BusinessBranch,
   sql: string,

@@ -27,6 +27,18 @@ async function download(branch: BusinessBranch): Promise<Snapshot> {
   return snapshot;
 }
 
+/** After writing a product to ADN: every screen opened from here on shows it, without loading the catalog again. */
+export function patchInventory(branch: BusinessBranch, code: string, change: Partial<InventoryProduct>) {
+  const snapshot = cache.get(branch);
+  if (snapshot) cache.set(branch, { ...snapshot, products: snapshot.products.map((p) => (p.code === code ? { ...p, ...change } : p)) });
+}
+
+/** A product just created in ADN: searchable at once. */
+export function addToInventory(branch: BusinessBranch, product: InventoryProduct) {
+  const snapshot = cache.get(branch);
+  if (snapshot && !snapshot.products.some((p) => p.code === product.code)) cache.set(branch, { ...snapshot, products: [...snapshot.products, product] });
+}
+
 export default function useInventory(branch: BusinessBranch) {
   const [state, setState] = useState<{
     branch: BusinessBranch;

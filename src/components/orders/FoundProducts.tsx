@@ -41,10 +41,10 @@ export default function FoundProducts({ order, branch: b, photos }: { order: Pur
   const [picking, setPicking] = useState<OrderLine | null>(null);
   const [coding, setCoding] = useState<OrderLine | null>(null);
 
-  const asProduct = (line: OrderLine, code: string, name: string, fresh: boolean) => {
+  const asProduct = (line: OrderLine, code: string, name: string, fresh: boolean, price?: number) => {
     const same = listed.find((l) => l.links[b]?.code === code);
     if (same) return merge(line, same, b);
-    useOrderStore.getState().patchLine(line.id, { description: name, links: { ...line.links, [b]: { code, name } }, is_new: { ...line.is_new, [b]: fresh }, found: { ...line.found, [b]: false }, was: { ...line.was, [b]: line.description } });
+    useOrderStore.getState().patchLine(line.id, { description: name, links: { ...line.links, [b]: { code, name } }, is_new: { ...line.is_new, [b]: fresh }, found: { ...line.found, [b]: false }, was: { ...line.was, [b]: line.description }, ...(price ? { price } : {}) });
   };
 
   if (!found.length) return null;
@@ -82,7 +82,7 @@ export default function FoundProducts({ order, branch: b, photos }: { order: Pur
           </ModalContent>
         </Modal>
       )}
-      {coding && <CodeSheet line={{ id: coding.id, description: coding.description === "Producto sin nombre" ? "" : coding.description }} branch={b} onPick={(code, name, fresh) => asProduct(coding, code, name, fresh)} onClose={() => setCoding(null)} />}
+      {coding && <CodeSheet line={{ id: coding.id, description: coding.description === "Producto sin nombre" ? "" : coding.description }} branch={b} onPick={(code, name, fresh, price) => asProduct(coding, code, name, fresh, price)} onClose={() => setCoding(null)} />}
     </div>
   );
 }
@@ -90,9 +90,10 @@ export default function FoundProducts({ order, branch: b, photos }: { order: Pur
 /** Her own quick way to add a product that came without being on the order; the store counts it like the rest. */
 export function AddProduct({ order, branch: b }: { order: PurchaseOrder; branch: BusinessBranch }) {
   const [id, setId] = useState("");
-  const add = (code: string, name: string, fresh: boolean) => {
+  const add = (code: string, name: string, fresh: boolean, price?: number) => {
     if (onStore(order, b).some((l) => l.links[b]?.code === code)) return toast.error("Ese producto ya está en el pedido");
     const line: OrderLine = {
+      ...(price ? { price } : {}),
       id, description: name, group: "", links: { [b]: { code, name } }, is_new: { [b]: fresh }, qty: { [b]: 1 }, unit: "und", note: "", ordered: { [b]: 0 }, unbilled: { [b]: true },
       // Already counted the rest: only this one opens for the store.
       ...(order.reception?.[b] ? { recount: { [b]: true } } : {}),

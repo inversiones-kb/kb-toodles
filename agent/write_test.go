@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -73,3 +74,23 @@ func TestCheckArm(t *testing.T) {
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }
+
+func TestCheckBatch(t *testing.T) {
+	now := time.Now()
+	make := func(statements string) batchRequest {
+		return batchRequest{Statements: json.RawMessage(statements), TS: now.Unix(), Sig: sign("s", now.Unix(), "batch", []byte(statements))}
+	}
+	if _, err := checkBatch(make(`[{"sql":"INSERT INTO a SELECT 1","rows":1},{"sql":"update a set b=?","params":[1],"rows":1}]`), "s", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`[]`, `[{"sql":"DELETE FROM a","rows":1}]`, `[{"sql":"insert into a values(1)","rows":1},{"sql":"drop table a","rows":1}]`, `[{"sql":"update a set b=1"}]`} {
+		if _, err := checkBatch(make(bad), "s", now); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	signed := make(`[{"sql":"update a set b=1","rows":1}]`)
+	signed.Statements = json.RawMessage(`[{"sql":"update a set b=2","rows":1}]`)
+	if _, err := checkBatch(signed, "s", now); err == nil {
+		t.Fatal("accepted a changed batch")
+	}
+}

@@ -205,6 +205,7 @@ func main() {
 	if cfg.SigningSecret != "" {
 		logPath := filepath.Join(filepath.Dir(*configPath), "write.log")
 		http.HandleFunc("/write", handleWrite(db, cfg.APIKey, cfg.SigningSecret, logPath))
+		http.HandleFunc("/write/batch", handleBatch(db, cfg.APIKey, cfg.SigningSecret, logPath))
 		http.HandleFunc("/write/arm", handleArm(cfg.APIKey, cfg.SigningSecret))
 	}
 

@@ -26,6 +26,7 @@ export default function DashboardLayout({
   return (
     <RoleGuard allowedRoles={["ADMIN", "STORE_ADMIN"]}>
       <div
+        data-app-shell
         /* className={`${poppins.variable} gap-5 p-5 bg-background h-dvh text-light grid grid-cols-12`} */
         className={`${poppins.variable} gap-5 p-5 bg-background h-dvh text-light flex max-sm:flex-col-reverse print:block print:h-auto print:bg-white print:p-0 max-sm:has-[[data-chat]]:gap-0 max-sm:has-[[data-chat]]:p-0`}
       >

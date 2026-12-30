@@ -2,7 +2,7 @@
 
 import { FIELD } from "@/components/orders/fieldStyle";
 import { SHEET } from "@/components/reception/sheet";
-import useInventory from "@/hooks/useInventory";
+import useInventory, { addToInventory } from "@/hooks/useInventory";
 import { learnFromInvoice } from "@/lib/learn-invoice";
 import { linePieces } from "@/utils/invoice-match";
 import { authFetch } from "@/lib/auth-fetch";
@@ -10,11 +10,13 @@ import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
 import { categoryName, filterInventory } from "@/utils/inventory.utils";
 import { DEFAULT_RATE } from "@/utils/invoice-import";
+import { CREATES_IN_ADN } from "@/utils/new-products";
 import { canonicalUnit, cleanName, piecesPerUnit } from "@/utils/orders.utils";
+import { setPriceCode } from "@/utils/product-names";
 import { OrderLine } from "@/validations/purchase-order.validations";
 import { Autocomplete, AutocompleteItem, Button, Input, type InputProps, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
 import { IconBarcode, IconPlus, IconReceipt, IconTag } from "@tabler/icons-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NumericFormat, type NumericFormatProps } from "react-number-format";
 import { toast } from "sonner";
 
@@ -26,8 +28,8 @@ type Field = "code" | "cost" | "price";
 export const missingData = (l: OrderLine, b: BusinessBranch): Field[] => [...(l.links[b] ? [] : ["code" as const]), ...(l.cost == null ? ["cost" as const] : []), ...(l.price ? [] : ["price" as const])];
 
 
-/** Finds the product in the store's inventory, or reserves a code for a new one. Mounted only while open. */
-export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, onPick, onClose }: { line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; onPick: (code: string, name: string, fresh: boolean) => void; onClose: () => void }) {
+/** Finds the product in the store's inventory, or creates it (or holds its code) if it is new. Mounted only while open. */
+export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single, price, onPick, onClose }: { line: Pick<OrderLine, "id" | "description">; branch: BusinessBranch; initialSearch?: string; /** What one costs, to compare with the sale prices in the list. */ cost?: string; /** Cost of one single piece, when known: products sold for less are flagged. */ single?: number | null; /** The sale price the line already has. */ price?: number | null; /** `price`: the one a product was just created with. */ onPick: (code: string, name: string, fresh: boolean, price?: number) => void; onClose: () => void }) {
   const { snapshot, error } = useInventory(b);
   const products = snapshot?.products ?? [];
   const [search, setSearch] = useState(initialSearch);
@@ -38,8 +40,21 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
   const departments = [...new Set(products.map((p) => p.code.slice(0, 2)))].sort().map((key) => ({ key, name: `${key} ${categoryName(b, key)}` }));
   /** A new product's name as it will be in ADN: hers to correct before the code is held. */
   const [newName, setNewName] = useState(() => cleanName(l.description).toUpperCase());
-  const link = (code: string, name: string, fresh: boolean) => {
-    onPick(code, name, fresh);
+  const creates = CREATES_IN_ADN.includes(b);
+  const [sale, setSale] = useState(price ?? undefined);
+  // The code each department would give next, asked once when she says it is new: it can be told to the store right away.
+  const [next, setNext] = useState<Record<string, string | null>>();
+  useEffect(() => {
+    if (!isNew) return;
+    let live = true;
+    authFetch(`/api/orders/${useOrderStore.getState().order!.id}/new-code?branch=${b}`)
+      .then((r) => r.json())
+      .then((d) => live && d.success && setNext(d.codes))
+      .catch(() => {});
+    return () => void (live = false);
+  }, [b, isNew]);
+  const link = (code: string, name: string, fresh: boolean, sold?: number) => {
+    onPick(code, name, fresh, sold);
     onClose();
   };
   const reserve = async () => {
@@ -47,9 +62,13 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
     try {
       const orderId = useOrderStore.getState().order!.id;
       const name = newName.trim().toUpperCase();
-      const d = await authFetch(`/api/orders/${orderId}/new-code`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch: b, line_id: l.id, dept, name }) }).then((r) => r.json());
+      const d = await authFetch(`/api/orders/${orderId}/new-code`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch: b, line_id: l.id, dept, name, ...(creates ? { price: sale } : {}) }) }).then((r) => r.json());
       if (!d.success) return toast.error(d.message);
-      link(d.code, name, true);
+      if (creates) {
+        addToInventory(b, { code: d.code, name: d.name, price: sale!, stock: 0, entry_date: null, entry_qty: null, supplier: null, supplier_date: null });
+        toast.success(d.existed ? `Ya existía en ADN: ${d.code}` : `Creado en ADN: ${d.code} ${d.name}`);
+      }
+      link(d.code, d.name, true, creates ? sale : undefined);
     } catch {
       toast.error("Error de red");
     } finally {
@@ -66,12 +85,18 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
         </div>
         {isNew ? (
           <>
-            <Input label="Nombre del producto" value={newName} onValueChange={setNewName} classNames={{ inputWrapper: FIELD, input: "text-base" }} />
-            <Autocomplete label="Departamento" defaultItems={departments} selectedKey={dept} onSelectionChange={(k) => setDept(k === null ? null : String(k))}>
+            <Input label="Nombre del producto" value={newName} onValueChange={setNewName} description={creates && !!sale && !!newName.trim() ? setPriceCode(newName.trim().toUpperCase(), sale).name : undefined} classNames={{ inputWrapper: AMOUNT_FIELD, input: "text-base uppercase" }} />
+            <Autocomplete label="Departamento" description={dept ? (next ? next[dept] && `Código ${next[dept]}` : "Buscando código…") : undefined} defaultItems={departments} selectedKey={dept} onSelectionChange={(k) => setDept(k === null ? null : String(k))}>
               {(d) => <AutocompleteItem key={d.key}>{d.name}</AutocompleteItem>}
             </Autocomplete>
-            <Button color="success" className="h-12" isDisabled={!dept || !newName.trim()} isLoading={busy} onPress={reserve}>
-              Reservar código nuevo
+            {creates && (
+              <>
+                <Amount label="Precio de venta" startContent="$" value={sale ?? ""} onValueChange={(v) => setSale(v.floatValue)} classNames={{ inputWrapper: FIELD, input: "text-base" }} />
+                <p className="text-xs text-soft-light">Se crea ya mismo y no se puede borrar. Sale en la caja cuando se cargue su nota de recepción.</p>
+              </>
+            )}
+            <Button color="success" className="h-12 shrink-0" isDisabled={!dept || !newName.trim() || (creates && !sale)} isLoading={busy} onPress={reserve}>
+              {creates ? "Crear en ADN" : "Reservar código nuevo"}
             </Button>
             <Button variant="light" onPress={() => setIsNew(false)}>
               Volver a buscar
@@ -200,8 +225,8 @@ export default function LineData({ line: l, branch: b }: { line: OrderLine; bran
       {chip(IconBarcode, "Código", "code", l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
       {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : `$${money.format(l.cost)}`)}
       {chip(IconTag, "Venta", "price", l.price ? `$${money.format(l.price)}` : null)}
-      {open === "code" && <CodeSheet line={l} branch={b} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh) => {
-        useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false } });
+      {open === "code" && <CodeSheet line={l} branch={b} price={l.price} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
+        useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false }, ...(price ? { price } : {}) });
         learnFromInvoice(useOrderStore.getState().order!.id, l, b, { code, name });
       }} />}
       {open === "cost" && <AmountSheet title="Costo por" unit={unit} dollars name={cleanName(l.description)} rows={costRows} value={l.cost} onSave={(cost) => patch({ cost })} onClose={close} />}

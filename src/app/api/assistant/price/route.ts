@@ -30,6 +30,17 @@ const body = z.discriminatedUnion("action", [
       .min(1)
       .max(60),
   }),
+  // Name and price typed by hand on an order's row.
+  z.object({
+    action: z.literal("edit"),
+    proposalId,
+    branch: z.enum(BUSINESS_BRANCHES),
+    code: z.string().regex(/^\d{6}$/),
+    from: z.number().nonnegative(),
+    fromName: z.string(),
+    price: z.number().positive().max(10_000_000),
+    name: z.string().trim().min(1).max(80),
+  }),
   z.object({ action: z.literal("undo"), proposalId }),
 ]);
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
@@ -44,6 +55,7 @@ export async function POST(request: Request) {
   try {
     if (change.action === "undo") return NextResponse.json({ success: true, left: await undoPrice(uid, change.proposalId) });
     if (change.action === "apply_batch") return NextResponse.json({ success: true, outcome: await applyPrices(uid, change.proposalId, change.items) });
+    if (change.action === "edit") return NextResponse.json({ success: true, outcome: await applyPrices(uid, change.proposalId, [change]) });
     return NextResponse.json({ success: true, outcome: await applyPrice(uid, change.proposalId, change.price, change.targets) });
   } catch (error) {
     if (error instanceof PriceError) return fail(error.message, 409);
