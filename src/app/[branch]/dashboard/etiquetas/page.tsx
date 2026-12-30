@@ -12,13 +12,13 @@ import { labelRows, LabelRow, LABELS_PER_ROW } from "@/utils/labels";
 
 const LABEL_W = 32;
 const LABEL_H = 25;
-// The browser turns any paper wider than it is tall, so a printed page holds several rows: 4 make it taller than the roll.
-const ROWS_PER_PAGE = 4;
-const pageHeight = (rowGap: number) => ROWS_PER_PAGE * LABEL_H + (ROWS_PER_PAGE - 1) * rowGap;
+// Paper to create in the printer. It has to be taller than wide or the browser turns it; with die-cut labels the printer
+// takes one row from each page and moves to the next cut, so the rest of the page costs nothing.
+const PAPER_H = 109;
 const STORE_TITLE: Record<BusinessBranch, string> = { "la-fria": "El Smilazo de la Fría", colon: "El Smilazo de Colón" };
 /** Paper measures in mm, adjusted by printing a test and remembered on this computer. */
-const FIT = { gap: 2, left: 2, top: -1, rowGap: 3 };
-const FIT_LABELS: Record<keyof typeof FIT, string> = { gap: "Espacio entre etiquetas", left: "Margen izquierdo", top: "Bajar (negativo sube)", rowGap: "Espacio entre filas" };
+const FIT = { gap: 2, left: 2, top: -1 };
+const FIT_LABELS: Record<keyof typeof FIT, string> = { gap: "Espacio entre etiquetas", left: "Margen izquierdo", top: "Bajar (negativo sube)" };
 
 function Barcode({ code }: { code: string }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -35,14 +35,14 @@ function Barcode({ code }: { code: string }) {
   return <svg ref={ref} shapeRendering="crispEdges" />;
 }
 
-function Strip({ rows, title, fit, paged }: { rows: LabelRow[]; title: string; fit: typeof FIT; paged?: boolean }) {
+function Strip({ rows, title, fit }: { rows: LabelRow[]; title: string; fit: typeof FIT }) {
   const width = fit.left * 2 + LABEL_W * LABELS_PER_ROW + fit.gap * (LABELS_PER_ROW - 1);
   const cell = { width: `${LABEL_W}mm`, height: `${LABEL_H - 1}mm` };
-  const strips = rows.map((row, i) => (
+  return rows.map((row, i) => (
         <div
           key={i}
           className="flex overflow-hidden bg-white text-black [print-color-adjust:exact]"
-          style={{ width: `${width}mm`, height: `${LABEL_H}mm`, flexShrink: 0, paddingLeft: `${fit.left}mm`, position: "relative", top: `${fit.top}mm`, gap: `${fit.gap}mm`, fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
+          style={{ width: `${width}mm`, height: `${LABEL_H}mm`, flexShrink: 0, paddingLeft: `${fit.left}mm`, position: "relative", top: `${fit.top}mm`, gap: `${fit.gap}mm`, breakAfter: "page", fontFamily: "Arial, sans-serif", lineHeight: 1.1 }}
         >
           {"separator" in row
             ? [row.separator.code, row.separator.name, `${row.separator.qty} und`].map((text, k) => (
@@ -70,17 +70,6 @@ function Strip({ rows, title, fit, paged }: { rows: LabelRow[]; title: string; f
               ))}
         </div>
   ));
-  if (!paged) return <>{strips}</>;
-  return (
-    <>
-      {Array.from({ length: Math.ceil(strips.length / ROWS_PER_PAGE) }, (_, page) => (
-        // A hair shorter than the paper, so rounding never spills a blank page.
-        <div key={page} className="flex flex-col overflow-hidden" style={{ height: `${pageHeight(fit.rowGap) - 0.5}mm`, rowGap: `${fit.rowGap}mm`, breakAfter: "page" }}>
-          {strips.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE)}
-        </div>
-      ))}
-    </>
-  );
 }
 
 export default function EtiquetasPage() {
@@ -139,7 +128,7 @@ export default function EtiquetasPage() {
         ))}
       </div>
       <p className="text-sm text-soft-light">
-        Papel en la impresora: <b>ancho 100 mm × alto {pageHeight(fit.rowGap)} mm</b>. En la ventana de imprimir: Diseño Vertical y Márgenes Ninguno.
+        Papel en la impresora: <b>ancho 100 mm × alto {PAPER_H} mm</b>. En la ventana de imprimir: Diseño Vertical y Márgenes Ninguno.
       </p>
       <Button color="primary" className="shrink-0 self-start" isDisabled={!rows.length} startContent={<IconPrinter size={18} />} onPress={() => window.print()}>
         Imprimir {rows.length} filas
@@ -153,7 +142,7 @@ export default function EtiquetasPage() {
           <div data-labels className="hidden print:block">
             {/* No page size on purpose: a page wider than tall is sent as "landscape" and the printer turns the paper. */}
             <style>{`@media print { @page { margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } body > *:not([data-labels]) { display: none !important; } }`}</style>
-            <Strip rows={rows} title={STORE_TITLE[branch]} fit={fit} paged />
+            <Strip rows={rows} title={STORE_TITLE[branch]} fit={fit} />
           </div>,
           document.body,
         )}
