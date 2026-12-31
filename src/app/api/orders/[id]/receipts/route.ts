@@ -7,6 +7,8 @@ import { arrivalsOfOrders, trackedOrders } from "@/lib/order-receipts";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { caracasDay } from "@/utils/checkout.utils";
+import { orderLabels } from "@/utils/labels";
+import { NoteRow, orderNotes } from "@/utils/reception-notes";
 import type { PurchaseOrder } from "@/validations/purchase-order.validations";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +33,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       if (!b || !codes.length) return NextResponse.json({ success: true, notes: [] });
       // From a week before the order: some notes are loaded ahead and the order made after.
       const since = caracasDay(new Date(Date.parse(order.created_at) - 7 * 864e5));
-      return NextResponse.json({ success: true, notes: await adnQuery(b, receptionNotesSql(codes.length), [...codes, since]) });
+      const rows = (await adnQuery(b, receptionNotesSql(codes.length), [...codes, since])) as NoteRow[];
+      return NextResponse.json({ success: true, notes: orderNotes(rows, orderLabels(order.lines, b).items) });
     }
     // Earlier orders with the same products take their share of each delivery first.
     const others = (await trackedOrders(true)).filter((o) => o.id !== id);

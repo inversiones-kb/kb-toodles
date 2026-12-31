@@ -1,9 +1,11 @@
 "use client";
 
+import { SHEET } from "@/components/reception/sheet";
 import { authFetch } from "@/lib/auth-fetch";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import type { ScannedPage } from "@/utils/invoice-match";
-import { Modal, ModalContent } from "@heroui/react";
+import { Button, Modal, ModalContent } from "@heroui/react";
+import { IconFileText } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
 /** The pages of the invoice already read for that store; undefined while asking, so their place is held. */
@@ -47,5 +49,48 @@ export default function InvoicePhotos({ pages, className = "" }: { pages: Scanne
         </ModalContent>
       </Modal>
     </div>
+  );
+}
+
+/** One page inside the sheet, already the photo itself: a tap zooms in right there (scroll to move), another goes back. */
+function Page({ page, number }: { page: ScannedPage; number: number }) {
+  const [zoom, setZoom] = useState(false);
+  if (page.pdf)
+    return (
+      <a href={page.url} target="_blank" rel="noreferrer" className="block shrink-0 rounded-xl bg-light/10 p-4 text-center text-sm">
+        Abrir el PDF, página {number}
+      </a>
+    );
+  return (
+    <div className="shrink-0 overflow-auto rounded-xl">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={page.url} alt={`Factura, página ${number}`} onClick={() => setZoom((v) => !v)} className={zoom ? "w-[250%] max-w-none cursor-zoom-out" : "w-full cursor-zoom-in"} />
+    </div>
+  );
+}
+
+/** For an order already sent: the paper of both stores behind the green button of the header. Nothing without one. */
+export function InvoiceButton({ orderId }: { orderId: string }) {
+  const fria = useInvoicePages(orderId, "la-fria");
+  const colon = useInvoicePages(orderId, "colon");
+  const [open, setOpen] = useState(false);
+  const pages = [...(fria ?? []), ...(colon ?? [])];
+  if (!pages.length) return null;
+  return (
+    <>
+      <Button isIconOnly size="sm" variant="flat" color="success" aria-label="Ver la factura" onPress={() => setOpen(true)}>
+        <IconFileText size={18} />
+      </Button>
+      <Modal isOpen={open} onClose={() => setOpen(false)} size="2xl" scrollBehavior="inside" {...SHEET}>
+        <ModalContent className="max-h-[92dvh] gap-3 p-4">
+          <p className="pr-8 text-base">Factura</p>
+          <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+            {pages.map((page, i) => (
+              <Page key={page.url} page={page} number={i + 1} />
+            ))}
+          </div>
+        </ModalContent>
+      </Modal>
+    </>
   );
 }

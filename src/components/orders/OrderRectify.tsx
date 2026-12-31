@@ -582,7 +582,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
 
       {(stage === "REVIEWED" || stage === "LOADED") && (
         <>
-          <Button as={Link} href={`/${b}/dashboard/etiquetas?order=${order.id}`} color="primary" variant="flat" className="h-12 shrink-0" startContent={<IconPrinter size={18} />}>
+          <Button as={Link} href={`/${b}/dashboard/etiquetas?order=${order.id}`} variant="flat" className="h-12 shrink-0" startContent={<IconPrinter size={18} />}>
             Imprimir etiquetas
           </Button>
           <div className="-mt-2 flex items-center justify-between gap-2">

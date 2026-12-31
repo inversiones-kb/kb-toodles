@@ -4,6 +4,7 @@ import { FIELD } from "@/components/orders/fieldStyle";
 import BranchLink from "@/components/general/BranchLink";
 import LineEditor from "@/components/orders/LineEditor";
 import InvoiceDraft, { DraftProgress } from "@/components/orders/InvoiceDraft";
+import { InvoiceButton } from "@/components/orders/InvoicePhotos";
 import TwinLines from "@/components/orders/TwinLines";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import OrderRectify from "@/components/orders/OrderRectify";
@@ -219,6 +220,7 @@ export default function OrderEditorPage() {
             </div>
             {/* Started from an invoice: scanning it is what fills the order; afterwards it is only there to look at. */}
             {isDraft && BUSINESS_BRANCHES.filter((b) => order.from_invoice?.[b]).map((b) => <InvoiceScan key={b} order={order} branch={b} compact={order.lines.length > 0} label="Subir factura" />)}
+            {!isDraft && <InvoiceButton orderId={order.id} />}
             <Dropdown>
               <DropdownTrigger>
                 <Button isIconOnly size="sm" variant="flat" aria-label="Más acciones del pedido">

@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "sonner";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "next/navigation";
@@ -124,6 +125,7 @@ export default function EtiquetasPage() {
   const [missing, setMissing] = useState<string[]>([]);
   const [fit, setFit] = useState(FIT);
   const [ready, setReady] = useState(false);
+  const [sending, setSending] = useState<string>();
 
   const loadOrder = useCallback(
     async (id: string) => {
@@ -159,6 +161,20 @@ export default function EtiquetasPage() {
   const rows = labelRows(printable);
   const labels = printable.reduce((sum, item) => sum + item.qty, 0);
   const sample = printable.find((item) => item.qty > 0);
+  /** La Fría prints on its depot printer from anywhere; Colón still prints from the computer it is on. */
+  const remote = branch === "la-fria";
+  const send = async (what: string, list: typeof printable) => {
+    setSending(what);
+    try {
+      const data = await authFetch("/api/labels/print", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch, items: list.filter((i) => i.qty > 0).map(({ code, name, qty }) => ({ code, name, qty })) }) }).then((r) => r.json());
+      if (data.success) toast.success("Enviado a la impresora del depósito");
+      else toast.error(data.message);
+    } catch {
+      toast.error("No se pudo enviar");
+    } finally {
+      setSending(undefined);
+    }
+  };
   const setQty = (code: string, qty: number) => setItems((all) => all.map((item) => (item.code === code ? { ...item, qty: Math.max(0, Math.floor(qty) || 0) } : item)));
   const add = (code: string) => {
     setItems((all) => (all.some((item) => item.code === code) ? all : [...all, { code, qty: 3 }]));
@@ -224,6 +240,11 @@ export default function EtiquetasPage() {
                 <Button isIconOnly variant="flat" aria-label="Una más" onPress={() => setQty(item.code, item.qty + 1)}>
                   <IconPlus size={18} />
                 </Button>
+                {remote && (
+                  <Button isIconOnly variant="flat" color="success" aria-label="Imprimir solo este producto" isDisabled={!!sending || !item.qty || !byCode.has(item.code)} isLoading={sending === item.code} onPress={() => send(item.code, printable.filter((x) => x.code === item.code))}>
+                    <IconPrinter size={18} />
+                  </Button>
+                )}
                 <Button isIconOnly variant="light" aria-label="Quitar" onPress={() => setItems(items.filter((x) => x.code !== item.code))}>
                   <IconX size={18} />
                 </Button>
@@ -234,7 +255,7 @@ export default function EtiquetasPage() {
       </section>
 
       <aside className="flex shrink-0 flex-col gap-3 lg:w-[26rem] lg:overflow-y-auto">
-        <Button color="primary" className="h-16 shrink-0 text-lg font-semibold" isDisabled={!rows.length} startContent={<IconPrinter size={22} />} onPress={() => window.print()}>
+        <Button color="primary" className="h-16 shrink-0 text-lg font-semibold" isDisabled={!rows.length || !!sending} isLoading={sending === "all"} startContent={<IconPrinter size={22} />} onPress={() => (remote ? send("all", printable) : window.print())}>
           {rows.length ? `Imprimir ${labels} etiquetas` : "Elige qué imprimir"}
         </Button>
         {sample && (
@@ -245,6 +266,16 @@ export default function EtiquetasPage() {
             </div>
           </>
         )}
+        {remote ? (
+          <>
+            <p className="text-sm text-soft-light">Sale en la impresora del depósito, desde cualquier teléfono o computadora.</p>
+            <Button variant="light" size="sm" className="self-start text-soft-light" isDisabled={!rows.length} onPress={() => window.print()}>
+              Imprimir desde este equipo
+            </Button>
+          </>
+        ) : null}
+        <details className="text-sm text-soft-light" open={!remote}>
+          <summary className="cursor-pointer">Imprimir desde este equipo: ajustes</summary>
         <div className="rounded-2xl bg-light/5 p-3 text-sm">
           <p className="font-medium">En la ventana que se abre:</p>
           <ol className="list-inside list-decimal text-soft-light">
@@ -254,8 +285,6 @@ export default function EtiquetasPage() {
             <li>Márgenes: Ninguno</li>
           </ol>
         </div>
-        <details className="text-sm text-soft-light">
-          <summary className="cursor-pointer">Ajustes de la impresora</summary>
           <p className="py-2">
             El papel “ETIQUETA x4” mide ancho 100 mm × alto {PAPER_H} mm, etiquetas troqueladas. Toca estos números solo si sale corrido.
           </p>
