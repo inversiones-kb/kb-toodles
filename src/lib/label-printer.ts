@@ -24,3 +24,14 @@ export async function printRaw(branch: BusinessBranch, zpl: string): Promise<"ok
     return "unreachable";
   }
 }
+
+/** Whether the store's computer answers now. It says nothing about paper or the printer's own switch. */
+export async function printerUp(branch: BusinessBranch) {
+  const base = URLS[branch];
+  if (!base) return false;
+  try {
+    return (await fetch(`${base.replace(/\/$/, "")}/health`, { cache: "no-store", signal: AbortSignal.timeout(5000) })).ok;
+  } catch {
+    return false;
+  }
+}

@@ -3,26 +3,51 @@
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
 import { authFetch } from "@/lib/auth-fetch";
-import { BusinessBranch } from "@/types/businessBranch.types";
+import { BusinessBranch, BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
 import { needsLabels } from "@/utils/label-status";
 import { orderLabels } from "@/utils/labels";
 import { PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Checkbox, Input, Modal, ModalContent, Spinner } from "@heroui/react";
-import { IconCheck, IconChevronLeft, IconMinus, IconPlus, IconPrinter } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { IconCheck, IconMinus, IconPlus, IconPrinter } from "@tabler/icons-react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 export type Item = { code: string; name: string; qty: number };
+
+export type Printer = "checking" | "up" | "down";
+
+/** Asked once when the screen opens, and again only on her tap: no polling. */
+export function usePrinter(branch: BusinessBranch) {
+  const [state, setState] = useState<Printer>("checking");
+  const check = useCallback(() => {
+    setState("checking");
+    authFetch(`/api/labels/print?branch=${branch}`)
+      .then((r) => r.json())
+      .then((d) => setState(d.up ? "up" : "down"))
+      .catch(() => setState("down"));
+  }, [branch]);
+  useEffect(() => check(), [check]);
+  return { state, check };
+}
+
+export function PrinterDot({ state, check }: { state: Printer; check: () => void }) {
+  return (
+    <button type="button" disabled={state === "checking"} onClick={check} className={`flex items-center gap-1.5 text-xs ${state === "down" ? "text-warning" : "text-soft-light"}`}>
+      <span className={`size-2 rounded-full ${state === "up" ? "bg-success" : state === "down" ? "bg-warning" : "animate-pulse bg-light/40"}`} />
+      {state === "up" ? "Impresora lista" : state === "down" ? "Sin conexión · Reintentar" : "Buscando impresora…"}
+    </button>
+  );
+}
 
 /** Sends to the store's depot printer. True when the printer's computer took them. */
 export async function print(branch: BusinessBranch, items: Item[], orderId?: string) {
   try {
     const data = await authFetch("/api/labels/print", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ branch, order_id: orderId, items }) }).then((r) => r.json());
-    if (data.success) toast.success("Enviado a la impresora");
-    else toast.error(data.message);
+    if (data.success) toast.success(`Enviado a la impresora de ${BUSINESS_BRANCH_MAP[branch].title}`);
+    else toast.error(`${BUSINESS_BRANCH_MAP[branch].title}: ${data.message}`);
     return !!data.success;
   } catch {
-    toast.error("No se pudo enviar");
+    toast.error(`${BUSINESS_BRANCH_MAP[branch].title}: no se pudo enviar`);
     return false;
   }
 }
@@ -43,7 +68,7 @@ export function Stepper({ value, onChange }: { value: number; onChange: (value: 
 }
 
 /** A received order: product by product, to stick them as they come out, or all that is left at once. */
-export default function OrderLabels({ branch, order, onBack, onPrinted }: { branch: BusinessBranch; order: PurchaseOrder; /** Absent in the order's own sheet, which closes by itself. */ onBack?: () => void; onPrinted?: (printed: Record<string, number>) => void }) {
+export default function OrderLabels({ branch, order, onPrinted }: { branch: BusinessBranch; order: PurchaseOrder; onPrinted?: (printed: Record<string, number>) => void }) {
   const { snapshot, refresh } = useInventory(branch);
   const products = snapshot?.products ?? [];
   useEffect(() => {
@@ -55,6 +80,7 @@ export default function OrderLabels({ branch, order, onBack, onPrinted }: { bran
   const [sending, setSending] = useState(false);
   // Many labels at once cost paper: the big button asks for a second tap.
   const [sure, setSure] = useState(false);
+  const printer = usePrinter(branch);
   const names = new Map(products.map((p) => [p.code, p.name]));
   // Until the inventory answers, the names the order itself keeps.
   const linked = new Map(order.lines.flatMap((l) => (l.links[branch] ? [[l.links[branch]!.code, l.links[branch]!.name] as const] : [])));
@@ -85,16 +111,14 @@ export default function OrderLabels({ branch, order, onBack, onPrinted }: { bran
   return (
     // Only the list scrolls: the title and the button have their own room, so nothing passes under them.
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className={`flex shrink-0 items-center gap-2 ${onBack ? "" : "pr-10"}`}>
-        {onBack && (
-          <Button isIconOnly variant="flat" aria-label="Volver" onPress={onBack}>
-            <IconChevronLeft size={20} />
-          </Button>
-        )}
-        <h1 className={`min-w-0 flex-1 truncate text-lg font-semibold ${onBack ? "" : "pr-2"}`}>{order.supplier || "Pedido"}</h1>
+      <div className="flex shrink-0 items-center gap-2 pr-10">
+        <h1 className="min-w-0 flex-1 truncate pr-2 text-lg font-semibold">{order.supplier || "Pedido"}</h1>
         <span className="text-sm tabular-nums text-soft-light">
           {items.length - left.length} de {items.length}
         </span>
+      </div>
+      <div className="shrink-0">
+        <PrinterDot {...printer} />
       </div>
       <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-1">
       {!!made.missing.length && <p className="rounded-xl bg-warning/10 p-3 text-sm text-warning">Sin código, no se pueden imprimir: {made.missing.join(", ")}</p>}
@@ -132,7 +156,7 @@ export default function OrderLabels({ branch, order, onBack, onPrinted }: { bran
       </div>
       {!!items.length && (
         <div className="shrink-0">
-          <Button className={`h-14 w-full text-lg font-semibold ${MAIN_BUTTON}`} isDisabled={!total} isLoading={sending} onPress={() => (sure || batch.length === 1 ? send(batch) : setSure(true))}>
+          <Button className={`h-14 w-full text-lg font-semibold ${MAIN_BUTTON}`} isDisabled={!total || printer.state === "down"} isLoading={sending} onPress={() => (sure || batch.length === 1 ? send(batch) : setSure(true))}>
             {sure ? `Toca otra vez: ${total} etiquetas` : chosen.length ? `Imprimir ${chosen.length} ${chosen.length === 1 ? "producto" : "productos"} (${total})` : left.length === items.length ? `Imprimir todas (${total})` : left.length ? `Imprimir las que faltan (${total})` : `Reimprimir todas (${total})`}
           </Button>
         </div>

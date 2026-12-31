@@ -1,6 +1,7 @@
 "use client";
 
 import AdnEdit from "@/components/orders/AdnEdit";
+import ProductLabels from "@/components/orders/ProductLabels";
 import { authFetch } from "@/lib/auth-fetch";
 import type { ProductStats as Stats } from "@/app/api/inventory/product/route";
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
@@ -91,6 +92,7 @@ export default function ProductStats({
             </Tabs>
           )}
           {onChanged && product && <AdnEdit key={`${branch}-${product.code}`} branch={branch} code={product.code} name={product.name} price={product.price} also={twin?.branch && twin.price !== undefined ? { branch: twin.branch, code: twin.code, name: twin.name, price: twin.price } : null} onDone={(name, price, at) => onChanged({ name, price }, at)} />}
+          {product && <ProductLabels key={`labels-${branch}-${product.code}`} branch={branch} product={product} />}
           {!stats && !error && <Spinner label="Consultando la sucursal..." className="py-8" />}
           {error && <p className="text-sm text-danger">{error}</p>}
           {stats && product && (

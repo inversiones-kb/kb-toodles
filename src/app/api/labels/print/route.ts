@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
-import { printRaw } from "@/lib/label-printer";
+import { printerUp, printRaw } from "@/lib/label-printer";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
@@ -20,6 +20,14 @@ const bodySchema = z.object({
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
 
 // POST /api/labels/print — admins only: the labels come out of the store's depot printer.
+// GET /api/labels/print?branch= — whether that store's printer computer answers, asked when she opens a print sheet.
+export async function GET(request: Request) {
+  if (!(await adminUidOf(request))) return NextResponse.json({ success: false, message: "No autorizado" }, { status: 401 });
+  const branch = z.enum(BUSINESS_BRANCHES).safeParse(new URL(request.url).searchParams.get("branch"));
+  if (!branch.success) return NextResponse.json({ success: false, message: "Tienda inválida" }, { status: 400 });
+  return NextResponse.json({ success: true, up: await printerUp(branch.data) });
+}
+
 export async function POST(request: Request) {
   if (!(await adminUidOf(request))) return fail("No autorizado", 401);
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
