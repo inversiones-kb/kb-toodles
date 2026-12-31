@@ -113,6 +113,8 @@ export const orderBodySchema = z.object({
 export type OrderBody = z.infer<typeof orderBodySchema>;
 
 export interface PurchaseOrder extends OrderBody {
+  /** Labels sent to a store's printer, per product code. Written only by the print route: saving an order never touches it. */
+  labels_printed?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], Record<string, number>>>;
   id: string;
   created_at: string;
   updated_at: string;
@@ -129,6 +131,8 @@ export interface PurchaseOrder extends OrderBody {
 }
 
 export interface PurchaseOrderSummary {
+  /** Stores whose products still have no printed labels: the order stays in «Por hacer». */
+  unlabeled?: (typeof BUSINESS_BRANCHES)[number][];
   id: string;
   ref: string;
   /** What it is about, shown when she wrote no reference. */

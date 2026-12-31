@@ -1,16 +1,21 @@
 "use client";
 
+import LinkOneByOne from "@/components/orders/LinkOneByOne";
+import { asks } from "@/lib/give-product";
 import LineName from "@/components/orders/LineName";
+import { OrderLabelsButton } from "@/components/orders/OrderLabels";
 import AdnNotes from "@/components/orders/AdnNotes";
 import FoundProducts, { AddProduct } from "@/components/orders/FoundProducts";
 import InvoiceDraft, { costOf } from "@/components/orders/InvoiceDraft";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import LineData, { missingData } from "@/components/orders/LineData";
+import ProductOptions from "@/components/orders/ProductOptions";
+import { invoicePlace } from "@/utils/invoice-place";
+import { learnFromInvoice } from "@/lib/learn-invoice";
 import LoadedProducts from "@/components/orders/LoadedProducts";
 import useReceptionSignal from "@/hooks/useReceptionSignal";
 import Photo from "@/components/reception/Photo";
 import { authFetch } from "@/lib/auth-fetch";
-import Link from "next/link";
 import { SHEET } from "@/components/reception/sheet";
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BusinessBranch, BUSINESS_BRANCHES } from "@/types/businessBranch.types";
@@ -22,8 +27,8 @@ import { settleMix } from "@/utils/split-line";
 import { SplitSheet } from "@/components/orders/SplitSheets";
 import { isCounted, STAGE_TITLE, sampleState, stageOf, storesOf, wantsPhoto, type Stage } from "@/utils/order-stage";
 import { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
-import { Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
-import { IconPrinter, IconCamera, IconCameraOff, IconCheck, IconChevronDown, IconChevronUp, IconDots, IconEye, IconEyeOff, IconLock, IconNote, IconRefresh, IconRefreshOff, IconUser, IconX } from "@tabler/icons-react";
+import { AccordionItem, Accordion, Badge, Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Tab, Tabs } from "@heroui/react";
+import { IconCamera, IconCameraOff, IconCheck, IconChevronDown, IconChevronUp, IconDots, IconEye, IconEyeOff, IconLock, IconNote, IconRefresh, IconRefreshOff, IconUser, IconX } from "@tabler/icons-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useParams } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
@@ -144,6 +149,8 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
   const fromInvoice = useOrderStore((s) => !!s.order?.from_invoice?.[b]);
   const done = verified(l, b);
   const name = cleanName(l.description) || "Sin descripción";
+  // Where it is on the paper, to check it against the invoice.
+  const place = invoicePlace(l.source?.[b], [...new Set((lines ?? []).flatMap((x) => x.source?.[b]?.invoice ?? []))]);
   const patch = (change: Partial<OrderLine>) => store.patchLine(l.id, change);
   const review = (value: boolean, extra: Partial<OrderLine> = {}) => patch({ ...extra, verified: { ...l.verified, [b]: value } });
   const tick = () => {
@@ -189,6 +196,7 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
         <button type="button" aria-expanded={false} onClick={() => setExpanded(true)} className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left">
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm">{name}</span>
+            {place && <span className="block text-xs text-soft-light">{place}</span>}
             {/* Checked means the amount is right: what ADN still needs stays in sight. */}
             {missingData(l, b).length > 0 && <span className="block text-xs text-warning">Faltan datos</span>}
           </span>
@@ -214,17 +222,35 @@ function ProductCard({ line: l, branch: b, photo }: { line: OrderLine; branch: B
         )}
         {foldable ? (
           <button type="button" aria-expanded onClick={() => setExpanded(false)} className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left">
-            <span className="min-w-0 flex-1 text-sm leading-snug">{name}</span>
+            <span className="min-w-0 flex-1 text-sm leading-snug">
+              {name}
+              {place && <span className="block text-xs text-soft-light">{place}</span>}
+            </span>
             <IconChevronUp size={22} className="mr-1 shrink-0 text-success" />
           </button>
         ) : (
           <p className="min-w-0 flex-1 text-sm leading-snug">
             <LineName line={l} text={name} locked={done} />
+            {place && <span className="block text-xs text-soft-light">{place}</span>}
           </p>
         )}
         {/* Checked is settled: she unchecks it to ask the store for something. */}
         {!done && <LineMenu line={l} branch={b} onNote={() => setNoteOpen(true)} />}
       </div>
+      {/* The suggestions worked out when the invoice was read, here too: she has the sample's photo beside them. */}
+      {!done && !l.links[b] && !!l.options?.[b]?.length && (
+        <ProductOptions
+          text={l.description}
+          branch={b}
+          options={l.options[b]!}
+          ambiguous={l.ambiguous?.[b]}
+          first={3}
+          onPick={(code, name) => {
+            patch({ links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: false }, suggested: { ...l.suggested, [b]: false } });
+            learnFromInvoice(store.order!.id, l, b, { code, name });
+          }}
+        />
+      )}
       <LineData line={l} branch={b} />
       {!done && splittable && (
         <Button size="sm" variant="light" className="self-start text-soft-light" onPress={() => setSplitting(true)}>
@@ -445,8 +471,9 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
   const [only, setOnly] = useState<Set<string> | null>(null);
   const shown = only ? mine.filter((l) => only.has(l.id) || isProblem(l, b)) : mine;
   const unmarked = fine.filter((l) => !verified(l, b)).length;
-  // Nothing blocks the review; only loading into ADN asks for every code, cost and price.
   const pendingData = mine.reduce((n, l) => n + missingData(l, b).length, 0);
+  // The review ends only with what ADN will ask for; a product that did not arrive asks for nothing.
+  const incomplete = mine.filter((l) => gotUnits(l, b) !== 0 && missingData(l, b).length > 0);
   const now = () => new Date().toISOString();
   const chosen = mine.filter((l) => sampleState(l, b) === "chosen");
   const onTheWay = mine.filter((l) => sampleState(l, b) === "asked").length;
@@ -570,21 +597,34 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
           {onTheWay > 0 && <p className="text-xs text-warning">{onTheWay === 1 ? "1 muestra pedida." : `${onTheWay} muestras pedidas.`}</p>}
           <AddProduct order={order} branch={b} />
           {reviewed === mine.length && !chosen.length && !redoing && !unknown && (
-            <Button color="success" className="h-12 shrink-0" onPress={() => {
-              for (const l of sampled) store.patchLine(l.id, { set_aside: { ...l.set_aside, [b]: 0 } });
-              store.patchOrder({ reviewed: { ...order.reviewed, [b]: stamp(reviewer) } }, true);
-            }}>
-              Terminar revisión de {BUSINESS_BRANCH_MAP[b].title}
-            </Button>
+            // In sight as soon as it can be pressed: at the end of a long list it was missed.
+            <div className="sticky -bottom-3 z-20 -mb-3 shrink-0 bg-layer-2 pb-3 pt-2">
+            {incomplete.length > 0 ? (
+              <Button color="warning" variant="flat" className="h-14 w-full" onPress={() => setOnly(new Set(incomplete.map((l) => l.id)))}>
+                Faltan datos en {incomplete.length} {incomplete.length === 1 ? "producto" : "productos"} · Ver
+              </Button>
+            ) : (
+              <>
+              <p className="pb-1 text-center text-sm text-success">Todo revisado. Toca para terminar.</p>
+              <Button color="success" className="h-16 w-full text-lg font-semibold shadow-[0_0_24px] shadow-success/50" startContent={<IconCheck size={24} stroke={3} />} onPress={() => {
+                for (const l of sampled) store.patchLine(l.id, { set_aside: { ...l.set_aside, [b]: 0 } });
+                store.patchOrder({ reviewed: { ...order.reviewed, [b]: stamp(reviewer) } }, true);
+              }}>
+                Terminar revisión de {BUSINESS_BRANCH_MAP[b].title}
+              </Button>
+              </>
+            )}
+            </div>
           )}
         </>
       )}
 
+      {(stage === "COUNTED" || stage === "REVIEWED") && mine.some((l) => asks(l, b)) && <LinkOneByOne orderId={order.id} branch={b} count={mine.filter((l) => asks(l, b)).length} />}
+
       {(stage === "REVIEWED" || stage === "LOADED") && (
         <>
-          <Button as={Link} href={`/${b}/dashboard/etiquetas?order=${order.id}`} variant="flat" className="h-12 shrink-0" startContent={<IconPrinter size={18} />}>
-            Imprimir etiquetas
-          </Button>
+          {/* Only La Fría's depot has the printer program yet. */}
+          {b === "la-fria" && <OrderLabelsButton branch={b} order={order} />}
           <div className="-mt-2 flex items-center justify-between gap-2">
             <p className="text-xs text-soft-light">{order.reviewed?.[b]?.at ? `Revisado el ${day(order.reviewed[b]!.at)}` : ""}</p>
             {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
@@ -596,18 +636,22 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
               <AdnNotes orderId={order.id} branch={b} of={mine.length} />
             </>
           ) : (
-            <div className="flex flex-col gap-2 rounded-2xl bg-success/10 p-3 text-sm">
-              <p className="text-base font-medium text-success">Ya está en ADN</p>
-              <p className="text-soft-light">
-                Cargado el {day(order.adn_done?.[b]?.at)}
-                {order.adn_done?.[b] && order.adn_done[b]!.by !== "ADN" ? " (marcado a mano)" : ""}
-                {order.adn_loaded?.[b] ? ` (nota ${order.adn_loaded[b]!.note})` : ""}
-              </p>
+            <>
               {codelessNote}
-              <AdnNotes orderId={order.id} branch={b} of={mine.length} />
-              <Button variant="flat" onPress={undo}>Volver a «Rectificado»</Button>
-              <Button size="sm" variant="light" className="self-end" onPress={copy}>Copiar lista</Button>
-            </div>
+              {/* Done is one line; the note and the buttons open on a tap. */}
+              <Accordion className="shrink-0 rounded-2xl bg-success/10 px-3" itemClasses={{ trigger: "py-3", title: "text-base font-medium text-success", subtitle: "text-soft-light", content: "flex flex-col gap-2 pb-3 pt-0 text-sm" }}>
+                <AccordionItem
+                  key="adn"
+                  aria-label="Ya está en ADN"
+                  title="Ya está en ADN"
+                  subtitle={`Cargado el ${day(order.adn_done?.[b]?.at)}${order.adn_done?.[b] && order.adn_done[b]!.by !== "ADN" ? " (marcado a mano)" : ""}${order.adn_loaded?.[b] ? ` (nota ${order.adn_loaded[b]!.note})` : ""}`}
+                >
+                  <AdnNotes orderId={order.id} branch={b} of={mine.length} />
+                  <Button variant="flat" onPress={undo}>Volver a «Rectificado»</Button>
+                  <Button size="sm" variant="light" className="self-end" onPress={copy}>Copiar lista</Button>
+                </AccordionItem>
+              </Accordion>
+            </>
           )}
           <LoadedProducts lines={mine} branch={b} gotUnits={gotUnits} locked={stage === "LOADED"} pendingData={stage === "REVIEWED" ? pendingData : 0} />
         </>

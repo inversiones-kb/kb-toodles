@@ -1,3 +1,4 @@
+import { needsLabels } from "@/utils/label-status";
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { newDraft, ORDERS_COLLECTION as COLLECTION } from "@/lib/orders-db";
@@ -16,13 +17,14 @@ export async function GET(request: Request) {
   const snapshot = await adminDb
     .collection(COLLECTION)
     .where("is_deleted", "==", false)
-    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at", "lines")
+    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at", "lines", "adn_done", "labels_printed")
     .get();
   // ponytail: sorted here to avoid a composite index; paginate if orders pile up.
   const orders = snapshot.docs
     .map((d) => {
-      const { lines = [], ...data } = d.data();
-      return { id: d.id, ...data, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
+      const { lines = [], adn_done, labels_printed, ...data } = d.data();
+      const unlabeled = BUSINESS_BRANCHES.filter((b) => needsLabels({ lines, stages: data.stages, adn_done, labels_printed }, b));
+      return { id: d.id, ...data, unlabeled, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
     })
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return NextResponse.json({ success: true, orders });

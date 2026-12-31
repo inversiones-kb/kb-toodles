@@ -5,7 +5,8 @@ import AdnEdit from "@/components/orders/AdnEdit";
 import CostClash from "@/components/orders/CostClash";
 import { useCreating } from "@/lib/create-in-background";
 import InvoicePhotos, { useInvoicePages } from "@/components/orders/InvoicePhotos";
-import InvoiceWizard, { asks } from "@/components/orders/InvoiceWizard";
+import LinkOneByOne from "@/components/orders/LinkOneByOne";
+import { asks, giveProduct } from "@/lib/give-product";
 import NameSync from "@/components/orders/NameSync";
 import QtyFix from "@/components/orders/QtyFix";
 import { CodeSheet } from "@/components/orders/LineData";
@@ -14,18 +15,15 @@ import SplitCard from "@/components/orders/SplitCard";
 import { GroupPriceSheet, SplitSheet } from "@/components/orders/SplitSheets";
 import { MAIN_BUTTON } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
-import { learnFromInvoice } from "@/lib/learn-invoice";
 import { useOrderStore } from "@/store/orderStore";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { filterInventory } from "@/utils/inventory.utils";
 import { linePieces, sayQty, searchWords } from "@/utils/invoice-match";
-import { cleanName } from "@/utils/orders.utils";
 import { splitTotal } from "@/utils/split-line";
 import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Input, Progress } from "@heroui/react";
-import { IconCheck, IconChevronRight, IconPlus, IconX } from "@tabler/icons-react";
+import { IconCheck, IconPlus, IconX } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 
@@ -91,7 +89,6 @@ export default function InvoiceDraft({ order, branch: b, sent = false, locked = 
   const searching = useSearching((s) => s.ids);
   const pages = useInvoicePages(order.id, b);
   const [picking, setPicking] = useState<OrderLine | null>(null);
-  const [oneByOne, setOneByOne] = useState(false);
   const [splitting, setSplitting] = useState<{ line: OrderLine; group?: OrderLine[] } | null>(null);
   const [pricing, setPricing] = useState<string | null>(null);
   const pending = lines.filter((l) => asks(l, b)).length;
@@ -104,23 +101,7 @@ export default function InvoiceDraft({ order, branch: b, sent = false, locked = 
   // Green says nothing is left to look at.
   const ready = !unlinked && !doubts && lines.every((l) => !l.suggested?.[b]);
 
-  const give = (line: OrderLine, code: string, name: string, fresh: boolean, suggested = false) => {
-    const store = useOrderStore.getState();
-    const all = store.order!.lines;
-    const same = all.find((l) => l.id !== line.id && l.links[b]?.code === code && (l.qty[b] ?? 0) > 0);
-    // Joining two rows would throw away what the store already counted on one of them.
-    const counted = (l: OrderLine) => l.counted?.[b] !== undefined || !!l.photo?.[b];
-    if (same && !counted(same) && !counted(line)) {
-      // A suggestion never joins two rows by itself.
-      if (suggested) return;
-      // Two rows of the invoice for one product: one line, adding up.
-      store.setLines(all.filter((l) => l.id !== line.id).map((l) => (l.id === same.id ? { ...l, qty: { ...l.qty, [b]: l.qty[b]! + line.qty[b]! } } : l)));
-      learnFromInvoice(order.id, line, b, { code, name });
-      return void toast.success(`Sumado a ${cleanName(same.links[b]!.name)}`);
-    }
-    store.patchLine(line.id, { links: { ...line.links, [b]: { code, name } }, is_new: { ...line.is_new, [b]: fresh }, suggested: { ...line.suggested, [b]: suggested } });
-    if (!suggested) learnFromInvoice(order.id, line, b, { code, name });
-  };
+  const give = (line: OrderLine, code: string, name: string, fresh: boolean, suggested = false) => giveProduct(b, line, code, name, fresh, suggested);
 
   // A row the inventory search answers with exactly one product is offered already chosen, to be checked. One at a time.
   const tried = useRef(new Set<string>());
@@ -151,11 +132,7 @@ export default function InvoiceDraft({ order, branch: b, sent = false, locked = 
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       {!!order.usd_rate && <Input type="number" inputMode="numeric" size="sm" label="Factura en dólares: tasa (pesos por dólar)" className="shrink-0" value={rate} onValueChange={setRate} onBlur={applyRate} />}
       {/* A quiet way in: the screen already has its one main button. */}
-      {pending > 0 && !locked && (
-        <Button size="sm" variant="light" className="shrink-0 self-end text-soft-light" endContent={<IconChevronRight size={16} />} onPress={() => setOneByOne(true)}>
-          Ver una por una
-        </Button>
-      )}
+      {pending > 0 && <LinkOneByOne orderId={order.id} branch={b} count={pending} />}
       {lines.map((l) => {
         const link = l.links[b];
         const guess = !!link && !!l.suggested?.[b];
@@ -270,7 +247,6 @@ export default function InvoiceDraft({ order, branch: b, sent = false, locked = 
 
       {splitting && <SplitSheet {...splitting} branch={b} onClose={() => setSplitting(null)} />}
       {pricing && <GroupPriceSheet lines={lines.filter((l) => l.split?.id === pricing)} branch={b} onClose={() => setPricing(null)} />}
-      {oneByOne && <InvoiceWizard pages={pages} order={order} branch={b} give={give} onClose={() => setOneByOne(false)} />}
       {picking && <CodeSheet line={{ id: picking.id, description: picking.description }} branch={b} initialSearch={picking.search?.[b] ?? searchWords(picking.description)} cost={picking.cost ? `Costo ${costOf(picking, b)}` : undefined} single={picking.cost && linePieces(picking) ? picking.cost / linePieces(picking)! : null} current={picking.links[b]} price={picking.price} onPick={(code, name, fresh, price) => { give(picking, code, name, fresh); if (price) useOrderStore.getState().patchLine(picking.id, { price }); }} onClose={() => setPicking(null)} />}
     </div>
       {pages?.length !== 0 && <InvoicePhotos pages={pages} className="sticky top-0 hidden max-h-[65dvh] w-72 shrink-0 lg:flex xl:w-96" />}

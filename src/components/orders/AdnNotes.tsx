@@ -2,6 +2,7 @@
 
 import { authFetch } from "@/lib/auth-fetch";
 import type { BusinessBranch } from "@/types/businessBranch.types";
+import { Spinner } from "@heroui/react";
 import { useEffect, useState } from "react";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 });
@@ -13,15 +14,17 @@ export type AdnNote = { number: string; date: string; note: string | null; usd: 
  * date and total. ADN knows nothing of our orders, so how many of the products each has is what tells them apart.
  */
 export default function AdnNotes({ orderId, branch: b, of }: { orderId: string; branch: BusinessBranch; of: number }) {
-  const [notes, setNotes] = useState<AdnNote[]>([]);
+  // Undefined while ADN answers: it takes a few seconds.
+  const [notes, setNotes] = useState<AdnNote[] | null>();
   useEffect(() => {
     authFetch(`/api/orders/${orderId}/receipts?branch=${b}&notes=1`)
       .then((r) => r.json())
-      .then((d) => d.success && setNotes(d.notes))
-      // Only a help to find them: the card says what matters without it.
-      .catch(() => {});
+      .then((d) => setNotes(d.success ? d.notes : null))
+      .catch(() => setNotes(null));
   }, [orderId, b]);
-  if (!notes.length) return null;
+  if (notes === undefined) return <Spinner size="sm" color="default" label="Buscando la nota en ADN…" classNames={{ base: "flex-row justify-start gap-2 py-1", label: "text-xs text-soft-light" }} />;
+  // Only a help to find them: the card says what matters without it.
+  if (!notes?.length) return <p className="text-xs text-soft-light">{notes ? "No encontré la nota en ADN." : "No pude consultar ADN."}</p>;
   return (
     <div className="flex flex-col gap-1">
       <p className="text-xs text-soft-light">Notas de ADN con estos productos</p>

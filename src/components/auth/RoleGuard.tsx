@@ -34,7 +34,8 @@ export default function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
     if (isLoading) return;
     if (!user) {
       // No está logueado: de vuelta al login de esta tienda
-      nextRouter.replace(`/${currentBranch}`);
+      // A shared link brings her back here once she signs in.
+      nextRouter.replace(`/${currentBranch}?next=${encodeURIComponent(pathname + window.location.search)}`);
     } else if (!allowed) {
       // Está logueado, pero NO tiene permiso para esta ruta: se le lleva a lo que sí puede usar.
       if (roles.includes("CASHIER")) router.replace("/cajero");

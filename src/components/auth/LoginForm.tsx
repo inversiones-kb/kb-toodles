@@ -1,6 +1,7 @@
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import { loginWithEmailAndPassword } from "@/services/auth.service";
+import { safeNext } from "@/utils/next-path";
 import { LoginInput, loginSchema } from "@/validations/auth.validations";
 import { User } from "@/validations/user.validations";
 import { Avatar, Button, Form, Input, Spinner } from "@heroui/react";
@@ -48,6 +49,9 @@ const LoginForm = ({ users }: Props) => {
       return toast.error(res.message);
     }
 
+
+    const next = safeNext(new URLSearchParams(window.location.search).get("next"));
+    if (next) return nextRouter.push(next);
 
     if (res.data.role === "CASHIER") {
       const branch = res.data.branch;

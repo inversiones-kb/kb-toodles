@@ -175,7 +175,7 @@ export function CodeSheet({ line: l, branch: b, initialSearch = "", cost, single
 const RATE_KEY = "usd_cop_rate";
 
 /** A boxed amount that groups its thousands by itself. */
-const Amount = (props: NumericFormatProps<InputProps>) => (
+export const Amount = (props: NumericFormatProps<InputProps>) => (
   <NumericFormat<InputProps> customInput={Input} inputMode="decimal" thousandSeparator="." decimalSeparator="," decimalScale={2} allowNegative={false} {...props} />
 );
 
@@ -198,11 +198,9 @@ function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onAdn, o
     onSave(n);
     onClose();
   };
-  const [busy, setBusy] = useState(false);
-  const toAdn = async () => {
-    setBusy(true);
-    if (await onAdn!.change(n!)) onClose();
-    setBusy(false);
+  const toAdn = () => {
+    void onAdn!.change(n!);
+    onClose();
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && save();
   const result = rows(n);
@@ -235,11 +233,11 @@ function AmountSheet({ title, unit, name, dollars, rows, value, onSave, onAdn, o
         </dl>
         {onAdn ? (
           <>
-            <Button color="success" className="h-12 shrink-0" isDisabled={!n || n === onAdn.price} isLoading={busy} onPress={toAdn}>
+            <Button color="success" className="h-12 shrink-0" isDisabled={!n || n === onAdn.price} onPress={toAdn}>
               Cambiar en ADN ya
             </Button>
             <p className="text-center text-xs text-soft-light">Cambia el precio y la P ahora, también para lo que ya hay en la tienda.</p>
-            <Button variant="flat" className="h-12 shrink-0" isDisabled={n === undefined || busy} onPress={save}>
+            <Button variant="flat" className="h-12 shrink-0" isDisabled={n === undefined} onPress={save}>
               Guardar en el pedido
             </Button>
           </>
@@ -304,8 +302,10 @@ export default function LineData({ line: l, branch: b, noSync }: { line: OrderLi
     <div className="grid grid-cols-3 gap-1.5">
       {adnName && adnName !== cleanName(l.description) && <p className="col-span-3 text-xs text-soft-light">{adnName}</p>}
       {chip(IconBarcode, "Código", "code", creating ? "Creando…" : l.links[b] ? `${l.is_new?.[b] ? "Nuevo " : ""}${l.links[b]!.code}` : null)}
-      {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : `$${money.format(l.cost)}`)}
+      {chip(IconReceipt, "Costo", "cost", l.cost == null ? null : split ? `$${money.format(l.cost / per!)} c/u` : `$${money.format(l.cost)}`)}
       {chip(IconTag, "Venta", "price", sale ? `$${money.format(sale)}` : null)}
+      {/* The chip says one piece, which is what compares with the sale price; here, what the invoice charges. */}
+      {split && l.cost != null && <p className="col-span-3 text-xs text-soft-light">Factura: ${money.format(l.cost)} por {unit} de {per}</p>}
       {!noSync && <NameSync line={l} branch={b} className="col-span-3" />}
       {open === "code" && <CodeSheet line={l} branch={b} current={link} price={sale} single={l.cost && linePieces(l) ? l.cost / linePieces(l)! : null} cost={l.cost ? `Costo $${money.format(l.cost)} /${l.unit || "und"}` : undefined} onClose={close} onPick={(code, name, fresh, price) => {
         useOrderStore.getState().patchLine(l.id, { links: { ...l.links, [b]: { code, name } }, is_new: { ...l.is_new, [b]: fresh }, suggested: { ...l.suggested, [b]: false }, ...(price ? { price } : {}) });

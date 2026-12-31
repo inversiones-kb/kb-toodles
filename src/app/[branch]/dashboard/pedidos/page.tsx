@@ -14,8 +14,8 @@ import {
   OrderStatus,
   PurchaseOrderSummary,
 } from "@/validations/purchase-order.validations";
-import { Button, Chip, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Spinner, Tab, Tabs } from "@heroui/react";
-import { IconDots, IconInvoice, IconPlus, IconScan } from "@tabler/icons-react";
+import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Spinner, Tab, Tabs } from "@heroui/react";
+import { IconCheck, IconDatabaseImport, IconDots, IconEyeCheck, IconInvoice, IconPackage, IconPencil, IconPlus, IconScan, IconTag, IconTruckDelivery } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -29,11 +29,36 @@ const TABS = [
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
-/** What a store's stage means for her, on the card. */
-const NEXT: Record<Stage, string> = { SENT: "En camino", ARRIVED: "En el depósito", COUNTED: "Por revisar", REVIEWED: "Falta cargar en ADN", LOADED: "Cargado" };
+/** What a store's part of an order waits for. In each tab the orders are grouped by it, each with its own icon and colour. */
+const STEPS = {
+  review: { tab: "todo", title: "Por revisar", Icon: IconEyeCheck, text: "text-amber-400", tile: "bg-amber-400/15 text-amber-400" },
+  adn: { tab: "todo", title: "Cargar en ADN", Icon: IconDatabaseImport, text: "text-violet-400", tile: "bg-violet-400/15 text-violet-400" },
+  label: { tab: "todo", title: "Falta imprimir etiquetas", Icon: IconTag, text: "text-sky-400", tile: "bg-sky-400/15 text-sky-400" },
+  arrived: { tab: "way", title: "En el depósito, contando", Icon: IconPackage, text: "text-teal-300", tile: "bg-teal-300/15 text-teal-300" },
+  sent: { tab: "way", title: "En camino", Icon: IconTruckDelivery, text: "text-soft-light", tile: "bg-light/10 text-soft-light" },
+  done: { tab: "", title: "Terminado", Icon: IconCheck, text: "text-success", tile: "bg-success/15 text-success" },
+  draft: { tab: "draft", title: "Borrador", Icon: IconPencil, text: "text-soft-light", tile: "bg-light/10 text-soft-light" },
+} as const;
+type Step = keyof typeof STEPS;
+
+/** The next thing to do in one store. Loaded and labelled can happen in any order: ADN is asked first. */
+const stepOf = (stage: Stage, unlabeled: boolean): Step =>
+  stage === "SENT" ? "sent" : stage === "ARRIVED" ? "arrived" : stage === "COUNTED" ? "review" : stage === "REVIEWED" ? "adn" : unlabeled ? "label" : "done";
+
+/** The stores of an order that are in that step. Orders older than the stages go by their status. */
+const storesIn = (o: PurchaseOrderSummary, step: Step): BusinessBranch[] =>
+  o.status === "DRAFT"
+    ? []
+    : o.stages
+      ? BUSINESS_BRANCHES.filter((b) => o.stages![b] && stepOf(o.stages![b]!, !!o.unlabeled?.includes(b)) === step)
+      : stepOf((o.status === "RECTIFIED" ? "REVIEWED" : o.status) as Stage, false) === step
+        ? o.branches
+        : [];
 
 // Each store moves on its own: an order shows in every tab one of its stores is in.
 const inTab = (o: PurchaseOrderSummary, key: TabKey) => {
+  // Loaded in ADN is not the end of it: its labels are hers to print too.
+  if (key === "todo" && o.unlabeled?.length) return true;
   const statuses: readonly OrderStatus[] = TABS.find((t) => t.key === key)!.statuses;
   return statuses.includes(o.status) || (o.status !== "DRAFT" && Object.values(o.stages ?? {}).some((stage) => statuses.includes(STAGE_STATUS[stage])));
 };
@@ -95,12 +120,19 @@ export default function OrdersPage() {
   const tab = picked ?? (["todo", "way"] as const).find((k) => orders?.some((o) => inTab(o, k))) ?? "draft";
   const shown = orders?.filter((o) => inTab(o, tab)) ?? [];
 
-  const card = (o: PurchaseOrderSummary) => (
+  /** Its stores are named for the step it is listed under. */
+  const card = (o: PurchaseOrderSummary, step: Step, stores: BusinessBranch[]) => {
+    const { Icon, tile, text } = STEPS[step];
+    const where = (stores.length ? stores : o.branches).map((b) => BUSINESS_BRANCH_MAP[b].title).join(" y ");
+    return (
             <BranchLink
               key={o.id}
               href={`/dashboard/pedidos/${o.id}`}
-              className="flex flex-col gap-2 rounded-2xl bg-layer-3 p-3 transition-colors hover:bg-light/10 sm:flex-row sm:items-center sm:gap-3"
+              className="flex shrink-0 items-center gap-3 rounded-2xl bg-layer-3 p-3 transition-colors hover:bg-light/10"
             >
+              <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${tile}`}>
+                <Icon size={20} />
+              </span>
               <div className="flex-1 min-w-0">
                 <p className="truncate text-sm">
                   {/* What was bought and from whom; an invoice number identifies nothing by itself. */}
@@ -112,33 +144,28 @@ export default function OrdersPage() {
                   {o.line_count} {o.line_count === 1 ? "línea" : "líneas"} · {formatDate(o.updated_at)}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1">
-                {!!o.diff_count && (
-                  <Chip size="sm" color="warning" variant="flat">{o.diff_count} con diferencia</Chip>
-                )}
-                {o.status !== "DRAFT" &&
-                  BUSINESS_BRANCHES.filter((b) => o.stages?.[b]).map((b) => {
-                    const stage = o.stages![b]!;
-                    return (
-                      <Chip key={b} size="sm" variant="flat" color={stage === "COUNTED" || stage === "REVIEWED" ? "warning" : "default"}>
-                        {BUSINESS_BRANCH_MAP[b].title}: {NEXT[stage].toLowerCase().replace("adn", "ADN")}
-                      </Chip>
-                    );
-                  })}
-                {o.status === "DRAFT" && o.id === activeId && (
-                  <Chip size="sm" color="primary" variant="dot">Activo</Chip>
-                )}
-                {(o.status === "DRAFT" || !o.stages) && o.branches.map((b) => (
-                  <Chip key={b} size="sm" variant="flat">{BUSINESS_BRANCH_MAP[b].title}</Chip>
-                ))}
+              <div className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
+                <span className="text-soft-light">{where}</span>
+                {step === "adn" && stores.some((x) => o.unlabeled?.includes(x)) && <span className={STEPS.label.text}>y imprimir etiquetas</span>}
+                {!!o.diff_count && <span className={STEPS.review.text}>{o.diff_count} con diferencia</span>}
+                {o.status === "DRAFT" && o.id === activeId && <span className={text}>Activo</span>}
               </div>
             </BranchLink>
-  );
+    );
+  };
+
+  /** The tab's orders under the step they wait for; an order with each store in a different one is under both. */
+  const groups = (Object.keys(STEPS) as Step[])
+    .filter((step) => STEPS[step].tab === tab)
+    .map((step) => ({ step, orders: step === "draft" ? shown : shown.filter((o) => storesIn(o, step).length) }))
+    .filter((g) => g.orders.length);
+  // An order none of the steps claims (no products yet) must not vanish from the list.
+  const loose = shown.filter((o) => !groups.some((g) => g.orders.includes(o)));
 
   // Newest first, except her turn: the one waiting longest on top.
   if (tab === "todo") shown.sort((a, b) => a.created_at.localeCompare(b.created_at));
-  // Finished = every store loaded it into ADN.
-  const past = (orders ?? []).filter((o) => o.status === "LOADED" && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()));
+  // Finished = every store loaded it into ADN and has its labels.
+  const past = (orders ?? []).filter((o) => o.status === "LOADED" && !o.unlabeled?.length && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   return (
     <main className="flex gap-5 h-full">
@@ -197,7 +224,7 @@ export default function OrdersPage() {
               <p className="pr-8 text-base">Historial</p>
               <Input aria-label="Buscar pedido" placeholder="Buscar por proveedor o referencia" isClearable value={search} onValueChange={setSearch} className="shrink-0" classNames={{ input: "text-base" }} />
               <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
-                {past.map(card)}
+                {past.map((o) => card(o, "done", []))}
                 {!past.length && <p className="py-6 text-center text-sm text-soft-light">{search ? "Nada con ese nombre." : "Todavía no hay pedidos terminados."}</p>}
               </div>
             </ModalContent>
@@ -226,7 +253,18 @@ export default function OrdersPage() {
               {tab === "draft" ? "No hay borradores. Escribe una cantidad en el inventario o pulsa «Nuevo pedido»." : "No hay pedidos aquí."}
             </p>
           )}
-          {shown.map(card)}
+          {groups.map(({ step, orders: list }) => (
+            <div key={step} className="flex shrink-0 flex-col gap-2">
+              {step !== "draft" && (
+                <h3 className={`flex items-center gap-2 px-1 pt-2 text-sm font-semibold ${STEPS[step].text}`}>
+                  {STEPS[step].title}
+                  <span className="font-normal text-soft-light">{list.length}</span>
+                </h3>
+              )}
+              {list.map((o) => card(o, step, storesIn(o, step)))}
+            </div>
+          ))}
+          {loose.map((o) => card(o, tab === "way" ? "sent" : "review", []))}
         </div>
       </section>
     </main>

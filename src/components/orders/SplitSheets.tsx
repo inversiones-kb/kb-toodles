@@ -1,6 +1,6 @@
 "use client";
 
-import { AMOUNT_FIELD } from "@/components/orders/LineData";
+import { Amount, AMOUNT_FIELD } from "@/components/orders/LineData";
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import useInventory, { patchInventory } from "@/hooks/useInventory";
 import { authFetch } from "@/lib/auth-fetch";
@@ -206,8 +206,8 @@ export function GroupPriceSheet({ lines, branch: b, onClose }: { lines: OrderLin
             );
           })}
         </div>
-        <Input type="number" inputMode="numeric" label={`Costo por ${lines[0].unit}`} value={cost} onValueChange={setCost} className="shrink-0" classNames={{ inputWrapper: AMOUNT_FIELD }} />
-        <Input type="number" inputMode="numeric" label="Precio de venta" value={price} onValueChange={setPrice} className="shrink-0" classNames={{ inputWrapper: AMOUNT_FIELD }} />
+        <Amount valueIsNumericString label={`Costo por ${lines[0].unit}`} startContent="$" value={cost} onValueChange={(v) => setCost(v.value)} className="shrink-0" classNames={{ inputWrapper: AMOUNT_FIELD }} />
+        <Amount valueIsNumericString label="Precio de venta" startContent="$" value={price} onValueChange={(v) => setPrice(v.value)} className="shrink-0" classNames={{ inputWrapper: AMOUNT_FIELD }} />
         {changing.length > 0 && (
           <Button variant="flat" color="warning" className="h-12 shrink-0" isLoading={busy} onPress={change}>
             Cambiar el precio en ADN ya ({changing.length})

@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Input } from "@heroui/react";
+import { Amount } from "@/components/orders/LineData";
+import { Button } from "@heroui/react";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -46,7 +47,7 @@ export default function CostClash({ paper, fromTotal, unit, onPick }: { paper: n
             if (Number(other) > 0) onPick(Number(other));
           }}
         >
-          <Input autoFocus type="number" inputMode="numeric" aria-label={`Costo por ${unit}`} placeholder="Costo" value={other} onValueChange={setOther} classNames={{ input: "max-sm:text-base" }} />
+          <Amount valueIsNumericString autoFocus aria-label={`Costo por ${unit}`} placeholder="Costo" value={other} onValueChange={(v) => setOther(v.value)} classNames={{ input: "max-sm:text-base" }} />
           <Button type="submit" variant="flat" isDisabled={!(Number(other) > 0)}>
             Usar
           </Button>

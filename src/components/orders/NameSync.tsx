@@ -1,7 +1,7 @@
 "use client";
 
 import { changeAllInAdn } from "@/components/orders/AdnEdit";
-import { AMOUNT_FIELD } from "@/components/orders/LineData";
+import { Amount, AMOUNT_FIELD } from "@/components/orders/LineData";
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
 import useProductLinks from "@/hooks/useProductLinks";
@@ -11,6 +11,7 @@ import { linkedTo } from "@/utils/link-index";
 import { bareName, priceCode } from "@/utils/product-names";
 import type { OrderLine } from "@/validations/purchase-order.validations";
 import { Button, Input, Modal, ModalContent } from "@heroui/react";
+import { IconArrowRight, IconCheck } from "@tabler/icons-react";
 import { useState } from "react";
 
 const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
@@ -96,18 +97,38 @@ function Sheet({ both, onDone, onClose }: { both: Now[]; onDone: (b: BusinessBra
           description="La P va siempre al final y sale del precio."
           classNames={{ inputWrapper: AMOUNT_FIELD, input: "max-sm:text-base" }}
         />
-        <Input type="number" inputMode="numeric" label="Precio de venta en las dos" value={price} onValueChange={setPrice} classNames={{ inputWrapper: AMOUNT_FIELD }} />
-        {both.map((p) => (
-          <div key={p.branch} className="rounded-xl bg-light/5 px-3 py-2">
-            <p className="text-xs text-soft-light">
-              {BUSINESS_BRANCH_MAP[p.branch].title} · {p.code} · existencia {money.format(p.stock)}
-            </p>
-            {todo.includes(p) && <p className="text-xs text-soft-light line-through">{p.name} · ${money.format(p.price)}</p>}
-            <p className="text-sm">
-              {full || p.name} · ${money.format(sale > 0 ? sale : p.price)}
-            </p>
-          </div>
-        ))}
+        <Amount valueIsNumericString label="Precio de venta en las dos" startContent="$" value={price} onValueChange={(v) => setPrice(v.value)} classNames={{ inputWrapper: AMOUNT_FIELD }} />
+        {both.map((p) => {
+          const changes = todo.includes(p);
+          const to = sale > 0 ? sale : p.price;
+          const diff = to - p.price;
+          // Said at a glance: which store changes, what its price was and what it becomes.
+          return (
+            <div key={p.branch} className={`rounded-xl px-3 py-2 ${changes ? "bg-warning/10 ring-1 ring-warning/50" : "bg-success/10"}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold">{BUSINESS_BRANCH_MAP[p.branch].title}</p>
+                <span className={`flex items-center gap-1 text-xs font-semibold ${changes ? "text-warning" : "text-success"}`}>
+                  {!changes && <IconCheck size={14} />}
+                  {!changes ? "No cambia" : !diff ? "Cambia el nombre" : `${diff > 0 ? "Sube" : "Baja"} $${money.format(Math.abs(diff))}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 py-1 tabular-nums">
+                {changes && !!diff && (
+                  <>
+                    <span className="text-base text-soft-light line-through">${money.format(p.price)}</span>
+                    <IconArrowRight size={18} className="shrink-0 text-warning" />
+                  </>
+                )}
+                <span className="text-2xl font-semibold">${money.format(to)}</span>
+              </div>
+              {changes && !!full && p.name !== full && <p className="text-xs text-soft-light line-through">{p.name}</p>}
+              <p className="text-sm">{full || p.name}</p>
+              <p className="text-xs text-soft-light">
+                {p.code} · existencia {money.format(p.stock)}
+              </p>
+            </div>
+          );
+        })}
         <Button className={`h-12 shrink-0 ${MAIN_BUTTON}`} isDisabled={!todo.length} isLoading={busy} onPress={save}>
           {!todo.length ? "Ya quedan iguales" : todo.length === 2 ? "Cambiar en ADN en las dos tiendas" : `Cambiar en ADN en ${BUSINESS_BRANCH_MAP[todo[0].branch].title}`}
         </Button>
