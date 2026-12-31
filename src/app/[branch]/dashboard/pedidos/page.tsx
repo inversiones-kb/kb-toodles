@@ -16,10 +16,12 @@ import {
 } from "@/validations/purchase-order.validations";
 import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Spinner, Tab, Tabs } from "@heroui/react";
 import { IconCheck, IconDatabaseImport, IconDots, IconEyeCheck, IconInvoice, IconPackage, IconPencil, IconPlus, IconScan, IconTag, IconTags, IconTruckDelivery } from "@tabler/icons-react";
+import { timeAmPm } from "@/utils/clock";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 const formatDate = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
+const dateTime = (iso: string) => `${new Date(iso).toLocaleDateString("es-VE", { timeZone: "America/Caracas", day: "2-digit", month: "2-digit", year: "numeric" })}, ${timeAmPm(iso)}`;
 
 /** Three tabs by who has to move: her turn, the goods on their way, what she is still building. Finished ones are history (menu). */
 const TABS = [
@@ -142,7 +144,7 @@ export default function OrdersPage() {
                 </p>
                 <p className="text-xs text-soft-light">
                   {isNumber(o.ref) && o.auto_ref ? `#${o.ref} · ` : ""}
-                  {o.line_count} {o.line_count === 1 ? "línea" : "líneas"} · {formatDate(o.updated_at)}
+                  {o.line_count} {o.line_count === 1 ? "línea" : "líneas"} · {step !== "done" ? formatDate(o.updated_at) : o.done_at ? `Terminado ${dateTime(o.done_at)}` : `Modificado ${dateTime(o.updated_at)}`}
                 </p>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
@@ -166,7 +168,8 @@ export default function OrdersPage() {
   // Newest first, except her turn: the one waiting longest on top.
   if (tab === "todo") shown.sort((a, b) => a.created_at.localeCompare(b.created_at));
   // Finished = every store loaded it into ADN and has its labels.
-  const past = (orders ?? []).filter((o) => o.status === "LOADED" && !o.unlabeled?.length && !o.unstuck?.length && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const past = (orders ?? []).filter((o) => o.status === "LOADED" && !o.unlabeled?.length && !o.unstuck?.length && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => (b.done_at ?? b.updated_at).localeCompare(a.done_at ?? a.updated_at));
 
   return (
     <main className="flex gap-5 h-full">

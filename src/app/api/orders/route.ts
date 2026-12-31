@@ -17,16 +17,18 @@ export async function GET(request: Request) {
   const snapshot = await adminDb
     .collection(COLLECTION)
     .where("is_deleted", "==", false)
-    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at", "lines", "adn_done", "labels_printed")
+    .select("ref", "supplier", "status", "branches", "line_count", "diff_count", "adn_loaded", "reception", "stages", "product_keys", "created_at", "updated_at", "lines", "adn_done", "labels_printed", "labels_stuck")
     .get();
   // ponytail: sorted here to avoid a composite index; paginate if orders pile up.
   const orders = snapshot.docs
     .map((d) => {
-      const { lines = [], adn_done, labels_printed, ...data } = d.data();
-      const steps = BUSINESS_BRANCHES.map((b) => [b, labelStep({ lines, stages: data.stages, adn_done, labels_printed, labels_stuck: data.labels_stuck }, b)] as const);
+      const { lines = [], adn_done, labels_printed, labels_stuck, ...data } = d.data();
+      const steps = BUSINESS_BRANCHES.map((b) => [b, labelStep({ lines, stages: data.stages, adn_done, labels_printed, labels_stuck }, b)] as const);
       const unlabeled = steps.filter(([, step]) => step === "print").map(([b]) => b);
       const unstuck = steps.filter(([, step]) => step === "stick").map(([b]) => b);
-      return { id: d.id, ...data, unlabeled, unstuck, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
+      // When it was finished: the last thing done to it, loaded into ADN or labels stuck. Old orders have neither.
+      const done_at = [adn_done, labels_stuck].flatMap((x) => Object.values(x ?? {}) as { at: string }[]).map((x) => x.at).sort().pop();
+      return { id: d.id, ...data, done_at, unlabeled, unstuck, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
     })
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return NextResponse.json({ success: true, orders });

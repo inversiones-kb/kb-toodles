@@ -8,7 +8,7 @@ import { labelStep, needsLabels } from "@/utils/label-status";
 import { orderLabels } from "@/utils/labels";
 import { PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Checkbox, Input, Modal, ModalContent, Spinner } from "@heroui/react";
-import { IconCheck, IconMinus, IconPlus, IconPrinter } from "@tabler/icons-react";
+import { IconCheck, IconMinus, IconPlus, IconPrinter, IconX } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -68,7 +68,7 @@ export function Stepper({ value, onChange }: { value: number; onChange: (value: 
 }
 
 /** A received order: product by product, to stick them as they come out, or all that is left at once. */
-export default function OrderLabels({ branch, order, onPrinted }: { branch: BusinessBranch; order: PurchaseOrder; onPrinted?: (printed: Record<string, number>) => void }) {
+export default function OrderLabels({ branch, order, onPrinted, onClose }: { branch: BusinessBranch; order: PurchaseOrder; onClose: () => void; onPrinted?: (printed: Record<string, number>) => void }) {
   const { snapshot, refresh } = useInventory(branch);
   const products = snapshot?.products ?? [];
   useEffect(() => {
@@ -78,7 +78,7 @@ export default function OrderLabels({ branch, order, onPrinted }: { branch: Busi
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(made.items.map((i) => [i.code, i.qty])));
   const [printed, setPrinted] = useState<Record<string, number>>(order.labels_printed?.[branch] ?? {});
   const [sending, setSending] = useState(false);
-  // Many labels at once cost paper: the big button asks for a second tap.
+  // Many labels at once cost paper: the big button first asks, in a sheet on top.
   const [sure, setSure] = useState(false);
   const printer = usePrinter(branch);
   const names = new Map(products.map((p) => [p.code, p.name]));
@@ -111,11 +111,14 @@ export default function OrderLabels({ branch, order, onPrinted }: { branch: Busi
   return (
     // Only the list scrolls: the title and the button have their own room, so nothing passes under them.
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex shrink-0 items-center gap-2 pr-10">
+      <div className="flex shrink-0 items-center gap-2">
         <h1 className="min-w-0 flex-1 truncate pr-2 text-lg font-semibold">{order.supplier || "Pedido"}</h1>
         <span className="text-sm tabular-nums text-soft-light">
           {items.length - left.length} de {items.length}
         </span>
+        <Button isIconOnly variant="light" radius="full" aria-label="Cerrar" className="shrink-0" onPress={onClose}>
+          <IconX size={20} />
+        </Button>
       </div>
       <div className="shrink-0">
         <PrinterDot {...printer} />
@@ -156,9 +159,28 @@ export default function OrderLabels({ branch, order, onPrinted }: { branch: Busi
       </div>
       {!!items.length && (
         <div className="shrink-0">
-          <Button className={`h-14 w-full text-lg font-semibold ${MAIN_BUTTON}`} isDisabled={!total || printer.state === "down"} isLoading={sending} onPress={() => (sure || batch.length === 1 ? send(batch) : setSure(true))}>
-            {sure ? `Toca otra vez: ${total} etiquetas` : chosen.length ? `Imprimir ${chosen.length} ${chosen.length === 1 ? "producto" : "productos"} (${total})` : left.length === items.length ? `Imprimir todas (${total})` : left.length ? `Imprimir las que faltan (${total})` : `Reimprimir todas (${total})`}
+          <Button className={`h-14 w-full text-lg font-semibold ${MAIN_BUTTON}`} isDisabled={!total || printer.state === "down"} isLoading={sending} onPress={() => (batch.length === 1 ? send(batch) : setSure(true))}>
+            {chosen.length ? `Imprimir ${chosen.length} ${chosen.length === 1 ? "producto" : "productos"} (${total})` : left.length === items.length ? `Imprimir todas (${total})` : left.length ? `Imprimir las que faltan (${total})` : `Reimprimir todas (${total})`}
           </Button>
+          <Modal isOpen={sure} onClose={() => setSure(false)} size="sm" {...SHEET} hideCloseButton>
+            <ModalContent className="bg-layer-3">
+              <div className="flex flex-col gap-3 p-5 text-center">
+                <h2 className="text-lg font-semibold">¿Imprimir las etiquetas?</h2>
+                <div>
+                  <p className="text-5xl font-semibold tabular-nums">{total}</p>
+                  <p className="text-sm text-soft-light">
+                    etiquetas · {batch.length} productos · impresora de {BUSINESS_BRANCH_MAP[branch].title}
+                  </p>
+                </div>
+                <Button className={`mt-2 h-14 w-full text-lg font-semibold ${MAIN_BUTTON}`} isDisabled={!total || printer.state === "down"} onPress={() => send(batch)}>
+                  Sí, imprimir
+                </Button>
+                <Button variant="flat" className="h-14 w-full text-lg font-semibold" onPress={() => setSure(false)}>
+                  Todavía no
+                </Button>
+              </div>
+            </ModalContent>
+          </Modal>
         </div>
       )}
     </div>
@@ -197,9 +219,9 @@ export function OrderLabelsButton({ branch, order: shown }: { branch: BusinessBr
         labelStep(now, branch) === "stick" && <p className="-mt-2 text-xs text-warning">Falta que peguen las etiquetas.</p>
       )}
       {pending && <p className="-mt-2 text-xs text-warning">Falta imprimir etiquetas: el pedido sigue en «Por hacer».</p>}
-      <Modal isOpen={open} onClose={() => setOpen(false)} size="2xl" scrollBehavior="inside" {...SHEET} classNames={{ ...SHEET.classNames, closeButton: "z-20" }}>
+      <Modal isOpen={open} onClose={() => setOpen(false)} size="2xl" scrollBehavior="inside" {...SHEET} hideCloseButton>
         <ModalContent className="max-h-[92dvh] bg-layer-2">
-          <div className="flex min-h-0 flex-col p-4">{order ? <OrderLabels branch={branch} order={order} onPrinted={setPrinted} /> : <Spinner color="default" className="p-8" />}</div>
+          <div className="flex min-h-0 flex-col p-4">{order ? <OrderLabels branch={branch} order={order} onPrinted={setPrinted} onClose={() => setOpen(false)} /> : <Spinner color="default" className="p-8" />}</div>
         </ModalContent>
       </Modal>
     </>

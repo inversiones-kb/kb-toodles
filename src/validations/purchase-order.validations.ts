@@ -137,6 +137,7 @@ export interface PurchaseOrderSummary {
   unlabeled?: (typeof BUSINESS_BRANCHES)[number][];
   /** Stores whose labels are printed but not yet on the goods. */
   unstuck?: (typeof BUSINESS_BRANCHES)[number][];
+  done_at?: string;
   id: string;
   ref: string;
   /** What it is about, shown when she wrote no reference. */
