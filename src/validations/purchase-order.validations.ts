@@ -115,6 +115,8 @@ export type OrderBody = z.infer<typeof orderBodySchema>;
 export interface PurchaseOrder extends OrderBody {
   /** Labels sent to a store's printer, per product code. Written only by the print route: saving an order never touches it. */
   labels_printed?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], Record<string, number>>>;
+  /** The store's employee said the printed labels are on the goods. Written only by the reception route. */
+  labels_stuck?: Partial<Record<(typeof BUSINESS_BRANCHES)[number], { at: string; by: string; employee_id: string }>>;
   id: string;
   created_at: string;
   updated_at: string;
@@ -133,6 +135,8 @@ export interface PurchaseOrder extends OrderBody {
 export interface PurchaseOrderSummary {
   /** Stores whose products still have no printed labels: the order stays in «Por hacer». */
   unlabeled?: (typeof BUSINESS_BRANCHES)[number][];
+  /** Stores whose labels are printed but not yet on the goods. */
+  unstuck?: (typeof BUSINESS_BRANCHES)[number][];
   id: string;
   ref: string;
   /** What it is about, shown when she wrote no reference. */

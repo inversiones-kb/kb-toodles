@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { receptionEmployee, sentOrders } from "@/lib/reception";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { cleanName } from "@/utils/orders.utils";
+import { labelStep } from "@/utils/label-status";
 import { isCounted, sampleState, wantsPhoto, stageOf } from "@/utils/order-stage";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
       ref: o.ref,
       supplier: o.supplier,
       stage: stageOf(o, b),
+      labels: labelStep(o, b),
       lines: mine.length,
       // A few product names, so an employee who does not know the supplier recognises the goods. Never amounts.
       items: [...new Set(mine.map((l) => cleanName(l.description)))].slice(0, 3),

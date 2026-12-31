@@ -15,7 +15,7 @@ import {
   PurchaseOrderSummary,
 } from "@/validations/purchase-order.validations";
 import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Spinner, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconDatabaseImport, IconDots, IconEyeCheck, IconInvoice, IconPackage, IconPencil, IconPlus, IconScan, IconTag, IconTruckDelivery } from "@tabler/icons-react";
+import { IconCheck, IconDatabaseImport, IconDots, IconEyeCheck, IconInvoice, IconPackage, IconPencil, IconPlus, IconScan, IconTag, IconTags, IconTruckDelivery } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -34,6 +34,7 @@ const STEPS = {
   review: { tab: "todo", title: "Por revisar", Icon: IconEyeCheck, text: "text-amber-400", tile: "bg-amber-400/15 text-amber-400" },
   adn: { tab: "todo", title: "Cargar en ADN", Icon: IconDatabaseImport, text: "text-violet-400", tile: "bg-violet-400/15 text-violet-400" },
   label: { tab: "todo", title: "Falta imprimir etiquetas", Icon: IconTag, text: "text-sky-400", tile: "bg-sky-400/15 text-sky-400" },
+  stick: { tab: "todo", title: "Falta pegar etiquetas", Icon: IconTags, text: "text-orange-300", tile: "bg-orange-300/15 text-orange-300" },
   arrived: { tab: "way", title: "En el depósito, contando", Icon: IconPackage, text: "text-teal-300", tile: "bg-teal-300/15 text-teal-300" },
   sent: { tab: "way", title: "En camino", Icon: IconTruckDelivery, text: "text-soft-light", tile: "bg-light/10 text-soft-light" },
   done: { tab: "", title: "Terminado", Icon: IconCheck, text: "text-success", tile: "bg-success/15 text-success" },
@@ -42,15 +43,15 @@ const STEPS = {
 type Step = keyof typeof STEPS;
 
 /** The next thing to do in one store. Loaded and labelled can happen in any order: ADN is asked first. */
-const stepOf = (stage: Stage, unlabeled: boolean): Step =>
-  stage === "SENT" ? "sent" : stage === "ARRIVED" ? "arrived" : stage === "COUNTED" ? "review" : stage === "REVIEWED" ? "adn" : unlabeled ? "label" : "done";
+const stepOf = (stage: Stage, unlabeled: boolean, unstuck = false): Step =>
+  stage === "SENT" ? "sent" : stage === "ARRIVED" ? "arrived" : stage === "COUNTED" ? "review" : stage === "REVIEWED" ? "adn" : unlabeled ? "label" : unstuck ? "stick" : "done";
 
 /** The stores of an order that are in that step. Orders older than the stages go by their status. */
 const storesIn = (o: PurchaseOrderSummary, step: Step): BusinessBranch[] =>
   o.status === "DRAFT"
     ? []
     : o.stages
-      ? BUSINESS_BRANCHES.filter((b) => o.stages![b] && stepOf(o.stages![b]!, !!o.unlabeled?.includes(b)) === step)
+      ? BUSINESS_BRANCHES.filter((b) => o.stages![b] && stepOf(o.stages![b]!, !!o.unlabeled?.includes(b), !!o.unstuck?.includes(b)) === step)
       : stepOf((o.status === "RECTIFIED" ? "REVIEWED" : o.status) as Stage, false) === step
         ? o.branches
         : [];
@@ -58,7 +59,7 @@ const storesIn = (o: PurchaseOrderSummary, step: Step): BusinessBranch[] =>
 // Each store moves on its own: an order shows in every tab one of its stores is in.
 const inTab = (o: PurchaseOrderSummary, key: TabKey) => {
   // Loaded in ADN is not the end of it: its labels are hers to print too.
-  if (key === "todo" && o.unlabeled?.length) return true;
+  if (key === "todo" && (o.unlabeled?.length || o.unstuck?.length)) return true;
   const statuses: readonly OrderStatus[] = TABS.find((t) => t.key === key)!.statuses;
   return statuses.includes(o.status) || (o.status !== "DRAFT" && Object.values(o.stages ?? {}).some((stage) => statuses.includes(STAGE_STATUS[stage])));
 };
@@ -165,7 +166,7 @@ export default function OrdersPage() {
   // Newest first, except her turn: the one waiting longest on top.
   if (tab === "todo") shown.sort((a, b) => a.created_at.localeCompare(b.created_at));
   // Finished = every store loaded it into ADN and has its labels.
-  const past = (orders ?? []).filter((o) => o.status === "LOADED" && !o.unlabeled?.length && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const past = (orders ?? []).filter((o) => o.status === "LOADED" && !o.unlabeled?.length && !o.unstuck?.length && `${o.supplier} ${o.ref}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   return (
     <main className="flex gap-5 h-full">

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { printerUp, printRaw } from "@/lib/label-printer";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
+import { signalReception } from "@/lib/reception-signal";
 import { adminUidOf } from "@/lib/require-admin";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 import { labelsZpl } from "@/utils/label-zpl";
@@ -39,5 +40,7 @@ export async function POST(request: Request) {
   if (sent !== "ok") return fail("La impresora del depósito no responde. Revisa que la computadora esté encendida.", 502);
   // The labels already came out: a mark that fails to save is not a failed print.
   if (order_id) await adminDb?.collection(ORDERS_COLLECTION).doc(order_id).update(Object.fromEntries(items.map((i) => [`labels_printed.${branch}.${i.code}`, i.qty]))).catch((error) => console.error("Label mark failed", error));
+  // The employee's list moves to "Por etiquetar" on its own.
+  if (order_id) await signalReception([branch]);
   return NextResponse.json({ success: true });
 }

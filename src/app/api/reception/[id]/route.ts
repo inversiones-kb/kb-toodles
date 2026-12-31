@@ -8,6 +8,7 @@ import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { factorOf, receptionEmployee, receptionLines } from "@/lib/reception";
 import { signalReception } from "@/lib/reception-signal";
 import type { BusinessBranch } from "@/types/businessBranch.types";
+import { labelStep } from "@/utils/label-status";
 import { canCount, derive, isCounted, stageOf, wantsPhoto } from "@/utils/order-stage";
 import type { PurchaseOrder } from "@/validations/purchase-order.validations";
 
@@ -19,8 +20,9 @@ const bodySchema = z.object({
   branch: z.string(),
   doc_number: z.coerce.number(),
   /** "get" reads the lines; "arrive" says the goods are in the warehouse; "save" stores the count (units by line id); "photo" stores the picture of one product; */
+  /** "labels" lists what to label once reviewed and "stuck" says it is done; */
   /** "add" a product that is not on the list (count, name, image); "remove" takes back one added. */
-  action: z.enum(["get", "arrive", "save", "photo", "add", "remove"]),
+  action: z.enum(["get", "arrive", "save", "photo", "add", "remove", "labels", "stuck"]),
   count: z.number().positive().max(99_999).optional(),
   name: z.string().max(80).optional(),
   done: z.boolean().optional(),
@@ -61,6 +63,24 @@ export async function POST(request: Request, ctx: Ctx) {
         }),
       ),
     });
+  }
+  if (action === "labels" || action === "stuck") {
+    if (labelStep(order, b) !== "stick") return fail("Este pedido no tiene etiquetas por pegar", 409);
+    if (action === "stuck") {
+      await ref.update({ [`labels_stuck.${b}`]: { at: new Date().toISOString(), by: me.name, employee_id: me.id } });
+      await signalReception([b]);
+      return NextResponse.json({ success: true });
+    }
+    // As many as came out of the printer: that is what there is to stick.
+    const items = await Promise.all(
+      Object.entries(order.labels_printed?.[b] ?? {}).map(async ([code, qty]) => {
+        const line = order.lines.find((l) => l.links[b]?.code === code && l.photo?.[b]) ?? order.lines.find((l) => l.links[b]?.code === code);
+        const path = line?.photo?.[b];
+        const photo_url = path ? await bucket().file(path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 }).then(([u]) => u).catch(() => undefined) : undefined;
+        return { code, qty, name: line?.links[b]?.name ?? code, photo_url };
+      }),
+    );
+    return NextResponse.json({ success: true, supplier: order.supplier, items });
   }
   if (stage !== "SENT" && stage !== "ARRIVED" && stage !== "COUNTED") return fail("Este pedido ya fue revisado", 409);
   const now = new Date().toISOString();

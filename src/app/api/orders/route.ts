@@ -1,4 +1,4 @@
-import { needsLabels } from "@/utils/label-status";
+import { labelStep } from "@/utils/label-status";
 import { NextResponse } from "next/server";
 import { adminDb } from "@/config/firebase-admin";
 import { newDraft, ORDERS_COLLECTION as COLLECTION } from "@/lib/orders-db";
@@ -23,8 +23,10 @@ export async function GET(request: Request) {
   const orders = snapshot.docs
     .map((d) => {
       const { lines = [], adn_done, labels_printed, ...data } = d.data();
-      const unlabeled = BUSINESS_BRANCHES.filter((b) => needsLabels({ lines, stages: data.stages, adn_done, labels_printed }, b));
-      return { id: d.id, ...data, unlabeled, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
+      const steps = BUSINESS_BRANCHES.map((b) => [b, labelStep({ lines, stages: data.stages, adn_done, labels_printed, labels_stuck: data.labels_stuck }, b)] as const);
+      const unlabeled = steps.filter(([, step]) => step === "print").map(([b]) => b);
+      const unstuck = steps.filter(([, step]) => step === "stick").map(([b]) => b);
+      return { id: d.id, ...data, unlabeled, unstuck, product_keys: data.product_keys ?? [], auto_ref: autoRef(lines) } as PurchaseOrderSummary;
     })
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return NextResponse.json({ success: true, orders });

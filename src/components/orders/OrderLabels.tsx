@@ -4,7 +4,7 @@ import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import useInventory from "@/hooks/useInventory";
 import { authFetch } from "@/lib/auth-fetch";
 import { BusinessBranch, BUSINESS_BRANCH_MAP } from "@/types/businessBranch.types";
-import { needsLabels } from "@/utils/label-status";
+import { labelStep, needsLabels } from "@/utils/label-status";
 import { orderLabels } from "@/utils/labels";
 import { PurchaseOrder } from "@/validations/purchase-order.validations";
 import { Button, Checkbox, Input, Modal, ModalContent, Spinner } from "@heroui/react";
@@ -191,6 +191,11 @@ export function OrderLabelsButton({ branch, order: shown }: { branch: BusinessBr
       <Button variant="flat" className="h-12 shrink-0" startContent={<IconPrinter size={18} />} onPress={show}>
         {now.labels_printed?.[branch] ? "Reimprimir etiquetas" : "Imprimir etiquetas"}
       </Button>
+      {now.labels_stuck?.[branch] ? (
+        <p className="-mt-2 text-xs text-success">Etiquetas pegadas ✓ ({now.labels_stuck[branch].by})</p>
+      ) : (
+        labelStep(now, branch) === "stick" && <p className="-mt-2 text-xs text-warning">Falta que peguen las etiquetas.</p>
+      )}
       {pending && <p className="-mt-2 text-xs text-warning">Falta imprimir etiquetas: el pedido sigue en «Por hacer».</p>}
       <Modal isOpen={open} onClose={() => setOpen(false)} size="2xl" scrollBehavior="inside" {...SHEET} classNames={{ ...SHEET.classNames, closeButton: "z-20" }}>
         <ModalContent className="max-h-[92dvh] bg-layer-2">

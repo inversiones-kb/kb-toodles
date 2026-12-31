@@ -3,6 +3,7 @@ import { adminDb } from "@/config/firebase-admin";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import { cleanName, piecesPerUnit, canonicalUnit } from "@/utils/orders.utils";
+import { labelStep } from "@/utils/label-status";
 import { isCounted, sampleState, stageOf, storesOf, wantsPhoto } from "@/utils/order-stage";
 import type { OrderLine, PurchaseOrder } from "@/validations/purchase-order.validations";
 
@@ -61,8 +62,12 @@ export function receptionLines(order: PurchaseOrder, branch: BusinessBranch) {
     });
 }
 
-/** Orders whose part for this store is still with the warehouse: on its way, in the warehouse or counted (the admin may ask for a recount). */
+/** Orders whose part for this store is still with the warehouse: on its way, in the warehouse, counted (the admin may ask for a recount) or waiting for its labels. */
 export async function sentOrders(branch: BusinessBranch) {
-  const snap = await adminDb!.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "ARRIVED", "COUNTED"]).get();
-  return snap.docs.filter((d) => !d.data().is_deleted).map((d) => ({ id: d.id, ...d.data() }) as PurchaseOrder).filter((o) => storesOf(o.lines).includes(branch) && ["SENT", "ARRIVED", "COUNTED"].includes(stageOf(o, branch)));
+  // ponytail: reads finished orders too and drops them here; query by date once there are hundreds.
+  const snap = await adminDb!.collection(ORDERS_COLLECTION).where("status", "in", ["SENT", "ARRIVED", "COUNTED", "RECTIFIED", "LOADED"]).get();
+  return snap.docs
+    .filter((d) => !d.data().is_deleted)
+    .map((d) => ({ id: d.id, ...d.data() }) as PurchaseOrder)
+    .filter((o) => storesOf(o.lines).includes(branch) && (["SENT", "ARRIVED", "COUNTED"].includes(stageOf(o, branch)) || labelStep(o, branch) !== null));
 }
