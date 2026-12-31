@@ -2,8 +2,8 @@ import type { BusinessBranch } from "../types/businessBranch.types";
 import type { PurchaseOrder } from "../validations/purchase-order.validations";
 import { orderLabels } from "./labels";
 
-/** The stores with a label printer the app can reach. Colón is not asked for labels until it has one. */
-const LABEL_STORES: BusinessBranch[] = ["la-fria"];
+/** The stores with a label printer the app can reach. */
+const LABEL_STORES: BusinessBranch[] = ["la-fria", "colon"];
 /** Orders finished before labels were followed stay finished: from the 30th of December 2026 in Caracas on. */
 const SINCE = "2026-12-30T04:00:00.000Z";
 

@@ -87,8 +87,6 @@ export default function EtiquetasPage() {
       .catch(() => setOrders([]));
   }, []);
 
-  // ponytail: only La Fría's depot has the program; add Colón's address and drop this when it is installed there.
-  if (branch !== "la-fria") return <p className="rounded-3xl bg-layer-2 p-5 text-sm text-soft-light">Colón todavía no tiene la impresora configurada.</p>;
 
   const arrived = orders?.filter((o) => o.branches.includes(branch) && !["DRAFT", "SENT"].includes(o.status)).slice(0, 10);
   const found = search.trim().length > 1 ? filterInventory(products, { search, category: "", maxStock: null }).slice(0, 20) : [];

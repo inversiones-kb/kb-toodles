@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 
-/** The stores whose depot computer runs adn-printer. */
-const URLS: Partial<Record<BusinessBranch, string | undefined>> = { "la-fria": process.env.PRINT_URL_LA_FRIA };
+/** Where each store runs adn-printer: La Fría on the depot computer, Colón on its ADN server (port 10000). */
+const URLS: Partial<Record<BusinessBranch, string | undefined>> = { "la-fria": process.env.PRINT_URL_LA_FRIA, colon: process.env.PRINT_URL_COLON };
 
 /** Sends the printer's own commands to the store's computer, signed: it prints them as they are. No queue: it answers now. */
 export async function printRaw(branch: BusinessBranch, zpl: string): Promise<"ok" | "unset" | "unreachable"> {

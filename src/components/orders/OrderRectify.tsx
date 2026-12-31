@@ -623,8 +623,7 @@ function StoreSection({ order, branch: b, photos }: { order: PurchaseOrder; bran
 
       {(stage === "REVIEWED" || stage === "LOADED") && (
         <>
-          {/* Only La Fría's depot has the printer program yet. */}
-          {b === "la-fria" && <OrderLabelsButton branch={b} order={order} />}
+          <OrderLabelsButton branch={b} order={order} />
           <div className="-mt-2 flex items-center justify-between gap-2">
             <p className="text-xs text-soft-light">{order.reviewed?.[b]?.at ? `Revisado el ${day(order.reviewed[b]!.at)}` : ""}</p>
             {stage === "REVIEWED" && <Button size="sm" variant="light" onPress={undo}>Volver a revisar</Button>}
