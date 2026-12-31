@@ -15,7 +15,8 @@ import {
   PurchaseOrderSummary,
 } from "@/validations/purchase-order.validations";
 import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input, Modal, ModalContent, Spinner, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconDatabaseImport, IconDots, IconEyeCheck, IconInvoice, IconPackage, IconPencil, IconPlus, IconScan, IconTag, IconTags, IconTruckDelivery } from "@tabler/icons-react";
+import { IconCheck, IconDatabaseImport, IconDots, IconInvoice, IconPencil, IconPlus, IconScan } from "@tabler/icons-react";
+import OrderCard, { LOOK } from "@/components/orders/OrderCard";
 import { timeAmPm } from "@/utils/clock";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -33,12 +34,12 @@ type TabKey = (typeof TABS)[number]["key"];
 
 /** What a store's part of an order waits for. In each tab the orders are grouped by it, each with its own icon and colour. */
 const STEPS = {
-  review: { tab: "todo", title: "Por revisar", Icon: IconEyeCheck, text: "text-amber-400", tile: "bg-amber-400/15 text-amber-400" },
+  review: { tab: "todo", title: "Por revisar", ...LOOK.review },
   adn: { tab: "todo", title: "Cargar en ADN", Icon: IconDatabaseImport, text: "text-violet-400", tile: "bg-violet-400/15 text-violet-400" },
-  label: { tab: "todo", title: "Falta imprimir etiquetas", Icon: IconTag, text: "text-sky-400", tile: "bg-sky-400/15 text-sky-400" },
-  stick: { tab: "todo", title: "Falta pegar etiquetas", Icon: IconTags, text: "text-orange-300", tile: "bg-orange-300/15 text-orange-300" },
-  arrived: { tab: "way", title: "En el depósito, contando", Icon: IconPackage, text: "text-teal-300", tile: "bg-teal-300/15 text-teal-300" },
-  sent: { tab: "way", title: "En camino", Icon: IconTruckDelivery, text: "text-soft-light", tile: "bg-light/10 text-soft-light" },
+  label: { tab: "todo", title: "Falta imprimir etiquetas", ...LOOK.label },
+  stick: { tab: "todo", title: "Falta pegar etiquetas", ...LOOK.stick },
+  arrived: { tab: "way", title: "En el depósito, contando", ...LOOK.arrived },
+  sent: { tab: "way", title: "En camino", ...LOOK.sent },
   done: { tab: "", title: "Terminado", Icon: IconCheck, text: "text-success", tile: "bg-success/15 text-success" },
   draft: { tab: "draft", title: "Borrador", Icon: IconPencil, text: "text-soft-light", tile: "bg-light/10 text-soft-light" },
 } as const;
@@ -67,7 +68,6 @@ const inTab = (o: PurchaseOrderSummary, key: TabKey) => {
 };
 
 /** A reference that is just an invoice number ("7", "FV01-206143"), not words she wrote. */
-const isNumber = (ref: string) => /^\S*\d\S*$/.test(ref);
 
 export default function OrdersPage() {
   const router = useBranchRouter();
@@ -133,26 +133,14 @@ export default function OrdersPage() {
               href={`/dashboard/pedidos/${o.id}`}
               className="flex shrink-0 items-center gap-3 rounded-2xl bg-layer-3 p-3 transition-colors hover:bg-light/10"
             >
-              <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${tile}`}>
-                <Icon size={20} />
-              </span>
-              <div className="flex-1 min-w-0">
-                <p className="truncate text-sm">
-                  {/* What was bought and from whom; an invoice number identifies nothing by itself. */}
-                  {(isNumber(o.ref) ? o.auto_ref : o.ref) || (o.ref ? `#${o.ref}` : o.auto_ref || "Sin referencia")}
-                  {o.supplier && <span className="text-soft-light"> · {o.supplier}</span>}
+              <OrderCard Icon={Icon} tile={tile} supplier={o.supplier} what={o.auto_ref ?? ""} count={o.line_count} reference={o.ref}>
+                <p className="flex flex-wrap gap-x-2 text-xs text-soft-light">
+                  <span>{where} · {step !== "done" ? formatDate(o.updated_at) : o.done_at ? `Terminado ${dateTime(o.done_at)}` : `Modificado ${dateTime(o.updated_at)}`}</span>
+                  {step === "adn" && stores.some((x) => o.unlabeled?.includes(x)) && <span className={STEPS.label.text}>y imprimir etiquetas</span>}
+                  {!!o.diff_count && <span className={STEPS.review.text}>{o.diff_count} con diferencia</span>}
+                  {o.status === "DRAFT" && o.id === activeId && <span className={text}>Activo</span>}
                 </p>
-                <p className="text-xs text-soft-light">
-                  {isNumber(o.ref) && o.auto_ref ? `#${o.ref} · ` : ""}
-                  {o.line_count} {o.line_count === 1 ? "línea" : "líneas"} · {step !== "done" ? formatDate(o.updated_at) : o.done_at ? `Terminado ${dateTime(o.done_at)}` : `Modificado ${dateTime(o.updated_at)}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
-                <span className="text-soft-light">{where}</span>
-                {step === "adn" && stores.some((x) => o.unlabeled?.includes(x)) && <span className={STEPS.label.text}>y imprimir etiquetas</span>}
-                {!!o.diff_count && <span className={STEPS.review.text}>{o.diff_count} con diferencia</span>}
-                {o.status === "DRAFT" && o.id === activeId && <span className={text}>Activo</span>}
-              </div>
+              </OrderCard>
             </BranchLink>
     );
   };

@@ -1,24 +1,25 @@
 "use client";
 
 import { BUSINESS_BRANCH_MAP, BusinessBranch } from "@/types/businessBranch.types";
+import OrderCard, { LOOK } from "@/components/orders/OrderCard";
 import { MAIN_BUTTON, SHEET } from "@/components/reception/sheet";
 import { cleanName } from "@/utils/orders.utils";
 import { Button, Input, Modal, ModalContent, Spinner } from "@heroui/react";
-import { IconChevronRight, IconClock, IconPackage, IconRosetteDiscountCheckFilled, IconTags, IconTruckDelivery } from "@tabler/icons-react";
+import { IconChevronRight, IconClock, IconRosetteDiscountCheckFilled, IconTruckDelivery } from "@tabler/icons-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import useReceptionSignal from "@/hooks/useReceptionSignal";
 import { toast } from "sonner";
 
-type Row = { id: string; ref: string; supplier: string; stage: string; labels: "print" | "stick" | null; lines: number; items: string[]; counted: number; recount: number; added: number; solved: number; rephoto: number; aside: number };
+type Row = { id: string; ref: string; supplier: string; stage: string; labels: "print" | "stick" | null; lines: number; what: string; items: string[]; counted: number; recount: number; added: number; solved: number; rephoto: number; aside: number };
 const DOC_KEY = "reception_doc";
 
 /** The list is grouped by what the employee has to do: theirs first, what waits on the admin last and dimmed. */
 const GROUPS = [
-  { key: "stick", title: "Pegar etiquetas", Icon: IconTags, tile: "bg-amber-400/15 text-amber-400" },
-  { key: "count", title: "Contar", Icon: IconPackage, tile: "bg-teal-300/15 text-teal-300" },
-  { key: "way", title: "Cuando llegue, avisa", Icon: IconTruckDelivery, tile: "bg-sky-400/15 text-sky-400" },
+  { key: "stick", title: "Falta pegar etiquetas", ...LOOK.stick },
+  { key: "count", title: "En el depósito, contar", ...LOOK.arrived },
+  { key: "way", title: "En camino, avisa cuando llegue", ...LOOK.sent },
   { key: "wait", title: "En espera, no tienes que hacer nada", Icon: IconClock, tile: "bg-light/10 text-soft-light" },
 ] as const;
 
@@ -26,15 +27,18 @@ const GROUPS = [
 const request = (o: Row) =>
   o.recount ? "Volver a contar" : o.added ? "Falta contar" : o.rephoto ? "Repetir foto" : o.aside ? (o.aside === 1 ? "Llevar 1 muestra" : `Llevar ${o.aside} muestras`) : "";
 
+/** What waits on the admin keeps the icon the admin sees for it. */
+const waiting = (o: Row) => (o.labels === "print" ? LOOK.label : o.stage === "COUNTED" ? LOOK.review : null);
+
 const groupOf = (o: Row) => (o.labels ? (o.labels === "stick" ? "stick" : "wait") : o.stage === "SENT" ? "way" : o.stage !== "COUNTED" || request(o) || o.solved ? "count" : "wait");
 
 /** The one line that says where this order is. */
 const detail = (o: Row) =>
   o.labels === "print"
-    ? "Faltan las etiquetas"
+    ? "Falta imprimir etiquetas"
     : o.labels
       ? ""
-      : request(o) || (o.solved ? "Ver códigos" : o.stage === "COUNTED" ? "Contado, en revisión" : o.stage === "ARRIVED" ? (o.counted ? `Vas por ${o.counted} de ${o.lines}` : "Sin empezar") : "");
+      : request(o) || (o.solved ? "Ver códigos" : o.stage === "COUNTED" ? "Contado, por revisar" : o.stage === "ARRIVED" ? (o.counted ? `Vas por ${o.counted} de ${o.lines}` : "Sin empezar") : "");
 
 /** What is on its way to this store's warehouse. The employee identifies with their ID number, no login. */
 export default function ReceptionList() {
@@ -156,18 +160,9 @@ export default function ReceptionList() {
                     }}
                     className="flex items-center gap-3 rounded-2xl bg-layer-3 p-3 active:bg-light/10"
                   >
-                    <span className={`flex size-12 shrink-0 items-center justify-center rounded-xl ${tile}`}>
-                      <Icon size={24} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-base font-medium leading-tight">{o.supplier || "Sin proveedor"}</p>
-                      <p className="pt-0.5 text-xs text-soft-light">
-                        {o.lines} {o.lines === 1 ? "producto" : "productos"}
-                        {o.ref ? ` · factura ${o.ref.split(",")[0].trim().replace(/^#/, "")}` : ""}
-                      </p>
-                      {!o.labels && <p className="truncate text-xs text-soft-light">{o.items.map(cleanName).join(" · ")}</p>}
+                    <OrderCard Icon={(key === "wait" && waiting(o)?.Icon) || Icon} tile={(key === "wait" && waiting(o)?.tile) || tile} supplier={o.supplier} what={o.what} count={o.lines} reference={o.ref}>
                       {detail(o) && <p className={`pt-0.5 text-xs font-medium ${request(o) ? "text-warning" : ""}`}>{detail(o)}</p>}
-                    </div>
+                    </OrderCard>
                     {key !== "wait" && <IconChevronRight size={20} className="shrink-0 text-soft-light" />}
                   </Link>
                 ))}
