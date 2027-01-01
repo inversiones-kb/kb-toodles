@@ -84,6 +84,18 @@ export function shiftOnExit(usual: PayShift, arrival: string, exit: string): Pay
   if (m >= minutes(AFTERNOON_FROM)) return usual === "MORNING" ? usual : "AFTERNOON";
   return minutes(exit) <= minutes(MORNING_EXIT_UNTIL) ? "MORNING" : "FULL";
 }
+/**
+ * The shift of a day still running (no exit yet), seen from `now` (HH:mm): used to prepare the payments of the last day (owner decision 2026-12-31).
+ * An afternoon arrival is an afternoon day; a morning arrival is a morning day for someone whose shift is the morning (a missing exit is not proof they stayed:
+ * the exit is simply not registered yet, so a morning person is never turned into a full day by the clock), and anyone else who is in the store from the morning
+ * (full-time, or an afternoon person who came early) is working the full day.
+ */
+export function shiftWhileHere(usual: PayShift, arrival: string): PayShift {
+  const m = minutes(arrival);
+  if (m >= minutes(NO_SHIFT_FROM)) return usual;
+  if (m >= minutes(AFTERNOON_FROM)) return usual === "MORNING" ? usual : "AFTERNOON";
+  return usual === "MORNING" ? "MORNING" : "FULL";
+}
 /** 411 -> "6 h 51 min", 45 -> "45 min", 120 -> "2 h". */
 export const hoursMinutes = (min: number) => {
   const h = Math.floor(min / 60);

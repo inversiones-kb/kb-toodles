@@ -3,19 +3,18 @@
 import { MoneyInput } from "@/components/forms/MoneyInput";
 import { DayModal } from "@/components/payroll/DayModal";
 import { SHIFT_TONE } from "@/components/payroll/shift-tone";
-import CardTitle from "@/components/home/CardTitle";
 import { authFetch } from "@/lib/auth-fetch";
 import type { Line } from "@/lib/payroll-period";
 import type { BusinessBranch } from "@/types/businessBranch.types";
 import { SHIFT_MAP, type Shift } from "@/types/employee.types";
 import { caracasDay } from "@/utils/checkout.utils";
 import { isNoteKind, NOTE_KINDS, NOTE_ORDER, type NoteKind } from "@/utils/payroll-notes";
-import { payRows, payText } from "@/utils/pay-explain";
+import { payRows, payText, toPay } from "@/utils/pay-explain";
 import { dayLabel, FIRST_QUINCENA, hasData, quincenaDates, quincenaIndex } from "@/utils/payroll";
 import { Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Select, SelectItem, Tab, Tabs } from "@heroui/react";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconCopy, IconFileCheck, IconMoon, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
+import { IconArrowNarrowLeft, IconCheck, IconChevronDown, IconChevronLeft, IconCornerDownRight, IconChevronRight, IconClockHour4, IconCopy, IconFileCheck, IconMoon, IconPrinter, IconReportMoney, IconSearch, IconUserOff, IconX } from "@tabler/icons-react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -26,7 +25,7 @@ type Answer = { lines: Line[]; noSalary: string[]; closed: { at: string; total: 
 const FIRST_MONTH = `${FIRST_QUINCENA.year}-${String(FIRST_QUINCENA.month).padStart(2, "0")}`;
 const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
 const short = (date: string) => dayLabel(date);
-const TYPE: Record<string, string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento", NOTE: "Nota", PERMISSION: "Permiso", BONUS_SUGGESTION: "Sugerencia de bono" };
+const TYPE: Record<string, string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento", ADVANCE: "Adelanto", NOTE: "Nota", PERMISSION: "Permiso", BONUS_SUGGESTION: "Sugerencia de bono" };
 /** Lowercase without accents, so "maria" finds "María". */
 const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -38,7 +37,7 @@ const notesOf = (l: Line) => {
 };
 const SHIFT_ORDER: Shift[] = ["MORNING", "AFTERNOON", "FULL"];
 /** What is left of the net once the base, the bonuses and the deductions are taken out: absences, other-shift days and extra rest days. */
-const adjust = (l: Line) => l.net - l.base - l.bonuses + l.deductions;
+const adjust = (l: Line) => l.net - l.base - l.bonuses + l.deductions + (l.advances ?? 0);
 const sum = (ls: Line[], f: (l: Line) => number) => ls.reduce((s, l) => s + f(l), 0);
 
 /** "2026-12" -> "Diciembre 2026". */
@@ -64,11 +63,22 @@ function CellMark({ l, date, today }: { l: Line; date: string; today: string }) 
     case "P":
       return <IconCheck size={16} className="mx-auto text-success" aria-label="Vino" />;
     case "S":
-      return <IconClockHour4 size={16} className="mx-auto text-primary" aria-label="Vino a otro turno" />;
+    {
+      // Which shift they worked that day, in a letter under the clock: M mañana, T tarde, C completo.
+      const sh = l.partials?.find((x) => x.date === date)?.shift;
+      const name = sh === "MORNING" ? "turno mañana" : sh === "AFTERNOON" ? "turno tarde" : sh === "FULL" ? "turno completo" : "otro turno";
+      return (
+        <span className="mx-auto flex flex-col items-center leading-none" title={"Trabajó " + name} aria-label={"Trabajó " + name}>
+          <IconClockHour4 size={14} className="text-primary" />
+          <span className="text-[9px] font-semibold text-primary">{sh === "MORNING" ? "M" : sh === "AFTERNOON" ? "T" : sh === "FULL" ? "C" : "?"}</span>
+        </span>
+      );
+    }
     case "W":
       return <IconCheck size={16} className="mx-auto text-primary" aria-label="Trabajó su descanso" />;
     case "A":
-      return <IconX size={16} className="mx-auto text-danger" aria-label="Falta" />;
+      // An unjustified absence is the admin's to decide: ring it so it is found at a glance.
+      return <span className="mx-auto flex h-6 w-6 items-center justify-center rounded-md ring-1 ring-danger/70" title="Falta sin justificar: toca para decidir"><IconX size={16} className="text-danger" aria-label="Falta" /></span>;
     case "J":
       return <IconFileCheck size={16} className="mx-auto text-warning" aria-label="Falta justificada" />;
     case "R":
@@ -94,7 +104,7 @@ function NetLine({ label, sub, value, tone }: { label: string; sub?: string; val
 
 /** The detail of one person: how the net is made, what is unmarked, and the shortcut to note a bonus or a deduction (saved with today's date, or the nearest day of the quincena). */
 function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l: Line; branch: string; from: string; to: string; closed: boolean; onClose: () => void; onChanged: () => void; onDay: (date: string) => void }) {
-  const [adding, setAdding] = useState<"BONUS" | "DEDUCTION" | null>(null);
+  const [adding, setAdding] = useState<"BONUS" | "DEDUCTION" | "ADVANCE" | null>(null);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [fromSuggestion, setFromSuggestion] = useState<string | null>(null); // the suggestion a bonus comes from: reviewed once given
@@ -181,9 +191,18 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l:
               <NetLine key={i} label={r.label} sub={r.sub} value={i === 0 ? money(r.amount) : r.amount === 0 ? money(0) : (r.amount > 0 ? "+" : "−") + money(Math.abs(r.amount))} tone={i === 0 || r.amount === 0 ? undefined : r.amount > 0 ? "success" : "error"} />
             ))}
             <div className="mt-1 flex items-center justify-between border-t border-light/10 pt-2">
-              <span className="font-medium">Neto de la quincena</span>
-              <span className="text-xl font-semibold tabular-nums">{money(l.net)}</span>
+              <span className="font-medium">{toPay(l) !== l.net ? "Neto calculado" : "Neto de la quincena"}</span>
+              <span className={toPay(l) !== l.net ? "tabular-nums" : "text-xl font-semibold tabular-nums"}>{money(l.net)}</span>
             </div>
+            {toPay(l) !== l.net && (
+              <>
+                <NetLine label="Redondeo para pagar en efectivo" sub="Al $1.000 más cercano" value={(toPay(l) > l.net ? "+" : "−") + money(Math.abs(toPay(l) - l.net))} />
+                <div className="flex items-center justify-between border-t border-light/10 pt-2">
+                  <span className="font-medium">Total a pagar</span>
+                  <span className="text-xl font-semibold tabular-nums">{money(toPay(l))}</span>
+                </div>
+              </>
+            )}
           </div>
           <Button size="sm" variant="flat" className="self-start" startContent={<IconCopy size={16} />} onPress={() => navigator.clipboard.writeText(payText(l, from, to)).then(() => toast.success("Explicación copiada: pégala en un mensaje"), () => toast.error("No se pudo copiar"))}>
             Copiar explicación
@@ -218,7 +237,7 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l:
                       <p className="text-xs text-soft-light">
                         {short(e.date)}
                         {e.time && ` · ${e.time}`}
-                        {e.reviewed_at && " · revisada"}
+                        {e.reviewed_at && " · revisada"}{k === "INCIDENT" && " · sale en su recibo"}
                       </p>
                     </div>
                     {k === "BONUS_SUGGESTION" && !closed && (
@@ -259,21 +278,21 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l:
               {showReviewed ? "Ocultar las revisadas" : `Ver revisadas (${reviewedCount})`}
             </button>
           )}
-          {l.events.some((e) => e.type === "BONUS" || e.type === "DEDUCTION") && (
+          {l.events.some((e) => e.type === "BONUS" || e.type === "DEDUCTION" || e.type === "ADVANCE") && (
             <div className="flex flex-col gap-1">
-              <p className="text-xs font-medium uppercase tracking-wide text-soft-light">Bonos y descuentos aplicados</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-soft-light">Bonos, descuentos y adelantos</p>
               {l.events
-                .filter((e) => e.type === "BONUS" || e.type === "DEDUCTION")
+                .filter((e) => e.type === "BONUS" || e.type === "DEDUCTION" || e.type === "ADVANCE")
                 .map((e, i) => (
                   <div key={i} className="flex items-start gap-2 rounded-xl bg-layer-3 px-3 py-2 text-sm">
-                    <Chip size="sm" variant="flat" color={e.type === "BONUS" ? "success" : "danger"}>
+                    <Chip size="sm" variant="flat" color={e.type === "BONUS" ? "success" : e.type === "ADVANCE" ? "warning" : "danger"}>
                       {TYPE[e.type]}
                     </Chip>
                     <div className="min-w-0 flex-1">
                       <p>{e.note}</p>
                       <p className="text-xs text-soft-light">{short(e.date)}</p>
                     </div>
-                    <span className={"tabular-nums " + (e.type === "DEDUCTION" ? "text-error" : "text-success")}>{(e.type === "DEDUCTION" ? "−" : "+") + money(e.amount)}</span>
+                    <span className={"tabular-nums " + (e.type === "BONUS" ? "text-success" : "text-error")}>{(e.type === "BONUS" ? "+" : "−") + money(e.amount)}</span>
                     {!closed && e.id && (
                       <button type="button" className="text-xs text-soft-light underline" onClick={() => remove(e.id!)}>
                         quitar
@@ -292,11 +311,14 @@ function Detail({ l, branch, from, to, closed, onClose, onChanged, onDay }: { l:
               <Button color="danger" variant="flat" onPress={() => { setFromSuggestion(null); setAdding("DEDUCTION"); }}>
                 − Descuento
               </Button>
+              <Button color="warning" variant="flat" onPress={() => { setFromSuggestion(null); setAdding("ADVANCE"); }}>
+                Adelanto
+              </Button>
             </div>
           )}
           {adding && (
             <div className="flex flex-col gap-3 rounded-2xl bg-layer-3 p-4">
-              <p className="text-sm font-medium">{adding === "BONUS" ? "Bono" : "Descuento"}</p>
+              <p className="text-sm font-medium">{adding === "BONUS" ? "Bono" : adding === "ADVANCE" ? "Adelanto ya entregado" : "Descuento"}</p>
               <MoneyInput size="sm" label="Monto en pesos" value={amount} onValueChange={setAmount} />
               <Input size="sm" label="Motivo" value={note} onValueChange={setNote} maxLength={300} />
               {suggested.length > 0 && (
@@ -335,6 +357,7 @@ export default function QuincenaPage() {
   const [month, setMonth] = useState(asked ? asked[2].slice(0, 7) : startsToday ? today.slice(0, 7) : FIRST_MONTH);
   const [half, setHalf] = useState<1 | 2>(asked ? (Number(asked[2].slice(8)) <= 15 ? 1 : 2) : startsToday ? todayHalf : FIRST_QUINCENA.half);
   const [data, setData] = useState<Answer | null>(null);
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [onlyPending, setOnlyPending] = useState(false);
@@ -390,7 +413,7 @@ export default function QuincenaPage() {
 
   const days = quincenaDates(Number(month.slice(0, 4)), Number(month.slice(5)), half);
   const lines = data?.closed?.lines ?? data?.lines ?? [];
-  const total = sum(lines, (l) => (l.left ? 0 : l.net));
+  const total = sum(lines, (l) => (l.left ? 0 : toPay(l)));
   // "Por marcar" = days that already happened (today included) and nobody marked. Days still to come are not pending, they only keep the quincena from closing.
   const lateOf = (l: Line) => l.unmarked.filter((d) => d <= today);
   const pending = sum(lines, (l) => lateOf(l).length);
@@ -409,8 +432,10 @@ export default function QuincenaPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 rounded-3xl bg-layer-2 p-5">
-      <CardTitle Icon={IconReportMoney} title="Nómina · quincena" />
       <div className="flex flex-wrap items-center gap-2">
+        <Button isIconOnly size="md" variant="light" aria-label="Volver" onPress={() => router.back()}>
+          <IconArrowNarrowLeft size={22} />
+        </Button>
         <Button isIconOnly size="md" variant="flat" aria-label="Quincena anterior" isDisabled={atFirst} onPress={() => go(-1)}>
           <IconChevronLeft size={20} />
         </Button>
@@ -445,51 +470,51 @@ export default function QuincenaPage() {
       </div>
       <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-soft-light">
         <span className="flex items-center gap-1"><IconCheck size={14} className="text-success" /> Vino</span>
-        <span className="flex items-center gap-1"><IconClockHour4 size={14} className="text-primary" /> Otro turno</span>
+        <span className="flex items-center gap-1"><IconClockHour4 size={14} className="text-primary" /> Otro turno (M mañana · T tarde · C completo)</span>
         <span className="flex items-center gap-1"><IconX size={14} className="text-danger" /> Falta</span>
         <span className="flex items-center gap-1"><IconFileCheck size={14} className="text-warning" /> Falta justificada</span>
         <span className="flex items-center gap-1"><IconMoon size={14} /> Descanso</span>
         <span className="flex items-center gap-1"><span className="h-3.5 w-3.5 rounded bg-warning/30" /> Sin marcar</span>
         <span className="flex items-center gap-1"><span className="h-3.5 w-3.5 rounded bg-light/10" /> Fuera del contrato</span>
-        <span>Toca una fila para ver el detalle y anotar bonos o descuentos.</span>
       </p>
 
       {data && lines.length > 0 && !data.closed && (
-        <div className={"shrink-0 rounded-2xl px-4 py-3 " + (blockers === 0 ? "bg-success/10" : "bg-layer-3")}>
-          <p className={"mb-1 text-sm font-semibold " + (blockers === 0 ? "text-success" : "")}>
-            {blockers === 0 ? (toCome > 0 ? `Todo al día · se cierra el ${short(last)}` : "Lista para cerrar") : `Para cerrar la quincena falta resolver ${blockers}`}
-          </p>
-          <ul className="flex flex-col gap-1 text-sm">
-            {pending > 0 && (
-              <li className="flex flex-wrap items-center gap-2">
-                <span className="size-2 rounded-full bg-warning" />
-                <span>{plural(pending, "día por marcar", "días por marcar")} · {plural(pendingPeople, "persona", "personas")}</span>
-                {pendingPeople < lines.length && (
-                  <Button size="sm" variant="flat" onPress={() => setOnlyPending((v) => !v)}>{onlyPending ? "Ver todos" : "Ver solo ellos"}</Button>
-                )}
-              </li>
-            )}
-            {openDays.map((x) => (
-              <li key={x.id + x.date} className="flex flex-wrap items-center gap-2">
-                <span className="size-2 rounded-full bg-danger" />
-                <span>{x.name} no tiene salida el {short(x.date)}</span>
-                <Button size="sm" variant="flat" color="danger" onPress={() => setOpenDay({ id: x.id, date: x.date })}>Cerrar turno</Button>
-              </li>
+        <div className={"flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-3 py-1.5 text-sm " + (blockers === 0 ? "bg-success/10" : "bg-layer-3")}>
+          <span className={"font-semibold " + (blockers === 0 ? "text-success" : "")}>
+            {blockers === 0 ? (toCome > 0 ? `Todo al día · se cierra el ${short(last)}` : "Lista para cerrar") : `Falta resolver ${blockers}`}
+          </span>
+          {pending > 0 &&
+            (pendingPeople === lines.length ? (
+              <Chip size="sm" color="warning" variant="flat">
+                {plural(pending, "día por marcar", "días por marcar")} · {plural(pendingPeople, "persona", "personas")}
+              </Chip>
+            ) : (
+              // A toggle: pressed = the table shows only those people.
+              <button type="button" onClick={() => setOnlyPending((v) => !v)} aria-pressed={onlyPending}>
+                <Chip size="sm" color="warning" variant={onlyPending ? "solid" : "flat"}>
+                  {plural(pending, "día por marcar", "días por marcar")} · {plural(pendingPeople, "persona", "personas")}
+                </Chip>
+              </button>
             ))}
-            {toCome > 0 && pending + openDays.length > 0 && (
-              <li className="flex items-center gap-2 text-soft-light">
-                <span className="size-2 rounded-full bg-light/30" />
-                <span>{plural(toCome, "día todavía no llega", "días todavía no llegan")} · se puede cerrar desde el {short(last)}</span>
-              </li>
-            )}
-            {notesTotal > 0 && (
-              <li className="flex flex-wrap items-center gap-2 text-soft-light">
-                <span className="size-2 rounded-full bg-primary" />
-                <span>{plural(notesTotal, "anotación", "anotaciones")} de la administradora · {plural(notesPeople, "persona", "personas")} (no impide cerrar)</span>
-                <Button size="sm" variant="flat" onPress={() => setOnlyNotes((v) => !v)}>{onlyNotes ? "Ver todos" : "Ver solo ellos"}</Button>
-              </li>
-            )}
-          </ul>
+          {openDays.map((x) => (
+            <button key={x.id + x.date} type="button" onClick={() => setOpenDay({ id: x.id, date: x.date })} title="Abrir el día para cerrar el turno">
+              <Chip size="sm" color="danger" variant="flat">
+                {x.name} sin salida el {short(x.date)} · cerrar turno
+              </Chip>
+            </button>
+          ))}
+          {toCome > 0 && pending + openDays.length > 0 && (
+            <Chip size="sm" variant="flat">
+              {plural(toCome, "día por llegar", "días por llegar")}
+            </Chip>
+          )}
+          {notesTotal > 0 && (
+            <button type="button" onClick={() => setOnlyNotes((v) => !v)} aria-pressed={onlyNotes} title="Anotaciones de la administradora de tienda (no impiden cerrar)">
+              <Chip size="sm" color="primary" variant={onlyNotes ? "solid" : "flat"}>
+                {plural(notesTotal, "anotación", "anotaciones")} · {plural(notesPeople, "persona", "personas")}
+              </Chip>
+            </button>
+          )}
         </div>
       )}
 
@@ -557,7 +582,7 @@ export default function QuincenaPage() {
                             <Slot open={o}>{l.deductions ? "−" + money(l.deductions) : "—"}</Slot>
                           </td>
                           <td className={"border-r-8 border-r-layer-3 bg-layer-2 group-hover:bg-layer-3 group-focus-visible:bg-layer-3 px-3 text-right font-semibold tabular-nums " + (k === 0 ? "rounded-tr-3xl" : "")}>
-                            <Slot open={o}>{money(l.net)}</Slot>
+                            <Slot open={o}>{money(toPay(l))}</Slot>
                           </td>
                         </tr>
                       );
@@ -584,13 +609,23 @@ export default function QuincenaPage() {
           ) : null}
           <div className="ml-auto">
             {data.closed ? (
-              <Button size="sm" variant="flat" isLoading={busy} onPress={() => act("DELETE")}>
-                Reabrir para corregir
-              </Button>
+              <div className="flex gap-2">
+                <Button as={Link} href={`/${branch}/dashboard/nomina/recibos?year=${month.slice(0, 4)}&month=${Number(month.slice(5))}&half=${half}`} size="sm" color="primary" startContent={<IconPrinter size={16} />}>
+                  Recibos
+                </Button>
+                <Button size="sm" variant="flat" isLoading={busy} onPress={() => act("DELETE")}>
+                  Reabrir para corregir
+                </Button>
+              </div>
             ) : (
-              <Button size="sm" color="primary" isLoading={busy} isDisabled={pending + toCome + openDays.length > 0} onPress={() => act("POST")}>
-                Cerrar quincena
-              </Button>
+              <div className="flex gap-2">
+                <Button as={Link} href={`/${branch}/dashboard/nomina/recibos?year=${month.slice(0, 4)}&month=${Number(month.slice(5))}&half=${half}&vivo=1`} size="sm" variant="flat" startContent={<IconPrinter size={16} />}>
+                  Recibos de hoy
+                </Button>
+                <Button size="sm" color="primary" isLoading={busy} isDisabled={pending + toCome + openDays.length > 0} onPress={() => act("POST")}>
+                  Cerrar quincena
+                </Button>
+              </div>
             )}
           </div>
         </div>
@@ -628,7 +663,7 @@ function FragmentGroup({ shift, layer, group, columns, open, onToggle, children 
   const { tint, pill } = TONE[shift];
   const title = "Turno " + SHIFT_MAP[shift].title.toLowerCase();
   const payable = group.filter((l) => !l.left);
-  const totals = [sum(payable, (l) => l.base), sum(payable, adjust), sum(payable, (l) => l.bonuses), sum(payable, (l) => l.deductions), sum(payable, (l) => l.net)];
+  const totals = [sum(payable, (l) => l.base), sum(payable, adjust), sum(payable, (l) => l.bonuses), sum(payable, (l) => l.deductions), sum(payable, toPay)];
   const sunk = "bg-layer-2 " + tint;
   return (
     <tbody>

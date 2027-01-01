@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cashDay, cashDiffWords, cashOff, dayValue, effectiveSalary, isLate, mayLunch, minutesLate, quincenaDates, quincenaPay } from "./payroll";
+import { cashDay, cashDiffWords, cashOff, dayValue, effectiveSalary, isLate, mayLunch, minutesLate, quincenaDates, quincenaPay, shiftWhileHere } from "./payroll";
 
 test("day value is the monthly salary over 30", () => assert.equal(dayValue(600_000), 20_000));
 
@@ -192,4 +192,13 @@ test("a morning person can go to lunch; the exit hours still decide their day an
   const marks = dates.map((date, i) => ({ date, status: "PRESENT" as const, ...(i === 0 ? { shift: "FULL" as const } : {}) }));
   const pay = quincenaPay(600_000, dates, marks, 0, 0, undefined, undefined, "MORNING", { FULL: 1_500_000 });
   assert.equal(pay.net, Math.round(14 * 20_000 + 1_500_000 / 30 + 0));
+});
+
+test("a day still running is judged by the arrival: morning people stay morning, anyone else in since the morning is full, afternoon arrivals are afternoon", () => {
+  assert.equal(shiftWhileHere("MORNING", "07:30"), "MORNING"); // a missing exit never turns them into a full day
+  assert.equal(shiftWhileHere("FULL", "07:43"), "FULL");
+  assert.equal(shiftWhileHere("AFTERNOON", "07:50"), "FULL"); // Flor on 31 Dec
+  assert.equal(shiftWhileHere("AFTERNOON", "13:50"), "AFTERNOON");
+  assert.equal(shiftWhileHere("FULL", "13:50"), "AFTERNOON");
+  assert.equal(shiftWhileHere("MORNING", "13:50"), "MORNING"); // never re-labelled
 });

@@ -21,9 +21,9 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/app/context/AuthProvider";
 import { rolesOf } from "@/types/user.types";
 
-export type Event = { id: string; type: "INCIDENT" | "PRAISE" | "BONUS" | "DEDUCTION" | "NOTE" | "PERMISSION" | "BONUS_SUGGESTION" | "JUSTIFICATION_SUGGESTION"; amount: number; note: string; time?: string };
+export type Event = { id: string; type: "INCIDENT" | "PRAISE" | "BONUS" | "DEDUCTION" | "ADVANCE" | "NOTE" | "PERMISSION" | "BONUS_SUGGESTION" | "JUSTIFICATION_SUGGESTION"; amount: number; note: string; time?: string };
 export type Person = { id: string; name: string; shift: Shift; pending: boolean; has_user: boolean; in_payroll: boolean; day: Attendance | null; events: Event[] };
-export const EVENT_TYPES: Record<Event["type"], string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento", NOTE: "Nota", PERMISSION: "Permiso", BONUS_SUGGESTION: "Merece un bono", JUSTIFICATION_SUGGESTION: "Parece ausencia justificada" };
+export const EVENT_TYPES: Record<Event["type"], string> = { INCIDENT: "Incidente", PRAISE: "Exaltación", BONUS: "Bono", DEDUCTION: "Descuento", ADVANCE: "Adelanto", NOTE: "Nota", PERMISSION: "Permiso", BONUS_SUGGESTION: "Merece un bono", JUSTIFICATION_SUGGESTION: "Parece ausencia justificada" };
 // The types the app admin picks in the old control of the day card (the rest go through the "Anotar" window).
 export const ADMIN_TYPES: Event["type"][] = ["INCIDENT", "PRAISE", "BONUS", "DEDUCTION"];
 export const money = (n: number) => "$" + new Intl.NumberFormat("es-VE").format(n);
@@ -162,6 +162,11 @@ export function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person
               <Tab key={k} title={SHIFT_MAP[k].title + (k === p.shift ? " (el suyo)" : "")} />
             ))}
           </Tabs>
+          {d.worked_shift && d.worked_shift !== p.shift && (
+            <Button size="sm" variant="flat" color="success" className="self-start" onPress={() => setWorked(p.shift as Shift)}>
+              Pagar el día completo de su turno ({SHIFT_MAP[p.shift as Shift].title})
+            </Button>
+          )}
           <p className="text-xs text-soft-light">{(d.worked_shift ?? p.shift) === p.shift ? "Su turno de siempre." : "Distinto al suyo: ese día se paga con el sueldo de ese turno entre 30 (el propio de la persona, o el base)."}</p>
         </div>
       )}
@@ -189,9 +194,9 @@ export function PersonRow({ p, date, branch, onSaved, defaultOpen }: { p: Person
       ) : (
         <div className="flex flex-wrap gap-2">
           {/* The store administrator only notes who did not come; the pay-related marks are the app admin's. */}
-          {isAdmin && !d?.in_at && d?.status !== "ABSENT" && (
+          {isAdmin && !d?.in_at && (
             <Button size="sm" variant="flat" color="danger" onPress={() => setAbsence(true)}>
-              No vino
+              {d?.status === "ABSENT" ? "Justificar o cambiar la falta" : "No vino"}
             </Button>
           )}
           {isAdmin && p.shift === "FULL" && (

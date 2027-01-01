@@ -170,6 +170,8 @@ async function setWorkedShift(staff: { uid: string; role: string; extra: string[
   const worked = worked_shift && worked_shift !== usual ? worked_shift : null;
   const patch: Record<string, unknown> = {
     worked_shift: worked ?? FieldValue.delete(),
+    // Putting back a day that was paid as another (shorter) shift = the admin pays it in full on purpose: kept so the receipt can say so.
+    full_credit: !worked && before.worked_shift && before.worked_shift !== usual ? true : FieldValue.delete(),
     shift_set_by: worked ? { by: staff.uid, by_name: await nameOfUser(staff.uid), at: new Date().toISOString() } : FieldValue.delete(),
     corrections: [...(before.corrections ?? []), { by: staff.uid, at: new Date().toISOString(), was: { worked_shift: before.worked_shift ?? null, late_min: before.late_min ?? null } }],
   };

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { computeQuincena, type Line, periodId } from "@/lib/payroll-period";
 import { adminUidOf } from "@/lib/require-admin";
+import { toPay } from "@/utils/pay-explain";
 import { hasData, quincenaDates } from "@/utils/payroll";
 import { BUSINESS_BRANCHES } from "@/types/businessBranch.types";
 
@@ -20,7 +21,9 @@ export async function GET(request: Request) {
   const { branch, year, month, half } = q.data;
   // Before the payroll started being used there is no data: nothing is computed.
   if (!hasData(year, month, half)) return NextResponse.json({ success: true, noData: true, dates: quincenaDates(year, month, half), lines: [], noSalary: [], closed: null });
-  const [now, closed] = await Promise.all([computeQuincena(branch, year, month, half), adminDb.collection("payroll_periods").doc(periodId(branch, year, month, half)).get()]);
+  // ?ensayo=1 reads the rehearsal copy (scripts/payroll-rehearsal.ts --keep) instead of the real closed period, so receipts can be previewed before closing.
+  const rehearsal = new URL(request.url).searchParams.get("ensayo") === "1";
+  const [now, closed] = await Promise.all([computeQuincena(branch, year, month, half), adminDb.collection("payroll_periods").doc((rehearsal ? "ENSAYO_" : "") + periodId(branch, year, month, half)).get()]);
   const saved = closed.data();
   return NextResponse.json({ success: true, ...now, closed: saved ? { at: saved.closed_at as string, total: saved.total as number, lines: JSON.parse(saved.lines) as Line[] } : null });
 }
@@ -36,10 +39,13 @@ export async function POST(request: Request) {
   const { lines } = await computeQuincena(branch, year, month, half);
   const open = lines.filter((l) => l.unmarked.length);
   if (open.length) return fail(`Faltan días por marcar: ${open.map((l) => `${l.name.split(" ")[0]} (${l.unmarked.length})`).join(", ")}.`, 409);
+  // Someone came and nobody registered their exit: the day's window must settle it first (the screen also blocks this; the server must too).
+  const noExit = lines.filter((l) => l.open?.length);
+  if (noExit.length) return fail(`Faltan salidas por registrar: ${noExit.map((l) => `${l.name.split(" ")[0]} (${l.open!.length})`).join(", ")}.`, 409);
   await adminDb
     .collection("payroll_periods")
     .doc(periodId(branch, year, month, half))
-    .set({ branch, year, month, half, lines: JSON.stringify(lines), total: lines.reduce((s, l) => s + (l.left ? 0 : l.net), 0), closed_at: new Date().toISOString(), closed_by: uid });
+    .set({ branch, year, month, half, lines: JSON.stringify(lines), total: lines.reduce((s, l) => s + (l.left ? 0 : toPay(l)), 0), closed_at: new Date().toISOString(), closed_by: uid });
   return NextResponse.json({ success: true });
 }
 

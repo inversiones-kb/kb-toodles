@@ -21,6 +21,8 @@ export type Attendance = {
   late_min?: number;
   /** Shift worked that day when it is not the person's usual one (an exceptional week); the pay and the lateness use it. Absent = their usual shift. */
   worked_shift?: "MORNING" | "AFTERNOON" | "FULL";
+  /** The admin paid this day in full on purpose although they left early / did another shift. */
+  full_credit?: boolean;
   /** Why the arrival was odd (another shift, late, outside every shift): written by the store administrator, required. */
   arrival_note?: string;
   /** Who set the shift of this day (when it is not their own) and when: the store administrator or the app admin. No approval needed, the record is the control. */

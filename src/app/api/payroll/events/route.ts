@@ -13,8 +13,8 @@ const fail = (message: string, status: number) => NextResponse.json({ success: f
 // The store administrator notes what she sees: someone did something wrong or very well (incident / praise), deserves a bonus (suggestion), or seems to have a justified
 // absence (suggestion). The app admin decides the pay from them. Bonuses and deductions themselves are the app admin's only.
 // NOTE and PERMISSION are legacy kinds of a first version; they are only read.
-const TYPES = ["INCIDENT", "PRAISE", "BONUS", "DEDUCTION", "NOTE", "PERMISSION", "BONUS_SUGGESTION", "JUSTIFICATION_SUGGESTION"] as const;
-const ADMIN_ONLY = ["BONUS", "DEDUCTION"];
+const TYPES = ["INCIDENT", "PRAISE", "BONUS", "DEDUCTION", "ADVANCE", "NOTE", "PERMISSION", "BONUS_SUGGESTION", "JUSTIFICATION_SUGGESTION"] as const;
+const ADMIN_ONLY = ["BONUS", "DEDUCTION", "ADVANCE"];
 
 // What happens to a person that is not their attendance: an incident or a praise (only a note), a bonus (adds to the quincena) or a
 // deduction (takes from it). Admin only.
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
   if (!mayUseBranch(staff, e.branch)) return fail("No autorizado", 403);
   // Money entries (bonuses, deductions) are the app admin's only, whatever the screen shows (owner decision 2026-12-15).
   if (ADMIN_ONLY.includes(e.type) && !isAppAdmin(staff)) return fail("Solo el administrador de la app anota bonos y descuentos.", 403);
-  if ((e.type === "BONUS" || e.type === "DEDUCTION") && !e.amount) return fail("Pon el monto.", 400);
+  if ((e.type === "BONUS" || e.type === "DEDUCTION" || e.type === "ADVANCE") && !e.amount) return fail("Pon el monto.", 400);
   if (!isAppAdmin(staff) && e.date > caracasDay(new Date())) return fail("No puedes anotar un día que no ha llegado.", 400);
   const person = (await adminDb.collection("employees").doc(e.employee_id).get()).data();
   if (!person || person.is_deleted || person.branch !== e.branch) return fail("Ese empleado ya no existe.", 404);

@@ -21,3 +21,10 @@ test("the rows add up to the net and the text says where each amount comes from"
   assert.equal(odd.reduce((s, r) => s + r.amount, 0), 46_667);
   assert.match(text, /Neto de la quincena: \$846\.667/);
 });
+
+test("an advance already handed out is a row that lowers what is left to pay, and the rows still reach the net", () => {
+  const withAdvance: Line = { ...line, advances: 300_000, net: line.net - 300_000, events: [...line.events, { date: "2026-12-31", type: "ADVANCE", amount: 300_000, note: "entregado a las 2 pm" }] };
+  const rows = payRows(withAdvance);
+  assert.equal(rows.reduce((s, r) => s + r.amount, 0), withAdvance.net);
+  assert.ok(rows.some((r) => r.label === "Adelanto ya entregado" && r.amount === -300_000));
+});
