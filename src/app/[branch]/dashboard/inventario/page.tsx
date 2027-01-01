@@ -194,11 +194,13 @@ export default function InventoryPage() {
           endContent={
             <div className="flex gap-2">
             <Button size="sm" variant="flat" color="success" startContent={<IconPlus size={16} />} onPress={() => setCreating({})}>
-              Nuevo producto
+              <span>Nuevo<span className="max-sm:hidden"> producto</span></span>
             </Button>
             <Button
               size="sm"
               variant="flat"
+              aria-label="Actualizar"
+              className="max-sm:min-w-0 max-sm:gap-0 max-sm:px-2.5"
               onPress={() => {
                 own.refresh();
                 theirs.refresh();
@@ -206,7 +208,7 @@ export default function InventoryPage() {
               isLoading={isLoading}
               startContent={!isLoading && <IconRefresh size={16} />}
             >
-              Actualizar
+              <span className="max-sm:hidden">Actualizar</span>
             </Button>
             </div>
           }

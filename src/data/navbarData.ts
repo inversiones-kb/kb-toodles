@@ -176,14 +176,14 @@ export const NAVBAR_DATA: NavbarSection[] = [
     Icon: IconInvoice,
     items: [
       {
-        name: "Por pedir",
-        href: "/dashboard/por-pedir",
-        Icon: IconListCheck,
-      },
-      {
         name: "Ver pedidos",
         href: "/dashboard/pedidos",
         Icon: IconEye,
+      },
+      {
+        name: "Por pedir",
+        href: "/dashboard/por-pedir",
+        Icon: IconListCheck,
       },
     ],
     mobile: true,

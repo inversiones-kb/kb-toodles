@@ -17,7 +17,7 @@ const DOC_KEY = "reception_doc";
 
 /** The list is grouped by what the employee has to do: theirs first, what waits on the admin last and dimmed. */
 const GROUPS = [
-  { key: "stick", title: "Falta pegar etiquetas", ...LOOK.stick },
+  { key: "stick", title: "Imprimir y pegar etiquetas", ...LOOK.stick },
   { key: "count", title: "En el depósito, contar", ...LOOK.arrived },
   { key: "way", title: "En camino, avisa cuando llegue", ...LOOK.sent },
   { key: "wait", title: "En espera, no tienes que hacer nada", Icon: IconClock, tile: "bg-light/10 text-soft-light" },
@@ -28,16 +28,14 @@ const request = (o: Row) =>
   o.recount ? "Volver a contar" : o.added ? "Falta contar" : o.rephoto ? "Repetir foto" : o.aside ? (o.aside === 1 ? "Llevar 1 muestra" : `Llevar ${o.aside} muestras`) : "";
 
 /** What waits on the admin keeps the icon the admin sees for it. */
-const waiting = (o: Row) => (o.labels === "print" ? LOOK.label : o.stage === "COUNTED" ? LOOK.review : null);
+const waiting = (o: Row) => (o.stage === "COUNTED" ? LOOK.review : null);
 
-const groupOf = (o: Row) => (o.labels ? (o.labels === "stick" ? "stick" : "wait") : o.stage === "SENT" ? "way" : o.stage !== "COUNTED" || request(o) || o.solved ? "count" : "wait");
+const groupOf = (o: Row) => (o.labels ? "stick" : o.stage === "SENT" ? "way" : o.stage !== "COUNTED" || request(o) || o.solved ? "count" : "wait");
 
 /** The one line that says where this order is. */
 const detail = (o: Row) =>
-  o.labels === "print"
-    ? "Falta imprimir etiquetas"
-    : o.labels
-      ? ""
+  o.labels
+    ? o.labels === "print" ? "Falta imprimir" : "Falta pegar"
       : request(o) || (o.solved ? "Ver códigos" : o.stage === "COUNTED" ? "Contado, por revisar" : o.stage === "ARRIVED" ? (o.counted ? `Vas por ${o.counted} de ${o.lines}` : "Sin empezar") : "");
 
 /** What is on its way to this store's warehouse. The employee identifies with their ID number, no login. */
@@ -150,9 +148,7 @@ export default function ReceptionList() {
                   <Link
                     key={o.id}
                     href={o.labels ? `/${branch}/recepcion/${o.id}/etiquetas` : `/${branch}/recepcion/${o.id}`}
-                    aria-disabled={o.labels === "print"}
                     onClick={(e) => {
-                      if (o.labels === "print") return e.preventDefault();
                       if (o.labels || o.stage !== "SENT") return;
                       e.preventDefault();
                       setSheet(o);

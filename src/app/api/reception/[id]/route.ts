@@ -1,14 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
 import { getAdminApp } from "@/config/firebase-admin-app";
+import { adnQuery } from "@/lib/adn";
+import { CATALOG_SQL } from "@/lib/adn-inventory-queries";
+import { printRaw } from "@/lib/label-printer";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
+import { pushAdmins } from "@/lib/push-all";
 import { factorOf, receptionEmployee, receptionLines } from "@/lib/reception";
 import { signalReception } from "@/lib/reception-signal";
 import type { BusinessBranch } from "@/types/businessBranch.types";
+import { countNotice } from "@/utils/count-alert";
+import { buildInventory } from "@/utils/inventory.utils";
 import { labelStep } from "@/utils/label-status";
+import { labelOrder, labelsZpl } from "@/utils/label-zpl";
+import { orderLabels } from "@/utils/labels";
 import { canCount, derive, isCounted, stageOf, wantsPhoto } from "@/utils/order-stage";
 import type { PurchaseOrder } from "@/validations/purchase-order.validations";
 
@@ -20,9 +28,10 @@ const bodySchema = z.object({
   branch: z.string(),
   doc_number: z.coerce.number(),
   /** "get" reads the lines; "arrive" says the goods are in the warehouse; "save" stores the count (units by line id); "photo" stores the picture of one product; */
-  /** "labels" lists what to label once reviewed and "stuck" says it is done; */
+  /** "labels" lists what to label once reviewed, "print" sends one product's labels, "printed" says they came out well and "stuck" that all are on the goods; */
   /** "add" a product that is not on the list (count, name, image); "remove" takes back one added. */
-  action: z.enum(["get", "arrive", "save", "photo", "add", "remove", "labels", "stuck"]),
+  action: z.enum(["get", "arrive", "save", "photo", "add", "remove", "labels", "print", "printed", "stuck"]),
+  code: z.string().max(20).optional(),
   count: z.number().positive().max(99_999).optional(),
   name: z.string().max(80).optional(),
   done: z.boolean().optional(),
@@ -39,7 +48,7 @@ const bucket = () => getStorage(getAdminApp()).bucket(process.env.FIREBASE_STORA
 export async function POST(request: Request, ctx: Ctx) {
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("Datos inválidos", 400);
-  const { branch, doc_number, action, done, counts, line_id, image, count, name } = parsed.data;
+  const { branch, doc_number, action, done, counts, line_id, image, count, name, code } = parsed.data;
   const me = await receptionEmployee(branch, doc_number);
   if (!me) return fail("No encontramos esa cédula en esta tienda.", 404);
   const ref = adminDb!.collection(ORDERS_COLLECTION).doc((await ctx.params).id);
@@ -64,23 +73,41 @@ export async function POST(request: Request, ctx: Ctx) {
       ),
     });
   }
-  if (action === "labels" || action === "stuck") {
-    if (labelStep(order, b) !== "stick") return fail("Este pedido no tiene etiquetas por pegar", 409);
+  if (action === "labels" || action === "print" || action === "printed" || action === "stuck") {
+    const step = labelStep(order, b);
+    if (!step || (action === "stuck" && step !== "stick")) return fail("Este pedido no tiene etiquetas pendientes", 409);
     if (action === "stuck") {
       await ref.update({ [`labels_stuck.${b}`]: { at: new Date().toISOString(), by: me.name, employee_id: me.id } });
       await signalReception([b]);
       return NextResponse.json({ success: true });
     }
-    // As many as came out of the printer: that is what there is to stick.
-    const items = await Promise.all(
-      Object.entries(order.labels_printed?.[b] ?? {}).map(async ([code, qty]) => {
-        const line = order.lines.find((l) => l.links[b]?.code === code && l.photo?.[b]) ?? order.lines.find((l) => l.links[b]?.code === code);
-        const path = line?.photo?.[b];
-        const photo_url = path ? await bucket().file(path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 }).then(([u]) => u).catch(() => undefined) : undefined;
-        return { code, qty, name: line?.links[b]?.name ?? code, photo_url };
-      }),
-    );
-    return NextResponse.json({ success: true, supplier: order.supplier, items });
+    // What the order says came in: the employee chooses a product, never a name or a bigger amount.
+    const { items: wanted, missing } = orderLabels(order.lines, b);
+    const printed = order.labels_printed?.[b] ?? {};
+    const lineOf = (c: string) => order.lines.find((l) => l.links[b]?.code === c && l.photo?.[b]) ?? order.lines.find((l) => l.links[b]?.code === c);
+    const items = wanted.map((i) => ({ code: i.code, qty: printed[i.code] ?? i.qty, printed: i.code in printed, name: lineOf(i.code)?.links[b]?.name ?? i.code }));
+    if (action === "labels") {
+      const withPhotos = await Promise.all(
+        items.map(async (i) => {
+          const path = lineOf(i.code)?.photo?.[b];
+          const photo_url = path ? await bucket().file(path).getSignedUrl({ version: "v4", action: "read", expires: Date.now() + 3600e3 }).then(([u]) => u).catch(() => undefined) : undefined;
+          return { ...i, photo_url };
+        }),
+      );
+      return NextResponse.json({ success: true, supplier: order.supplier, items: withPhotos, missing });
+    }
+    const item = items.find((i) => i.code === code);
+    if (!item) return fail("Ese producto no está en el pedido", 404);
+    if (action === "printed") {
+      await ref.update({ [`labels_printed.${b}.${item.code}`]: item.qty });
+      await signalReception([b]);
+      return NextResponse.json({ success: true });
+    }
+    // The name ADN has now carries the current price code; the order's own is the fallback.
+    const current = await adnQuery(b, CATALOG_SQL).then((rows) => buildInventory(rows, []).find((p) => p.code === item.code)?.name).catch(() => undefined);
+    const qty = Math.min(item.qty, Math.max(1, Math.floor(count ?? item.qty)));
+    const sent = await printRaw(b, labelsZpl([{ code: item.code, name: current ?? item.name, qty }], b, labelOrder(order, b)));
+    return sent === "ok" ? NextResponse.json({ success: true }) : fail("La impresora no responde. Revisa que esa computadora esté encendida.", 502);
   }
   if (stage !== "SENT" && stage !== "ARRIVED" && stage !== "COUNTED") return fail("Este pedido ya fue revisado", 409);
   const now = new Date().toISOString();
@@ -141,6 +168,7 @@ export async function POST(request: Request, ctx: Ctx) {
     return NextResponse.json({ success: true });
   }
 
+  let notice: object | undefined;
   const problem = await write((o) => {
     // A line asked to be counted again is cleared by counting it again. Counting is also proof the goods arrived.
     if (o.lines.some((l) => counts?.[l.id] !== undefined && locked(o, l))) return LOCKED;
@@ -158,8 +186,13 @@ export async function POST(request: Request, ctx: Ctx) {
     // Counting again what the admin asked for reopens those lines only, until the employee finishes again.
     const redo = !done && (before?.done || before?.redo?.length) ? [...new Set([...(before.redo ?? []), ...asked])] : [];
     const finished = (done ?? (!!before?.done && !asked.length)) && mine.every((l) => isCounted(l, b));
+    // Once per finish: the first one, and again after a recount she asked for. Tapping "finish" twice says nothing.
+    notice = finished && (!before?.done || asked.length) ? countNotice({ ...o, lines }, b, me.name) : undefined;
     return { lines, reception: { ...o.reception, [b]: { by: me.name, employee_id: me.id, at: now, done: finished, ...(redo.length ? { redo } : {}) } } };
   });
   if (!problem) await signalReception([b]);
+  // Sent after answering: the employee never waits for it, and a failure does not lose the count.
+  const message = notice;
+  if (!problem && message) after(() => pushAdmins(message).catch((e) => console.error("count notice", e)));
   return problem ? fail(problem, problem === LOCKED ? 409 : 400) : NextResponse.json({ success: true });
 }
