@@ -8,6 +8,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import { type ProposalState, replacedBy, stepLabel } from "@/utils/assistant";
 import { isProposal, loadChat, type Message, recap, settle } from "@/utils/chat-storage";
 import { caracasDay } from "@/utils/checkout.utils";
+import { VOICE_GREETING } from "@/utils/speech";
 import { Button } from "@heroui/react";
 import { IconChevronLeft, IconChevronRight, IconMicrophone, IconMicrophoneOff, IconPhoneOff } from "@tabler/icons-react";
 import clsx from "clsx";
@@ -110,6 +111,20 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
     const limit = setTimeout(sleep, MAX_MS);
     // Another tab or app does not pause it, so they can do something else meanwhile (owner decision 2027-01-02): the
     // silence wait and the limit above bound what it costs.
+    // On their phone the player dies as the call opens (decode error while the audio device is set up) and stays
+    // paused for good, with the sound still arriving: it is started again with the same stream.
+    let revived = 0;
+    const revive = ({ target }: Event) => {
+      if (!(target instanceof HTMLAudioElement) || !(target.srcObject instanceof MediaStream) || revived >= 5) return;
+      revived++;
+      setTimeout(() => {
+        if (!alive || !(target.srcObject instanceof MediaStream)) return;
+        target.srcObject = new MediaStream(target.srcObject.getTracks());
+        target.play().catch(() => {});
+      }, 300);
+    };
+    // Media errors do not bubble, and the library makes its own element: they are caught on the way down.
+    document.addEventListener("error", revive, true);
     // Only quiet while nobody has the floor counts: a slow lookup or a long answer is not silence.
     let looking = false;
     let playing = false;
@@ -183,6 +198,8 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
           // "..." is the provider's way of saying nobody spoke: nothing to show, and not activity.
           if (!alive || (source === "user" && /^[.…\s]*$/.test(message))) return;
           awake();
+          // The greeting is only there to be heard: it is not part of what was said.
+          if (source !== "user" && message.trim() === VOICE_GREETING) return;
           if (source === "user") {
             update((all) => [...all, { role: "user", text: message }]);
             setState("thinking");
@@ -223,6 +240,7 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
     return () => {
       alive = false;
       touch.current = () => {};
+      document.removeEventListener("error", revive, true);
       clearTimeout(limit);
       clearTimeout(idle);
       cancelAnimationFrame(frame);

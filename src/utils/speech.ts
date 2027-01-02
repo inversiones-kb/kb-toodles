@@ -16,3 +16,7 @@ export function speakable(text: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** What the voice agent says on connecting. Besides telling her it is ready, it starts the sound while the app is on
+ *  screen: a call that never played anything goes dead in the background (seen on her phone, 2027-01-02). */
+export const VOICE_GREETING = "Dime.";

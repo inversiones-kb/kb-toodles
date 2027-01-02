@@ -1,0 +1,26 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def origin = project.findProperty("appOrigin") ?: "https://kb-toodles.vercel.app"
+
+android {
+    namespace "co.kb.toodles"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "co.kb.toodles"
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName "0.1"
+        buildConfigField "String", "APP_ORIGIN", "\"${origin}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}

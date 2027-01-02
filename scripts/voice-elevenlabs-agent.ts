@@ -4,7 +4,7 @@
 
 import { adminDb } from "../src/config/firebase-admin";
 import { ELEVEN_DOC, supplierNames, voiceRules, voiceTools } from "../src/lib/assistant-voice";
-import { STORE_WORDS } from "../src/utils/speech";
+import { STORE_WORDS, VOICE_GREETING } from "../src/utils/speech";
 
 const api = async (method: string, path: string, body: object) => {
   const res = await fetch(`https://api.elevenlabs.io/v1/convai/${path}`, {
@@ -39,6 +39,8 @@ const clean = (name: string, p: Schema): object => {
       description,
       expects_response: true,
       response_timeout_secs: 40,
+      // It says what it is about to look up: they are often not looking at the screen.
+      force_pre_tool_speech: true,
       parameters: clean(name, { ...(parameters as Schema), type: "object" }),
     };
     if (toolIds[name]) await api("PATCH", `tools/${toolIds[name]}`, { tool_config });
@@ -55,7 +57,7 @@ const clean = (name: string, p: Schema): object => {
     conversation_config: {
       agent: {
         language: "es",
-        first_message: "",
+        first_message: VOICE_GREETING,
         prompt: { prompt: voiceRules("{{fechas}}", "{{conversacion}}"), llm: "claude-haiku-5-5", tool_ids: Object.values(toolIds), built_in_tools: { skip_turn: { type: "system", name: "skip_turn", params: { system_tool_type: "skip_turn" } } } },
         dynamic_variables: { dynamic_variable_placeholders: { fechas: "Hoy es 2027-01-01.", conversacion: "Nada todavía." } },
       },

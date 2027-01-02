@@ -344,7 +344,7 @@ export default function HomeChatPage() {
       </div>
 
       <div className="mx-auto w-full max-w-xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]">
+        <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {[...(hasChat ? [{ label: "Cambiar un precio…", run: () => begin("Cambia el precio de ") }, { label: "Preparar un pedido…", run: () => begin("Prepara un pedido de ") }, { label: "Anotar deuda…", run: () => begin("Le debo ") }] : []), ...quick.map((q) => ({ label: q, run: () => ask(q) }))].map(({ label, run }) => (
             <button
               key={label}

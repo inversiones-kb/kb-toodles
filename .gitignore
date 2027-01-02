@@ -56,3 +56,11 @@ estacion-android/build/
 estacion-android/app/build/
 estacion-android/local.properties
 estacion-android/.kotlin/
+
+# toodles-android build output
+toodles-android/.gradle/
+toodles-android/.idea/
+toodles-android/.kotlin/
+toodles-android/build/
+toodles-android/app/build/
+toodles-android/local.properties

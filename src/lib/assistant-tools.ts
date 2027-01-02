@@ -237,7 +237,7 @@ export function assistantTools(cards: Card[], arming = false) {
     }),
 
     productos: tool({
-      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Sin sucursal trae las dos tiendas, una al lado de la otra; pásala solo si ella nombró una.",
+      description: "Existencias y precio (pesos) de un producto o de un grupo por palabras del nombre o código, p. ej. 'foamis' o 'lapiz mongol'. Si ella dice el precio ('de 1000', 'de mil'), ponlo como número en el texto: 'foami carta 1000'. Sin sucursal trae las dos tiendas, una al lado de la otra; pásala solo si ella nombró una. Si no encuentra nada, no le digas todavía que no hay: busca otra vez con otro nombre del mismo producto (pantalón de dama: 'jean dama'; franela: 'camiseta') o con menos palabras, y dile con qué nombre lo hallaste.",
       inputSchema: z.object({
         texto: z.string().min(2).max(60),
         sucursal,
