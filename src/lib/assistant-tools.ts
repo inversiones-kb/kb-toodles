@@ -16,6 +16,7 @@ import { readDayShifts } from "@/lib/today";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { StockOverride } from "@/types/stockOverride.types";
 import { attachAliases } from "@/lib/product-aliases";
+import { debtTools } from "@/lib/assistant-debts";
 import { type Card, matchProducts, mergeByBranch, normalize, type SalesItem, variants } from "@/utils/assistant";
 import { caracasDay } from "@/utils/checkout.utils";
 import { inOrderingSeason } from "@/utils/events";
@@ -137,7 +138,7 @@ async function restockSetup(branch: BusinessBranch, grupo?: string, texto?: stri
   const named_ = grupo ? inNamed(branch, products, grupo) : null;
   const keep = named_
     ? (p: InventoryProduct) => named_(p) || wantedGroup.some((w) => normalize(group(p)).startsWith(w))
-    : (p: InventoryProduct) => inOrderingSeason(group(p), today);
+    : (p: InventoryProduct) => inOrderingSeason(p.code, today);
   // A named product ('lentes') ignores the season: she asked for it. Only products that sell reach `rows`, so no dormant ones.
   const named = texto ? new Set(matchProducts(rows.map((r) => r.product), texto).map((p) => p.code)) : null;
   return {
@@ -166,6 +167,7 @@ export function assistantTools(cards: Card[], arming = false) {
 
   return {
     ...moneyTools(cards),
+    ...debtTools(cards),
     ...orderTools(cards, catalog, cachedLinks),
     ...priceTools(cards, catalog, cachedLinks),
 

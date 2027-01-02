@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb } from "@/config/firebase-admin";
+import { liveDebts } from "@/lib/debts";
 import { ORDERS_COLLECTION } from "@/lib/orders-db";
 import { adminUidOf } from "@/lib/require-admin";
 import { supplierKey, uniqueSuppliers } from "@/utils/orders.utils";
@@ -15,8 +16,10 @@ const providersNamed = async () =>
 // GET /api/suppliers — names to suggest: the Proveedores list plus those already written on orders.
 export async function GET(request: Request) {
   if (!(await adminUidOf(request)) || !adminDb) return fail("No autorizado", 401);
-  const [providers, orders] = await Promise.all([providersNamed(), adminDb.collection(ORDERS_COLLECTION).select("supplier", "is_deleted").get()]);
+  const [providers, orders, debts] = await Promise.all([providersNamed(), adminDb.collection(ORDERS_COLLECTION).select("supplier", "is_deleted").get(), liveDebts()]);
   const names = uniqueSuppliers([
+    // Accounts first, so the same one keeps the same spelling.
+    ...debts.map((d) => d.creditor),
     ...providers.map((d) => String(d.data().name ?? "")),
     ...orders.docs.filter((d) => !d.data().is_deleted).map((d) => String(d.data().supplier ?? "")),
   ]);

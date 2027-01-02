@@ -24,7 +24,7 @@ const money = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 const NONE = "none";
 
 /** A phone photo is several MB: the model reads it just as well at 2000 px, and it travels. */
-async function asData(file: File): Promise<string> {
+export async function asData(file: File): Promise<string> {
   if (file.type === "application/pdf") {
     return new Promise((done, fail) => {
       const reader = new FileReader();

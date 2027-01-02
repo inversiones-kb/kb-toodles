@@ -1,8 +1,10 @@
 "use client";
 
+import Slide from "@/components/assistant/Slide";
 import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
 import { BUSINESS_BRANCH_MAP, BUSINESS_BRANCHES, type BusinessBranch } from "@/types/businessBranch.types";
 import type { Card, ProposalState } from "@/utils/assistant";
+import { DebtProposal, DebtsCard } from "@/components/assistant/Debts";
 import PriceProposal from "@/components/assistant/PriceProposal";
 import PricesProposal from "@/components/assistant/PricesProposal";
 import Proposal from "@/components/assistant/Proposal";
@@ -174,6 +176,8 @@ function label(card: Card): string {
     case "precio": return `Cambio de precio · ${cleanName(card.item.name)}`;
     case "precios": return `Precios del pedido · ${card.title}`;
     case "propuesta": return "Borrador de pedido";
+    case "deudas": return card.title;
+    case "deuda": return `${card.kind === "abono" ? "Abono" : "Deuda"} · ${card.creditor}`;
   }
 }
 
@@ -183,15 +187,23 @@ function label(card: Card): string {
  */
 export default function AssistantCard({ card, onProposal, onAsk, folded }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; onAsk?: (question: string) => void; folded?: boolean }) {
   const [open, setOpen] = useState(false);
-  const waiting = (card.type === "propuesta" || card.type === "precio" || card.type === "precios") && card.status === undefined;
-  if (folded && !open && !waiting) {
+  const waiting = (card.type === "propuesta" || card.type === "precio" || card.type === "precios" || card.type === "deuda") && card.status === undefined;
+  // An older card is one line that opens and closes; the latest one, and a change waiting for her, are just there.
+  if (folded && !waiting) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-light/[0.03] px-3.5 py-2.5 text-left text-xs text-soft-light">
-        <span className="min-w-0 truncate">{label(card)}</span>
-        <span className="flex shrink-0 items-center gap-1 text-primary">
-          Ver <IconChevronDown size={14} />
-        </span>
-      </button>
+      <div>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-light/[0.03] px-3.5 py-2.5 text-left text-xs text-soft-light">
+          <span className="min-w-0 truncate">{label(card)}</span>
+          <span className="flex shrink-0 items-center gap-1 text-primary">
+            {open ? "Ocultar" : "Ver"} <IconChevronDown size={14} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+          </span>
+        </button>
+        <Slide open={open}>
+          <div className="pt-2">
+            <CardBody card={card} onProposal={onProposal} onAsk={onAsk} />
+          </div>
+        </Slide>
+      </div>
     );
   }
   return <CardBody card={card} onProposal={onProposal} onAsk={onAsk} />;
@@ -199,6 +211,8 @@ export default function AssistantCard({ card, onProposal, onAsk, folded }: { car
 
 function CardBody({ card, onProposal, onAsk }: { card: Card; onProposal?: (id: string, state: ProposalState) => void; onAsk?: (question: string) => void }) {
   if (card.type === "propuesta") return <Proposal card={card} onChange={onProposal} />;
+  if (card.type === "deudas") return <DebtsCard card={card} />;
+  if (card.type === "deuda") return <DebtProposal card={card} onChange={onProposal} />;
   if (card.type === "precio") return <PriceProposal card={card} onChange={onProposal} />;
   if (card.type === "precios") return <PricesProposal card={card} onChange={onProposal} />;
   if (card.type === "cajas") return <CashRegisters day={card.day} shifts={card.shifts} />;

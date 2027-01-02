@@ -1,5 +1,6 @@
 import { isDecided, linkedTo, type LinkIndex } from "./link-index";
 import { cleanName } from "./orders.utils";
+import type { Currency as DebtCurrency } from "./debts";
 import type { CashByMethod, Currency, Dollars } from "./cash-methods";
 import type { CashierMismatches } from "./mismatches";
 import type { OrderChange } from "./order-changes";
@@ -10,6 +11,7 @@ import type { DayShiftSummary } from "./today";
 // model reads, so the figures on screen never come from the model's own text.
 
 type PerBranch = Partial<Record<BusinessBranch, number>>;
+type Owed = { currency: DebtCurrency; amount: number };
 export type MoneyRow = { branch: BusinessBranch; label: string; money: CashByMethod; dollars?: Dollars };
 export type ExpenseRow = { branch: BusinessBranch; day: string; description: string; amount: number; currency: string; cashier: string };
 
@@ -49,6 +51,8 @@ export type Card =
   | { type: "descuadres"; from: string; to: string; people: CashierMismatches[] }
   | { type: "gastos"; from: string; to: string; rows: ExpenseRow[]; total: number }
   | { type: "pedidos"; title: string; orders: OrderItem[] }
+  | { type: "deudas"; title: string; total: Owed[]; rows: { name: string; totals: Owed[]; overdue: boolean }[]; lines?: { kind: "debt" | "payment"; date: string; amount: number; currency: DebtCurrency; text: string }[] }
+  | ({ type: "deuda"; id: string; kind: "debo" | "abono"; creditor: string; isNew: boolean; amount: number; currency: DebtCurrency; before: number; after: number; concept: string; date: string; cash: boolean; /** From an order's invoice: she picks on credit or cash. */ order?: { id: string; branch: string | null; photo: string; warning: string } } & Partial<ProposalState>)
   | ({ type: "precio"; id: string; price: number; item: PriceItem; note: string } & Partial<ProposalState>)
   | ({ type: "precios"; id: string; title: string; rows: BatchPrice[]; skipped: string[] } & Partial<ProposalState>)
   | ({ type: "propuesta"; id: string; orderId: string | null; title: string; supplier?: string; changes: OrderChange[]; rows: ProposalRow[]; total: number } & Partial<ProposalState>);
@@ -200,6 +204,9 @@ const STEP_LABELS: Record<string, string> = {
   stock_bajo: "Revisando el stock…",
   que_pedir: "Viendo qué conviene pedir…",
   pedidos: "Revisando los pedidos…",
+  deudas: "Revisando las cuentas por pagar…",
+  preparar_deuda: "Preparando la anotación…",
+  preparar_deuda_pedido: "Buscando la factura del pedido…",
   entradas: "Sumando lo que entró…",
   descuadres: "Comparando los descuadres…",
   gastos: "Revisando los gastos…",
@@ -214,6 +221,7 @@ export const stepLabel = (tool: string) => STEP_LABELS[tool] ?? "Consultando…"
 export const sentencesSoFar = (text: string) => withoutOffer(text.match(/^[\s\S]*[.!?](?=\s)/)?.[0] ?? "");
 
 
+const debtsIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "deuda" ? [c] : []));
 const proposalsIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "propuesta" ? [c] : []));
 
 const pricesIn = (cards: Card[] | undefined) => (cards ?? []).flatMap((c) => (c.type === "precio" ? [c] : []));
@@ -229,7 +237,11 @@ export function proposalNote(cards: Card[] | undefined): string {
     const state = c.status === "saved" ? "ya aplicados" : c.status === "undone" ? "deshechos" : c.status ? "descartados" : "SIN aplicar todavía";
     return `\n[Nota de la app. Precios del pedido ${c.title} ${state}: ${c.rows.length} productos]`;
   });
-  return prices.join("") + batches.join("") + proposalsIn(cards)
+  const debts = debtsIn(cards).map((c) => {
+    const state = c.status === "saved" ? "ya anotado" : c.status ? "descartado" : "SIN anotar todavía";
+    return `\n[Nota de la app. ${c.kind === "abono" ? "Abono" : "Deuda"} ${state}: ${c.amount} ${c.currency} a ${c.creditor}]`;
+  });
+  return prices.join("") + batches.join("") + debts.join("") + proposalsIn(cards)
     .map((p) => {
       const state = p.status === "saved" ? "ya guardada" : p.status ? "descartada" : "SIN guardar todavía";
       const rows = p.rows.map((r) => `${r.name} (${r.branch}): ${r.removed ? "quitar" : `${r.qty} ${r.unit}${r.cost != null ? ` a ${r.cost}` : ""}`}`);
@@ -246,5 +258,10 @@ export function replacedBy(waiting: Card[] | undefined, fresh: Card[] | undefine
   const priced = new Set(pricesIn(fresh).map((c) => `${c.item.branch}|${c.item.code}`));
   const stale = pricesIn(waiting).filter((old) => !old.status && priced.has(`${old.item.branch}|${old.item.code}`));
   const covered = proposalsIn(waiting).filter((old) => !old.status && next.some((n) => n.orderId === old.orderId && old.rows.every((r) => n.rows.some((x) => key(x) === key(r)))));
-  return [...stale, ...covered].map((p) => p.id);
+  // A correction ("no, eran 300") takes the place of the card still waiting for the same account.
+  // Two invoices of one supplier are two cards, not a correction.
+  const of = (c: Extract<Card, { type: "deuda" }>) => `${c.kind}|${c.creditor}|${c.order ? `${c.order.id}|${c.order.branch}` : ""}`;
+  const noted = new Set(debtsIn(fresh).map(of));
+  const older = debtsIn(waiting).filter((old) => !old.status && noted.has(of(old)));
+  return [...stale, ...covered, ...older].map((p) => p.id);
 }

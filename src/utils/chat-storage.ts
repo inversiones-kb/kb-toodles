@@ -1,14 +1,14 @@
-import type { Card } from "./assistant";
+import { type Card, proposalNote, type ProposalState } from "./assistant";
 
 // The chat lives on her device and only for the day: yesterday's stock and cash figures would read as
 // current. What carries over is her questions, to ask again and get fresh data.
 
-export type Message = { role: "user" | "assistant"; text: string; cards?: Card[]; failed?: boolean; /** Only while being answered: what is being looked up. */ step?: string };
+export type Message = { role: "user" | "assistant"; text: string; cards?: Card[]; failed?: boolean; /** Said in a voice call: when it started. Its turns are shown folded together. */ call?: number; /** Only while being answered: what is being looked up. */ step?: string };
 
 const CHAT = "toodles-chat";
 const ASKED = "toodles-asked";
 const KEEP_MESSAGES = 20;
-export const SUGGESTIONS = ["¿Cómo van las cajas?", "¿Cuánto ha entrado hoy?", "¿Qué conviene pedir?", "¿Qué productos tienen stock bajo?", "¿Qué pedidos están pendientes?"];
+export const SUGGESTIONS = ["¿Cómo van las cajas?", "¿Cuánto ha entrado hoy?", "¿Qué conviene pedir?", "¿Qué productos tienen stock bajo?", "¿Qué pedidos están pendientes?", "¿Cuánto debo?"];
 const CHIPS = 6;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -54,3 +54,19 @@ export function forgetChat(store: Store) {
   store.removeItem(CHAT);
   store.removeItem(ASKED);
 }
+
+/** The last turns of today's chat in a few lines, so a new voice call can follow the thread. Newest kept if too long. */
+export const recap = (messages: Message[], turns = 8, max = 1500) =>
+  messages
+    .filter((m) => !m.failed && m.text)
+    .slice(-turns)
+    .map((m) => `${m.role === "user" ? "Ella" : "Tú"}: ${m.text.replace(/\s+/g, " ").slice(0, 300)}${proposalNote(m.cards).slice(0, 300)}`)
+    .join("\n")
+    .slice(-max);
+
+/** Records what happened to proposed changes. */
+export const settle = (messages: Message[], ids: string[], state: ProposalState): Message[] =>
+  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => ((c.type === "propuesta" || c.type === "precio" || c.type === "precios" || c.type === "deuda") && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
+
+/** A card that proposes a change, whatever became of it; one that a correction replaced no longer counts. */
+export const isProposal = (card: Card) => (card.type === "propuesta" || card.type === "precio" || card.type === "precios" || card.type === "deuda") && card.status !== "replaced";

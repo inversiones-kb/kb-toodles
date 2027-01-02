@@ -16,8 +16,8 @@ test("warns only the affected groups and only while the date is coming", () => {
 });
 
 test("Christmas goods are only suggested while they are ordered", () => {
-  assert.equal(inOrderingSeason("Navidad", "2026-10-15"), true);
-  assert.equal(inOrderingSeason("Navidad", "2026-12-07"), false);
-  assert.equal(inOrderingSeason("Navidad", "2027-03-01"), false);
-  assert.equal(inOrderingSeason("Juguetería", "2026-12-07"), true);
+  assert.equal(inOrderingSeason("100129", "2026-10-15"), true);
+  assert.equal(inOrderingSeason("100129", "2026-12-07"), false);
+  assert.equal(inOrderingSeason("100129", "2027-03-01"), false);
+  assert.equal(inOrderingSeason("010352", "2026-12-07"), true);
 });

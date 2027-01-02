@@ -155,22 +155,12 @@ export const NAVBAR_DATA: NavbarSection[] = [
     ],
     mobile: false,
   },
-  /* {
-    name: "Deudas",
-    Icon: IconCash,
-    items: [
-      {
-        name: "Ver",
-        href: "/dashboard/deudas",
-        Icon: IconEye,
-      },
-      {
-        name: "Crear",
-        href: "/dashboard/deudas/crear",
-        Icon: IconPlus,
-      },
-    ],
-  }, */
+  {
+    name: "Cuentas por pagar",
+    Icon: IconReportMoney,
+    items: [{ name: "Ver deudas", href: "/dashboard/deudas", Icon: IconEye }],
+    mobile: false,
+  },
   {
     name: "Pedidos",
     Icon: IconInvoice,

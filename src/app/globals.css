@@ -187,3 +187,69 @@ button:disabled,
     color: var(--color-light);
   }
 }
+
+/* While it looks something up: a light runs across what it is doing, and the face looks around. */
+@keyframes voice-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes voice-look {
+  25% {
+    translate: -11% -6%;
+  }
+  65% {
+    translate: 11% -6%;
+  }
+}
+@keyframes voice-blink {
+  0%,
+  93%,
+  100% {
+    scale: 1 1;
+  }
+  96% {
+    scale: 1 0.1;
+  }
+}
+@keyframes voice-wobble {
+  0%,
+  100% {
+    border-radius: 50%;
+  }
+  25% {
+    border-radius: 58% 42% 52% 48% / 45% 55% 45% 55%;
+  }
+  50% {
+    border-radius: 45% 55% 42% 58% / 55% 46% 54% 45%;
+  }
+  75% {
+    border-radius: 53% 47% 58% 42% / 48% 42% 58% 52%;
+  }
+}
+@keyframes voice-float {
+  25% {
+    translate: 2% -4%;
+    rotate: -3deg;
+  }
+  50% {
+    translate: 0 1%;
+  }
+  75% {
+    translate: -2% -3%;
+    rotate: 3deg;
+  }
+}
+@keyframes voice-sleep {
+  15% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    translate: 60% -260%;
+    rotate: 18deg;
+  }
+}

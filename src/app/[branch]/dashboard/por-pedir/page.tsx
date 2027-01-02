@@ -137,7 +137,7 @@ export default function ToOrderPage() {
 
     const today = caracasDay(new Date());
     const ids = new Set(BUSINESS_BRANCHES.flatMap((b) => [...suggested[b].keys()].map((code) => idOf(b, code))));
-    const result = groupRows([...ids].map(rowOf).filter((r) => inOrderingSeason(r.group, today)));
+    const result = groupRows([...ids].map(rowOf).filter((r) => BUSINESS_BRANCHES.every((b) => !r.sides[b] || inOrderingSeason(r.sides[b].product.code, today))));
     const allOfGroup = (group: string) =>
       [...new Set(BUSINESS_BRANCHES.flatMap((b) => (stores[b].products ?? []).filter((p) => groupOfProduct(b, p) === group).map((p) => idOf(b, p.code))))]
         .map(rowOf)

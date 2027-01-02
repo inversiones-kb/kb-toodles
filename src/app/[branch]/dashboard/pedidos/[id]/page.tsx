@@ -9,6 +9,7 @@ import TwinLines from "@/components/orders/TwinLines";
 import InvoiceScan from "@/components/orders/InvoiceScan";
 import OrderRectify from "@/components/orders/OrderRectify";
 import SupplierInput from "@/components/orders/SupplierInput";
+import OrderDebt from "@/components/debts/OrderDebt";
 import { useBranchRouter } from "@/hooks/useBranchRouter";
 import useInventory from "@/hooks/useInventory";
 import useProductLinks from "@/hooks/useProductLinks";
@@ -78,6 +79,7 @@ export default function OrderEditorPage() {
   // Only a draft is edited by default; later, "Corregir productos" in the menu opens the editor.
   const [fixing, setFixing] = useState(false);
   const deleteModal = useDisclosure();
+  const debtModal = useDisclosure();
 
   const store = useOrderStore.getState();
   useEffect(() => {
@@ -233,10 +235,12 @@ export default function OrderEditorPage() {
                   if (key === "pdf") downloadPdf();
                   if (key === "fix") setFixing((v) => !v);
                   if (key === "draft") store.setStatus("DRAFT");
+                  if (key === "debt") debtModal.onOpen();
                   if (key === "delete") deleteModal.onOpen();
                 }}
               >
                 <DropdownItem key="pdf">Descargar PDF para el proveedor</DropdownItem>
+                <DropdownItem key="debt">Anotar deuda</DropdownItem>
                 {!isDraft ? <DropdownItem key="fix">{fixing ? "Cerrar la corrección" : "Corregir productos"}</DropdownItem> : null}
                 {order.status === "SENT" ? <DropdownItem key="draft">Volver a borrador</DropdownItem> : null}
                 <DropdownItem key="delete" className="text-danger" color="danger">
@@ -327,6 +331,8 @@ export default function OrderEditorPage() {
           </div>
         )}
       </section>
+
+      <OrderDebt orderId={order.id} supplier={order.supplier} isOpen={debtModal.isOpen} onClose={debtModal.onClose} />
 
       <Modal isOpen={deleteModal.isOpen} onClose={deleteModal.onClose}>
         <ModalContent>

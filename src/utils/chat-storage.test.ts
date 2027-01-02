@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chips, forgetChat, loadAsked, loadChat, rememberQuestion, saveChat } from "./chat-storage";
+import { chips, forgetChat, loadAsked, loadChat, recap, rememberQuestion, saveChat } from "./chat-storage";
 
 const memory = () => {
   const data = new Map<string, string>();
@@ -29,4 +29,15 @@ test("recent questions come first, without repeats or follow-ups, and logout for
 
 test("a follow-up never becomes a quick question, not even one saved before", () => {
   assert.ok(!chips(["¿y desde la semana pasada hasta hoy?", "y en la otra tienda cuánto?"]).some((q) => /semana pasada|otra tienda/.test(q)));
+});
+
+test("recap keeps the newest turns and skips failed ones", () => {
+  const messages = [
+    { role: "user" as const, text: "¿cuánto foami azul queda?" },
+    { role: "assistant" as const, text: "429 en Colón." },
+    { role: "assistant" as const, text: "No pude responder.", failed: true },
+  ];
+  assert.equal(recap(messages), "Ella: ¿cuánto foami azul queda?\nTú: 429 en Colón.");
+  assert.equal(recap(messages, 1), "Tú: 429 en Colón.");
+  assert.equal(recap(messages, 8, 8), "n Colón.");
 });

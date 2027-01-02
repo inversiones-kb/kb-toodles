@@ -10,13 +10,15 @@ import { useAuthStore } from "@/app/context/AuthProvider";
 import { authFetch } from "@/lib/auth-fetch";
 import { useNavbarStore } from "@/store/navbarStore";
 import { BusinessBranch } from "@/types/businessBranch.types";
-import { chips, loadAsked, loadChat, type Message, rememberQuestion, saveChat } from "@/utils/chat-storage";
+import { chips, loadAsked, loadChat, type Message, rememberQuestion, saveChat, settle } from "@/utils/chat-storage";
 import { caracasDay } from "@/utils/checkout.utils";
 import { type AssistantEvent, type ProposalState, proposalNote, replacedBy } from "@/utils/assistant";
 import type { TodayItem } from "@/utils/today";
 import LogoImage from "@public/logo.svg";
+import VoiceCall from "@/components/assistant/VoiceCall";
+import CallBlock from "@/components/assistant/CallBlock";
 import { Button, Modal, ModalBody, ModalContent, Textarea } from "@heroui/react";
-import { IconArrowDown, IconArrowUp, IconBoxSeam, IconCash, IconMenu2, IconPencilPlus, IconShoppingCart, IconSparkles, IconTag } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconBoxSeam, IconCash, IconClipboardList, IconMenu2, IconPencilDollar, IconPencilPlus, IconShoppingCart, IconSparkles, IconTag, IconWaveSine } from "@tabler/icons-react";
 import clsx from "clsx";
 import Image from "next/image";
 import { useParams } from "next/navigation";
@@ -28,10 +30,6 @@ const greeting = () => {
   return hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches";
 };
 const today = () => caracasDay(new Date());
-
-/** Records what happened to proposed changes in today's chat. */
-const settle = (messages: Message[], ids: string[], state: ProposalState): Message[] =>
-  messages.map((m) => (m.cards ? { ...m, cards: m.cards.map((c) => ((c.type === "propuesta" || c.type === "precio" || c.type === "precios") && ids.includes(c.id) ? { ...c, ...state } : c)) } : m));
 
 // The answer being written lives here, so it survives going to another screen and back.
 let live: Message | null = null;
@@ -71,9 +69,9 @@ export default function HomeChatPage() {
   const input = useRef<HTMLTextAreaElement>(null);
   // Scrolled up into the history (the last question is below the screen) / away from the top.
   const [away, setAway] = useState(false);
-  const [belowTop, setBelowTop] = useState(false);
   // The pending list opened over the conversation, so reading it doesn't move her place.
   const [showPending, setShowPending] = useState(false);
+  const [calling, setCalling] = useState(false);
   // Set once she scrolls herself, so the opening position stops being corrected.
   const moved = useRef(false);
 
@@ -188,6 +186,17 @@ export default function HomeChatPage() {
     publish();
   };
 
+  // What was said and shown in a call stays in today's chat.
+  const onHangUp = (said: Message[]) => {
+    setCalling(false);
+    if (!said.length) return;
+    // A correction made by voice ("no, eran 150") retires the card it corrects, as in writing.
+    const before = loadChat(localStorage, today());
+    const replaced = replacedBy(before.flatMap((m) => m.cards ?? []), said.flatMap((m) => m.cards ?? []));
+    saveChat(localStorage, today(), [...settle(before, replaced, { status: "replaced" }), ...said]);
+    publish();
+  };
+
   // Deleting is one tap, so it can be taken back for a few seconds.
   const clear = () => {
     const before = loadChat(localStorage, today());
@@ -211,7 +220,6 @@ export default function HomeChatPage() {
   const watchScroll = () => {
     const box = scroller.current!;
     const last = lastQuestion.current;
-    setBelowTop(box.scrollTop > 60);
     setAway(!!last && last.getBoundingClientRect().top > box.getBoundingClientRect().bottom);
   };
   /** Starts a sentence in the box for her to finish, instead of sending it half done. */
@@ -223,10 +231,12 @@ export default function HomeChatPage() {
   const doneToday = new Set(messages.filter((m) => m.role === "user").map((m) => m.text));
   const quick = hasChat ? chips(asked).filter((q) => !doneToday.has(q)) : [];
   const STARTERS = [
-    { Icon: IconCash, title: "¿Cómo van las cajas?", text: "¿Cómo van las cajas?", send: true },
-    { Icon: IconShoppingCart, title: "Qué conviene pedir", text: "¿Qué conviene pedir?", send: true },
-    { Icon: IconBoxSeam, title: "Cuánto hay de un producto", text: "¿Cuánto hay de ", send: false },
-    { Icon: IconTag, title: "Cambiar un precio", text: "Cambia el precio de ", send: false },
+    { Icon: IconBoxSeam, title: "Ver existencia", text: "¿Cuánto hay de ", send: false },
+    { Icon: IconTag, title: "Cambiar precio", text: "Cambia el precio de ", send: false },
+    { Icon: IconShoppingCart, title: "Ver faltantes", text: "¿Qué conviene pedir?", send: true },
+    { Icon: IconClipboardList, title: "Armar pedido", text: "Prepara un pedido de ", send: false },
+    { Icon: IconCash, title: "Ver deudas", text: "¿Cuánto debo?", send: true },
+    { Icon: IconPencilDollar, title: "Anotar deuda", text: "Le debo ", send: false },
   ];
 
   return (
@@ -239,7 +249,7 @@ export default function HomeChatPage() {
         <div className="flex min-w-0 items-center justify-center gap-2">
           <p className="text-sm font-medium leading-tight">Toodles</p>
           {/* While reading an answer, what is pending stays one tap away. */}
-          {hasChat && belowTop && !!pending.items?.length && (
+          {hasChat && !!pending.items?.length && (
             <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending} className="flex min-w-0 max-w-[9rem] cursor-pointer items-center gap-1.5 rounded-full bg-light/[0.08] px-2.5 py-1 text-xs">
               <span className="h-2 w-2 shrink-0 rounded-full bg-error" />
               <span className="truncate">{pending.items.length === 1 ? pending.items[0].title : `${pending.items.length} por revisar`}</span>
@@ -262,7 +272,7 @@ export default function HomeChatPage() {
         <ModalContent>
           <ModalBody className="px-4 pb-6 pt-3">
             <span className="mx-auto h-1 w-10 rounded-full bg-light/20 sm:hidden" />
-            <Pending items={pending.items ?? []} />
+            <Pending items={pending.items ?? []} all />
           </ModalBody>
         </ModalContent>
       </Modal>
@@ -277,7 +287,8 @@ export default function HomeChatPage() {
           </div>
           {pending.error && <p className="text-sm text-error">{pending.error}</p>}
           {!pending.items && !pending.error && <Status label="Revisando lo de ayer…" />}
-          {pending.items && (
+          {/* With a conversation going they are a button in the header, and the chat stays clean. */}
+          {pending.items && !hasChat && (
             <div className="appear">
               <Pending items={pending.items} />
             </div>
@@ -285,7 +296,7 @@ export default function HomeChatPage() {
 
           {!hasChat && (
             <div className="appear flex flex-col gap-2">
-              <p className="text-[15px]">¿Qué quieres saber o hacer?</p>
+              <p className="text-[15px]">¿Qué quieres hacer?</p>
               <div className="grid grid-cols-2 gap-2">
                 {STARTERS.map(({ Icon, title, text, send }) => (
                   <button
@@ -293,12 +304,10 @@ export default function HomeChatPage() {
                     type="button"
                     disabled={busy}
                     onClick={() => (send ? ask(text) : begin(text))}
-                    className="flex cursor-pointer flex-col items-start gap-2 rounded-2xl border border-light/[0.06] bg-light/[0.05] p-3.5 text-left text-sm transition-colors hover:bg-light/10 disabled:opacity-50"
+                    className="flex cursor-pointer flex-col items-start gap-1.5 rounded-2xl border border-light/[0.06] bg-light/[0.05] p-3 text-left text-sm transition-colors hover:bg-light/10 disabled:opacity-50"
                   >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-primary">
-                      <Icon size={18} />
-                    </span>
-                    {title}
+                    <Icon size={20} className="shrink-0 text-primary" />
+                    <span className="whitespace-nowrap">{title}</span>
                   </button>
                 ))}
               </div>
@@ -306,7 +315,10 @@ export default function HomeChatPage() {
           )}
 
           {messages.map((m, i) =>
-            m.role === "user" ? (
+            m.call ? (
+              // A call is one folded block, where its first turn was.
+              messages[i - 1]?.call === m.call ? null : <CallBlock key={i} at={m.call} messages={messages.filter((x) => x.call === m.call)} onProposal={onProposal} />
+            ) : m.role === "user" ? (
               <div
                 key={i}
                 ref={i === lastAsked ? lastQuestion : undefined}
@@ -333,7 +345,7 @@ export default function HomeChatPage() {
 
       <div className="mx-auto w-full max-w-xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]">
-          {[...(hasChat ? [{ label: "Cambiar un precio…", run: () => begin("Cambia el precio de ") }, { label: "Preparar un pedido…", run: () => begin("Prepara un pedido de ") }] : []), ...quick.map((q) => ({ label: q, run: () => ask(q) }))].map(({ label, run }) => (
+          {[...(hasChat ? [{ label: "Cambiar un precio…", run: () => begin("Cambia el precio de ") }, { label: "Preparar un pedido…", run: () => begin("Prepara un pedido de ") }, { label: "Anotar deuda…", run: () => begin("Le debo ") }] : []), ...quick.map((q) => ({ label: q, run: () => ask(q) }))].map(({ label, run }) => (
             <button
               key={label}
               type="button"
@@ -374,12 +386,20 @@ export default function HomeChatPage() {
           />
           {/* What was said lands in the box: she reads it before sending. */}
           <MicButton isDisabled={busy} onText={(said) => setText((t) => `${t} ${said}`.trim().slice(0, 500))} />
-          {/* The brand color only once there is something to send. */}
-          <Button type="submit" isIconOnly color={text.trim() ? "primary" : "default"} radius="full" aria-label="Preguntar" isDisabled={busy || !text.trim()}>
-            <IconArrowUp size={20} />
-          </Button>
+          {/* With nothing written, the corner starts a voice conversation; once there is text, it sends it. */}
+          {text.trim() ? (
+            <Button type="submit" isIconOnly color="primary" radius="full" aria-label="Preguntar" isDisabled={busy}>
+              <IconArrowUp size={20} />
+            </Button>
+          ) : (
+            <Button isIconOnly color="primary" radius="full" aria-label="Conversar por voz" isDisabled={busy} onPress={() => setCalling(true)}>
+              <IconWaveSine size={20} />
+            </Button>
+          )}
         </form>
       </div>
+      {/* «?demo» in the address, on this computer only: the call screen without a call, to design it for free. */}
+      {calling && <VoiceCall demo={process.env.NODE_ENV === "development" && window.location.search.includes("demo")} onClose={onHangUp} onProposal={onProposal} />}
     </main>
   );
 }

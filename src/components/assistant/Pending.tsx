@@ -4,6 +4,7 @@ import { signedBs, signedCop, type TodayItem } from "@/utils/today";
 import { Button } from "@heroui/react";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import clsx from "clsx";
+import Slide from "@/components/assistant/Slide";
 import Link from "next/link";
 import PuntoDayChip from "@/components/registerBalances/PuntoDayChip";
 import { useState } from "react";
@@ -14,18 +15,35 @@ const TONE = { danger: "bg-error", warning: "bg-warning", default: "bg-light/30"
 const cop = (n: number) => `$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(n)}`;
 const bs = (n: number) => `Bs ${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(n)}`;
 
-export default function Pending({ items }: { items: TodayItem[] }) {
+const URGENCY = { danger: 0, warning: 1, default: 2 };
+const SHOWN = 2;
+
+/** One line each, the urgent first; `all` where there is room for the whole list. */
+export default function Pending({ items, all = false }: { items: TodayItem[]; all?: boolean }) {
+  const [more, setMore] = useState(all);
+  const sorted = [...items].sort((a, b) => URGENCY[a.tone] - URGENCY[b.tone]);
+  if (!items.length) return <p className="text-[15px]">Todo en orden: ayer las cajas cuadraron y ningún pedido necesita atención.</p>;
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-[15px]">
-        {items.length
-          ? `${items.length === 1 ? "Hay una cosa" : `Hay ${items.length} cosas`} por revisar:`
-          : "Todo en orden: ayer las cajas cuadraron y ningún pedido necesita atención."}
-      </p>
-      {items.map((i) => (i.shifts ? <CashCard key={i.id} item={i} /> : <LinkCard key={i.id} item={i} />))}
+    <div className="flex flex-col gap-1.5">
+      <p className="text-[15px]">Por revisar ({items.length})</p>
+      {sorted.slice(0, SHOWN).map((i) => <Notice key={i.id} item={i} />)}
+      {sorted.length > SHOWN && (
+        <Slide open={more}>
+          <div className="flex flex-col gap-1.5">
+            {sorted.slice(SHOWN).map((i) => <Notice key={i.id} item={i} />)}
+          </div>
+        </Slide>
+      )}
+      {!all && items.length > SHOWN && (
+        <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="cursor-pointer self-start px-1 py-1 text-xs text-primary">
+          {more ? "Ver menos" : `Ver ${items.length - SHOWN} más`}
+        </button>
+      )}
     </div>
   );
 }
+
+const Notice = ({ item }: { item: TodayItem }) => (item.shifts ? <CashCard item={item} /> : <LinkCard item={item} />);
 
 const Mismatch = ({ label, diff, detail }: { label: string; diff: string; detail: string }) => (
   <span className="mt-2 block">
@@ -39,16 +57,13 @@ const Mismatch = ({ label, diff, detail }: { label: string; diff: string; detail
 
 const Summary = ({ item }: { item: TodayItem }) => (
   <>
-    <span className={clsx("mt-1.5 h-2 w-2 shrink-0 self-start rounded-full", TONE[item.tone])} />
-    <span className="min-w-0 flex-1">
-      <span className="block text-sm font-medium">{item.title}</span>
-      <span className="block whitespace-pre-line text-xs text-soft-light">{item.detail.replaceAll(" · ", "\n")}</span>
-    </span>
+    <span className={clsx("h-2 w-2 shrink-0 rounded-full", TONE[item.tone])} />
+    <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
   </>
 );
 
 const LinkCard = ({ item }: { item: TodayItem }) => (
-  <Link href={item.href} className="flex items-center gap-3 rounded-2xl bg-light/[0.04] p-3.5 transition-colors hover:bg-light/[0.07]">
+  <Link href={item.href} className="flex items-center gap-3 rounded-2xl bg-light/[0.04] px-3.5 py-3 transition-colors hover:bg-light/[0.07]">
     <Summary item={item} />
     <IconChevronRight size={18} className="shrink-0 text-soft-light" />
   </Link>
@@ -59,11 +74,11 @@ function CashCard({ item }: { item: TodayItem }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-2xl bg-light/[0.04]">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full cursor-pointer items-center gap-3 p-3.5 text-left">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left">
         <Summary item={item} />
         <IconChevronDown size={18} className={clsx("shrink-0 text-soft-light transition-transform", open && "rotate-180")} />
       </button>
-      {open && (
+      <Slide open={open}>
         <div className="flex flex-col px-3.5 pb-2">
           {item.shifts!.map((s) => (
             <Link
@@ -98,11 +113,11 @@ function CashCard({ item }: { item: TodayItem }) {
               <IconChevronRight size={18} className="shrink-0 text-soft-light" />
             </Link>
           ))}
-          <Button as={Link} href={item.href} size="sm" variant="light">
+          <Button as={Link} href={item.href} size="sm" variant="light" endContent={<IconChevronRight size={16} />}>
             Ver todas las cajas de ese día
           </Button>
         </div>
-      )}
+      </Slide>
     </div>
   );
 }

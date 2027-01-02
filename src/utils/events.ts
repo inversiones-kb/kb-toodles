@@ -15,13 +15,15 @@ const EVENTS = [
   { name: "el Día del Niño", date: childrensDay, groups: ["Juguetería"], leadDays: 45 },
 ];
 
-// Groups bought once a year, ahead of time: [first, last] month-day in which they are worth suggesting.
-// Christmas goods are ordered about a month before December; later, homes are already decorated.
-const ORDER_SEASON: Record<string, [string, string]> = { Navidad: ["09-01", "10-31"] };
+// Departments bought once a year, ahead of time: [first, last] month-day in which they are worth suggesting.
+// Christmas goods ("10") are ordered about a month before December; later, homes are already decorated.
+// By department (first two digits of the code), never by a group's name (her families rename it) nor by a word in the
+// product's name ("foami verde navidad" is a colour that sells all year).
+const ORDER_SEASON: Record<string, [string, string]> = { "10": ["09-01", "10-31"] };
 
-/** False when the group's yearly purchase is not due (already made, or too early). */
-export function inOrderingSeason(group: string, today: string): boolean {
-  const season = ORDER_SEASON[group];
+/** False when this product's yearly purchase is not due (already made, or too early). */
+export function inOrderingSeason(code: string, today: string): boolean {
+  const season = ORDER_SEASON[code.slice(0, 2)];
   const day = today.slice(5);
   return !season || (day >= season[0] && day <= season[1]);
 }
