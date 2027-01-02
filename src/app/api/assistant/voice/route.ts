@@ -9,8 +9,8 @@ import { caracasDay } from "@/utils/checkout.utils";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Cost ceiling: calls per day. Each one also hangs up by itself (see VoiceCall). */
-const DAILY_LIMIT = 30;
+/** Cost ceiling: connections per day (waking a paused call is one). Each also sleeps by itself (see VoiceCall). */
+const DAILY_LIMIT = 150;
 const fail = (message: string, status: number) => NextResponse.json({ success: false, message }, { status });
 const today = () => adminDb!.collection("assistant_usage").doc(caracasDay(new Date()));
 

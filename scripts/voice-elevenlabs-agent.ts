@@ -56,12 +56,15 @@ const clean = (name: string, p: Schema): object => {
       agent: {
         language: "es",
         first_message: "",
-        prompt: { prompt: voiceRules("{{fechas}}", "{{conversacion}}"), llm: "claude-haiku-5-5", tool_ids: Object.values(toolIds) },
+        prompt: { prompt: voiceRules("{{fechas}}", "{{conversacion}}"), llm: "claude-haiku-5-5", tool_ids: Object.values(toolIds), built_in_tools: { skip_turn: { type: "system", name: "skip_turn", params: { system_tool_type: "skip_turn" } } } },
         dynamic_variables: { dynamic_variable_placeholders: { fechas: "Hoy es 2027-01-01.", conversacion: "Nada todavía." } },
       },
       tts: { voice_id: "zOepHWEYefR7Eov6FUy1", model_id: "eleven_v4_turbo" },
       asr: { keywords: ["cajas", ...STORE_WORDS, ...(await supplierNames())].slice(0, 50) },
-      conversation: { max_duration_seconds: 600 },
+      // vad_score: the app keeps the call awake while she is talking. Silence is nearly free but speaking into it is
+      // not: its turn comes after 30 s (the most they allow) and skip_turn lets it keep quiet.
+      conversation: { max_duration_seconds: 600, client_events: ["audio", "interruption", "agent_response", "user_transcript", "agent_response_correction", "agent_tool_response", "vad_score"] },
+      turn: { turn_timeout: 30 },
     },
     // Only our server can open a call, and no audio of hers is kept.
     platform_settings: { auth: { enable_auth: true }, privacy: { record_voice: false } },

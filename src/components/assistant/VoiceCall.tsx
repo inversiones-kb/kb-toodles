@@ -1,5 +1,6 @@
 "use client";
 
+import Caption from "@/components/assistant/Caption";
 import AssistantCard from "@/components/assistant/Cards";
 import { SCENES } from "@/components/assistant/voice-demo";
 import VoiceFace from "@/components/assistant/VoiceFace";
@@ -13,11 +14,14 @@ import clsx from "clsx";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 
-/** Cost ceiling of one call: it hangs up after this long in all, or this long with nobody talking. */
+// Every open second is paid, so the connection sleeps when nothing is happening; the screen and its cards stay, and a
+// tap on the face connects again with the thread of what was said.
 const MAX_MS = 10 * 60_000;
-const IDLE_MS = 12_000;
-/** Muted on purpose (someone walked in): it waits longer, but not forever. */
-const MUTED_MS = 60_000;
+// Their silence past 10 s is billed at 5% (measured 2027-01-02: 138 s of a mostly silent call cost 341 credits, a
+// talking one 400 a minute), so it waits connected: answering at once is worth the cent or two.
+const IDLE_MS = 2 * 60_000;
+/** How sure the provider's voice detector must be that someone is talking to keep it awake. */
+const VOICE = 0.6;
 
 /** How loud, from 0 to 1, as the orb shows it: voices come in low, so they are lifted, and it falls back gently. */
 const swell = (orb: HTMLElement, volume: number) => {
@@ -25,9 +29,8 @@ const swell = (orb: HTMLElement, volume: number) => {
   orb.style.setProperty("--level", String(Math.max(Math.min(1, Math.sqrt(Math.max(0, volume)) * 1.4), last * 0.86).toFixed(3)));
 };
 
-type State = "connecting" | "listening" | "thinking" | "speaking" | "failed";
-const LABEL: Record<State, string> = { connecting: "Conectando…", listening: "Te escucho", thinking: "Pensando…", speaking: "Hablando", failed: "Sin conexión" };
-
+type State = "connecting" | "listening" | "thinking" | "speaking" | "asleep" | "failed";
+const LABEL: Record<State, string> = { connecting: "Conectando…", listening: "Te escucho", thinking: "Pensando…", speaking: "Hablando", asleep: "En pausa: toca la carita para seguir", failed: "Sin conexión: toca la carita para reintentar" };
 
 /** A live conversation over the chat. On hanging up, what was said and shown is handed back to be kept there. */
 export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolean; onClose: (said: Message[]) => void; onProposal: (id: string, state: ProposalState) => void }) {
@@ -37,10 +40,15 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
   const [turns, setTurns] = useState<Message[]>([]);
   const log = useRef<Message[]>([]);
   const [seconds, setSeconds] = useState(0);
-  const [muted, setMuted] = useState(false);
+  /** The connection in use; null while asleep. A new number opens a new one. */
+  const [live, setLive] = useState<number | null>(0);
+  const opened = useRef(0);
+  /** Seconds of the connections already closed: the clock only counts what is paid. */
+  const spent = useRef(0);
   const [scene, setScene] = useState(0);
   const orb = useRef<HTMLDivElement>(null);
-  const mute = useRef<(on: boolean) => void>(() => {});
+  /** Something happened: the wait before sleeping starts over. */
+  const touch = useRef(() => {});
   const startedAt = useRef(Date.now());
   const done = useRef(onClose);
   const hung = useRef(false);
@@ -53,6 +61,18 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
         .filter((t) => t.text || t.cards?.length)
         .map(({ role, text, cards }) => ({ role, text: text || "Esto es lo que encontré.", call: startedAt.current, ...(cards && { cards }) })),
     );
+  };
+
+  const sleep = () => {
+    orb.current?.style.setProperty("--level", "0");
+    setStep("");
+    setState("asleep");
+    setLive(null);
+  };
+  const wake = () => {
+    setError("");
+    setState("connecting");
+    setLive(++opened.current);
   };
 
   // A tap on a card during the call. The chat is told too: the call may have ended while it was saving.
@@ -81,27 +101,26 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
   }, [demo, scene]);
 
   useEffect(() => {
-    if (demo) return;
+    if (demo || live === null) return;
     const started = Date.now();
-    let isMuted = false;
     let frame = 0;
     let alive = true;
     let call: { endSession: () => Promise<void> } | null = null;
     let idle: ReturnType<typeof setTimeout>;
-    const limit = setTimeout(hangUp, MAX_MS);
-    // Leaving the app ends the call: every open second is paid. Another tab or app, or the phone locked; and once
-    // connected, the window losing focus (not before: asking for the microphone takes the focus too).
-    const hidden = () => document.visibilityState === "hidden" && hangUp();
-    const blurred = () => call && hangUp();
-    document.addEventListener("visibilitychange", hidden);
-    window.addEventListener("blur", blurred);
+    const limit = setTimeout(sleep, MAX_MS);
+    // Another tab or app does not pause it, so they can do something else meanwhile (owner decision 2027-01-02): the
+    // silence wait and the limit above bound what it costs.
     // Only quiet while nobody has the floor counts: a slow lookup or a long answer is not silence.
     let looking = false;
     let playing = false;
     const awake = () => {
+      // A lookup that ends after it went to sleep must not start a timer for the next connection.
+      if (!alive) return;
       clearTimeout(idle);
-      idle = setTimeout(() => (looking || playing ? awake() : hangUp()), isMuted ? MUTED_MS : IDLE_MS);
+      idle = setTimeout(() => (looking || playing ? awake() : sleep()), IDLE_MS);
     };
+    // Only once connected: the wait does not run while it is still connecting.
+    touch.current = () => call && awake();
 
     const update = (change: (all: Message[]) => Message[]) => {
       log.current = change(log.current);
@@ -143,7 +162,7 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
         conversationToken: session.key,
         connectionType: "webrtc",
         // Calls are short on purpose, so each one is told what was being talked about.
-        dynamicVariables: { fechas: session.dates, conversacion: recap(loadChat(localStorage, caracasDay(new Date()))) || "Nada todavía." },
+        dynamicVariables: { fechas: session.dates, conversacion: recap([...loadChat(localStorage, caracasDay(new Date())), ...log.current.filter((t) => t.text || t.cards?.length)]) || "Nada todavía." },
         clientTools: Object.fromEntries(
           (session.tools as string[]).map((name) => [
             name,
@@ -158,7 +177,11 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
             },
           ]),
         ),
+        // Her voice counts while she is still talking, not only once the sentence is written down.
+        onVadScore: ({ vadScore }) => vadScore > VOICE && awake(),
         onMessage: ({ message, source }) => {
+          // "..." is the provider's way of saying nobody spoke: nothing to show, and not activity.
+          if (!alive || (source === "user" && /^[.…\s]*$/.test(message))) return;
           awake();
           if (source === "user") {
             update((all) => [...all, { role: "user", text: message }]);
@@ -166,30 +189,25 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
           } else answer((t) => ({ ...t, text: `${t.text} ${message}`.trim() }));
         },
         onModeChange: ({ mode }) => {
+          if (!alive) return;
           playing = mode === "speaking";
           setState(mode);
           awake();
         },
-        onDisconnect: () => alive && hangUp(),
+        onDisconnect: () => alive && sleep(),
         onError: (message) => console.error("Voice", message),
       });
       if (!alive) return void conversation.endSession();
       call = conversation;
       setState("listening");
       awake();
-      const voice = conversation as unknown as { setMicMuted(on: boolean): void; getInputVolume(): number; getOutputVolume(): number };
-      mute.current = (on) => {
-        isMuted = on;
-        voice.setMicMuted(on);
-        setMuted(on);
-        awake();
-      };
+      const voice = conversation as unknown as { getInputVolume(): number; getOutputVolume(): number };
       // The orb moves with whoever is talking.
       const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const tick = () => {
-        const level = playing ? voice.getOutputVolume() : isMuted ? 0 : voice.getInputVolume();
+        const level = playing ? voice.getOutputVolume() : voice.getInputVolume();
         if (orb.current && !still) swell(orb.current, level);
-        setSeconds(Math.floor((Date.now() - started) / 1000));
+        setSeconds(Math.floor(spent.current + (Date.now() - started) / 1000));
         frame = requestAnimationFrame(tick);
       };
       tick();
@@ -204,16 +222,17 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
 
     return () => {
       alive = false;
+      touch.current = () => {};
       clearTimeout(limit);
       clearTimeout(idle);
       cancelAnimationFrame(frame);
-      document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("blur", blurred);
       if (!call) return;
       call.endSession().catch(() => {});
-      authFetch("/api/assistant/voice", { method: "PUT", body: JSON.stringify({ voice_seconds: Math.round((Date.now() - started) / 1000) }), keepalive: true }).catch(() => {});
+      const lasted = (Date.now() - started) / 1000;
+      spent.current += lasted;
+      authFetch("/api/assistant/voice", { method: "PUT", body: JSON.stringify({ voice_seconds: Math.round(lasted) }), keepalive: true }).catch(() => {});
     };
-  }, []);
+  }, [live]);
 
   // Only what is worth looking at: the last thing said, the cards of this answer and whatever waits for her tap.
   const heard = turns.findLast((t) => t.role === "user")?.text;
@@ -221,13 +240,14 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
   const cards = [...turns.flatMap((t) => (t === reply ? [] : (t.cards ?? []).filter(isProposal))), ...(reply?.cards ?? [])];
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const line = reply?.text || (state === "thinking" ? step || LABEL.thinking : "");
+  const resting = state === "asleep" || state === "failed";
 
   // What is being looked up changes the sentence; an answer growing word by word is still the same sentence.
   const lineKey = state === "thinking" && !reply?.text ? `step:${line}` : `turn:${turns.length}:${!!reply?.text}`;
 
   return (
     <MotionConfig reducedMotion="user" transition={{ duration: 0.28, ease: "easeOut" }}>
-    <div role="dialog" aria-label="Conversación por voz" className="fadeIn fixed inset-0 z-50 flex flex-col overflow-hidden bg-background">
+    <div role="dialog" aria-label="Conversación por voz" onPointerDown={() => touch.current()} className="fadeIn fixed inset-0 z-50 flex flex-col overflow-hidden bg-background">
       {/* The glow: the app's color rising from below, brighter while it talks. */}
       <div aria-hidden className={clsx("pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-primary/40 via-primary/10 to-transparent transition-opacity duration-700", state === "speaking" ? "opacity-100" : "opacity-50")} />
 
@@ -272,9 +292,9 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
                       initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
                       animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                       exit={{ opacity: 0, y: -10, filter: "blur(4px)" }}
-                      className={clsx("font-medium", cards.length ? "line-clamp-3 text-base" : "line-clamp-6 text-2xl leading-snug", !line && "text-light/60", state === "thinking" && !reply?.text && "bg-[linear-gradient(90deg,hsl(var(--heroui-foreground)/0.35)_35%,hsl(var(--heroui-foreground))_50%,hsl(var(--heroui-foreground)/0.35)_65%)] bg-[length:200%_100%] bg-clip-text text-transparent [animation:voice-shine_1.8s_linear_infinite] motion-reduce:[animation:none]")}
+                      className={clsx("font-medium", cards.length ? "text-base" : "text-2xl leading-snug", !line && "text-light/60", state === "thinking" && !reply?.text && "bg-[linear-gradient(90deg,hsl(var(--heroui-foreground)/0.35)_35%,hsl(var(--heroui-foreground))_50%,hsl(var(--heroui-foreground)/0.35)_65%)] bg-[length:200%_100%] bg-clip-text text-transparent [animation:voice-shine_1.8s_linear_infinite] motion-reduce:[animation:none]")}
                     >
-                      {line || (heard ? "" : state === "connecting" ? LABEL.connecting : "Dime qué necesitas")}
+                      {reply?.text ? <Caption text={reply.text} speaking={state === "speaking"} /> : line || (heard ? "" : state === "connecting" ? LABEL.connecting : "Dime qué necesitas")}
                     </motion.p>
                   </AnimatePresence>
                 </>
@@ -291,15 +311,17 @@ export default function VoiceCall({ demo, onClose, onProposal }: { demo?: boolea
         </div>
 
         <div className={clsx("flex shrink-0 flex-col items-center gap-2", cards.length ? "py-2" : "pb-8")}>
-          <VoiceFace ref={orb} state={state} muted={muted} small={!!cards.length} />
+          <button type="button" aria-label="Seguir hablando" disabled={!resting || demo} onClick={wake} className="rounded-full enabled:cursor-pointer">
+            <VoiceFace ref={orb} state={state} small={!!cards.length} />
+          </button>
           {/* Thinking is already said in big letters; the line keeps its place so nothing jumps. */}
-          <p className={clsx("text-xs text-soft-light", state === "thinking" && !muted && "invisible")}>{state === "failed" ? LABEL.failed : muted ? "Micrófono apagado" : LABEL[state]}</p>
+          <p className={clsx("text-xs text-soft-light", state === "thinking" && "invisible")}>{LABEL[state]}</p>
         </div>
       </div>
 
       <div className="relative flex shrink-0 items-center justify-center gap-6 px-4 pt-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <Button isIconOnly radius="full" variant="flat" className="h-14 w-14" aria-label={muted ? "Encender el micrófono" : "Apagar el micrófono"} aria-pressed={muted} isDisabled={state === "connecting" || state === "failed"} onPress={() => mute.current(!muted)}>
-          {muted ? <IconMicrophoneOff size={24} /> : <IconMicrophone size={24} />}
+        <Button isIconOnly radius="full" variant="flat" className="h-14 w-14" aria-label={resting ? "Encender el micrófono" : "Pausar"} isDisabled={state === "connecting" || demo} onPress={resting ? wake : sleep}>
+          {resting ? <IconMicrophoneOff size={24} /> : <IconMicrophone size={24} />}
         </Button>
         <Button isIconOnly radius="full" color="danger" className="h-16 w-16" aria-label={state === "failed" ? "Cerrar" : "Colgar"} onPress={hangUp}>
           <IconPhoneOff size={28} />
